@@ -404,11 +404,15 @@ jobs:
           node scripts/release-tools.mjs verify-checksums --dir collected-installers --require-all-platforms true
 
       - name: Optional GPG sign SHA256SUMS.txt when GPG secret is configured
-        if: secrets.GPG_PRIVATE_KEY != ''
+        shell: bash
         env:
           GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
           GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
         run: |
+          if [ -z "$GPG_PRIVATE_KEY" ]; then
+            echo "GPG_PRIVATE_KEY not configured; skipping optional detached GPG signature."
+            exit 0
+          fi
           gpg --batch --import <(printf '%s' "$GPG_PRIVATE_KEY")
           gpg --batch --yes --pinentry-mode loopback --passphrase "$GPG_PASSPHRASE" \
             --armor --detach-sign --output collected-installers/SHA256SUMS.txt.asc collected-installers/SHA256SUMS.txt
