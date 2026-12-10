@@ -345,8 +345,9 @@ jobs:
             test -f "release/skilliq-desktop_${VERSION}_arm64.deb"
             for deb_pkg in "release/skilliq-desktop_${VERSION}_amd64.deb" "release/skilliq-desktop_${VERSION}_arm64.deb"; do
               dpkg-deb --info "$deb_pkg" >/dev/null
-              dpkg-deb --contents "$deb_pkg" | grep -q '/usr/share/applications/skilliq-desktop.desktop'
-              dpkg-deb --contents "$deb_pkg" | grep -q 'resources/package-type'
+              DEB_CONTENTS="$(dpkg-deb --contents "$deb_pkg")"
+              printf '%s\n' "$DEB_CONTENTS" | grep -F '/usr/share/applications/skilliq-desktop.desktop' >/dev/null
+              printf '%s\n' "$DEB_CONTENTS" | grep -F 'resources/package-type' >/dev/null
             done
           fi
           rm -f release/builder-debug.yml release/builder-effective-config.yaml
