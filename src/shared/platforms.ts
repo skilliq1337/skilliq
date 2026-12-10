@@ -147,7 +147,7 @@ export const DESKTOP_RELEASE_ASSET_PATTERNS = {
     zipArm64: (version: string) => `SKILLIQ-Desktop-${version}-arm64-mac.zip`,
   },
   linux: {
-    appImageX64: (version: string) => `SKILLIQ-Desktop-${version}-x64.AppImage`,
+    appImageX64: (version: string) => `SKILLIQ-Desktop-${version}-x86_64.AppImage`,
     appImageArm64: (version: string) => `SKILLIQ-Desktop-${version}-arm64.AppImage`,
     debX64: (version: string) => `skilliq-desktop_${version}_amd64.deb`,
     debArm64: (version: string) => `skilliq-desktop_${version}_arm64.deb`,

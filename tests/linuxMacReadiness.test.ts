@@ -164,7 +164,7 @@ describe('Phase 7 — Linux & macOS Production Readiness', () => {
     const linuxFeed = {
       version: '1.1.0',
       files: [
-        { url: 'SKILLIQ-Desktop-1.1.0-x64.AppImage', sha512: VALID_SHA512, size: 98_000_000 },
+        { url: 'SKILLIQ-Desktop-1.1.0-x86_64.AppImage', sha512: VALID_SHA512, size: 98_000_000 },
         { url: 'skilliq-desktop_1.1.0_amd64.deb', sha512: VALID_SHA512, size: 75_000_000 },
         { url: 'skilliq-desktop_1.1.0_arm64.deb', sha512: VALID_SHA512, size: 73_000_000 },
       ],
@@ -273,7 +273,7 @@ describe('Phase 7 — Linux & macOS Production Readiness', () => {
       macArm: ['SKILLIQ-Desktop-1.0.0-arm64.dmg', Buffer.from('macarm')],
       macZipX64: ['SKILLIQ-Desktop-1.0.0-x64-mac.zip', Buffer.from('zipx64')],
       macZipArm: ['SKILLIQ-Desktop-1.0.0-arm64-mac.zip', Buffer.from('ziparm')],
-      linAppX64: ['SKILLIQ-Desktop-1.0.0-x64.AppImage', Buffer.from('linappx64')],
+      linAppX64: ['SKILLIQ-Desktop-1.0.0-x86_64.AppImage', Buffer.from('linappx64')],
       linAppArm: ['SKILLIQ-Desktop-1.0.0-arm64.AppImage', Buffer.from('linapparm')],
       linDebX64: ['skilliq-desktop_1.0.0_amd64.deb', Buffer.from('lindebx64')],
       linDebArm: ['skilliq-desktop_1.0.0_arm64.deb', Buffer.from('lindebarm')],
@@ -282,6 +282,7 @@ describe('Phase 7 — Linux & macOS Production Readiness', () => {
     for (const [, [name, data]] of Object.entries(files)) {
       fs.writeFileSync(path.join(relDir, name), data);
     }
+    fs.writeFileSync(path.join(relDir, 'builder-debug.yml'), 'electronDownload:\n  mirror: custom\n');
 
     fs.writeFileSync(
       path.join(relDir, 'latest.yml'),
@@ -293,7 +294,11 @@ describe('Phase 7 — Linux & macOS Production Readiness', () => {
     );
     fs.writeFileSync(
       path.join(relDir, 'latest-linux.yml'),
-      `version: 1.0.0\nfiles:\n  - url: ${files.linAppX64[0]}\n    sha512: ${sha512(files.linAppX64[1])}\n    size: ${files.linAppX64[1].length}\n  - url: ${files.linAppArm[0]}\n    sha512: ${sha512(files.linAppArm[1])}\n    size: ${files.linAppArm[1].length}\n  - url: ${files.linDebX64[0]}\n    sha512: ${sha512(files.linDebX64[1])}\n    size: ${files.linDebX64[1].length}\n  - url: ${files.linDebArm[0]}\n    sha512: ${sha512(files.linDebArm[1])}\n    size: ${files.linDebArm[1].length}\n`
+      `version: 1.0.0\nfiles:\n  - url: ${files.linAppX64[0]}\n    sha512: ${sha512(files.linAppX64[1])}\n    size: ${files.linAppX64[1].length}\n  - url: ${files.linDebX64[0]}\n    sha512: ${sha512(files.linDebX64[1])}\n    size: ${files.linDebX64[1].length}\n`
+    );
+    fs.writeFileSync(
+      path.join(relDir, 'latest-linux-arm64.yml'),
+      `version: 1.0.0\nfiles:\n  - url: ${files.linAppArm[0]}\n    sha512: ${sha512(files.linAppArm[1])}\n    size: ${files.linAppArm[1].length}\n  - url: ${files.linDebArm[0]}\n    sha512: ${sha512(files.linDebArm[1])}\n    size: ${files.linDebArm[1].length}\n`
     );
 
     runGenerateManifest({
@@ -321,7 +326,7 @@ describe('Phase 7 — Linux & macOS Production Readiness', () => {
 
     expect(macX64.ok && macX64.entry.assetFilename).toBe('SKILLIQ-Desktop-1.0.0-x64.dmg');
     expect(macArm.ok && macArm.entry.assetFilename).toBe('SKILLIQ-Desktop-1.0.0-arm64.dmg');
-    expect(linX64.ok && linX64.entry.assetFilename).toBe('SKILLIQ-Desktop-1.0.0-x64.AppImage');
+    expect(linX64.ok && linX64.entry.assetFilename).toBe('SKILLIQ-Desktop-1.0.0-x86_64.AppImage');
     expect(linArm.ok && linArm.entry.assetFilename).toBe('SKILLIQ-Desktop-1.0.0-arm64.AppImage');
   });
 });

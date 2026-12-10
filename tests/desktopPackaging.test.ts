@@ -47,7 +47,7 @@ describe('Desktop Packaging & Asset Resolution', () => {
       'https://github.com/skilliq1337/skilliq/releases/download/v1.0.0/SKILLIQ-Desktop-1.0.0-arm64.dmg'
     );
     expect(buildGitHubReleaseAssetUrl('1.0.0', linuxFile)).toBe(
-      'https://github.com/skilliq1337/skilliq/releases/download/v1.0.0/SKILLIQ-Desktop-1.0.0-x64.AppImage'
+      'https://github.com/skilliq1337/skilliq/releases/download/v1.0.0/SKILLIQ-Desktop-1.0.0-x86_64.AppImage'
     );
   });
 

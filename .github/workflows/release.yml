@@ -337,9 +337,9 @@ jobs:
             test -f "release/SKILLIQ-Desktop-${VERSION}-arm64-mac.zip"
           elif [ "${{ matrix.platform }}" = "linux" ]; then
             test -f "release/${CHANNEL}-linux.yml"
-            test -f "release/SKILLIQ-Desktop-${VERSION}-x64.AppImage"
+            test -f "release/SKILLIQ-Desktop-${VERSION}-x86_64.AppImage"
             test -f "release/SKILLIQ-Desktop-${VERSION}-arm64.AppImage"
-            test -x "release/SKILLIQ-Desktop-${VERSION}-x64.AppImage"
+            test -x "release/SKILLIQ-Desktop-${VERSION}-x86_64.AppImage"
             test -x "release/SKILLIQ-Desktop-${VERSION}-arm64.AppImage"
             test -f "release/skilliq-desktop_${VERSION}_amd64.deb"
             test -f "release/skilliq-desktop_${VERSION}_arm64.deb"
@@ -349,6 +349,7 @@ jobs:
               dpkg-deb --contents "$deb_pkg" | grep -q 'resources/package-type'
             done
           fi
+          rm -f release/builder-debug.yml release/builder-effective-config.yaml
           node scripts/release-tools.mjs generate-manifest --dir release --version "$VERSION" --channel "$CHANNEL" --tag "${{ github.ref_name }}" --commit "${{ github.sha }}"
           node scripts/release-tools.mjs verify-checksums --dir release
 
@@ -366,6 +367,7 @@ jobs:
             release/*.deb
             release/*.blockmap
             release/*.yml
+            !release/builder-debug.yml
             release/SHA256SUMS.txt
             release/release-manifest.json
 

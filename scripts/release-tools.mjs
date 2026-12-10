@@ -69,6 +69,12 @@ function sha512Base64FileSync(filePath) {
   return hash.digest('base64');
 }
 
+const UPDATER_FEED_RE = /^(?:latest|beta|alpha)(?:-(?:mac|linux))?(?:-(?:x64|arm64))?\.yml$/i;
+
+export function isUpdaterFeedFilename(filename) {
+  return UPDATER_FEED_RE.test(path.basename(filename));
+}
+
 function classifyArtifact(filename) {
   const lower = filename.toLowerCase();
   let platform = 'unknown';
@@ -77,9 +83,9 @@ function classifyArtifact(filename) {
 
   if (lower.endsWith('.exe') || lower === 'latest.yml' || lower === 'beta.yml' || lower === 'alpha.yml' || lower.endsWith('.exe.blockmap')) {
     platform = 'windows';
-  } else if (lower.endsWith('.dmg') || lower.endsWith('-mac.zip') || lower.endsWith('-mac.yml') || lower.endsWith('.dmg.blockmap') || lower.endsWith('.zip.blockmap')) {
+  } else if (lower.endsWith('.dmg') || lower.endsWith('-mac.zip') || /-mac(?:-(?:x64|arm64))?\.yml$/.test(lower) || lower.endsWith('.dmg.blockmap') || lower.endsWith('.zip.blockmap')) {
     platform = 'macos';
-  } else if (lower.endsWith('.appimage') || lower.endsWith('.deb') || lower.endsWith('-linux.yml')) {
+  } else if (lower.endsWith('.appimage') || lower.endsWith('.deb') || /-linux(?:-(?:x64|arm64))?\.yml$/.test(lower)) {
     platform = 'linux';
   }
 
@@ -247,7 +253,7 @@ export function runGenerateManifest({
       ext === '.appimage' ||
       ext === '.deb' ||
       ext === '.blockmap' ||
-      ext === '.yml';
+      (ext === '.yml' && isUpdaterFeedFilename(filename));
 
     if (!isRelevant) continue;
 
@@ -382,7 +388,7 @@ export function runVerifyChecksums({ dir = 'release', requireAllPlatforms = fals
 
   const ymlFiles = fs
     .readdirSync(dir)
-    .filter((name) => name.endsWith('.yml'));
+    .filter((name) => isUpdaterFeedFilename(name));
 
   const expectedChannel = manifest.channel || 'latest';
   if (requireAllPlatforms) {
@@ -473,7 +479,11 @@ export function runGenerateAliasManifest({
     ],
     'macos-x64': [`SKILLIQ-Desktop-${ver}-x64.dmg`],
     'macos-arm64': [`SKILLIQ-Desktop-${ver}-arm64.dmg`],
-    'linux-x64': [`SKILLIQ-Desktop-${ver}-x64.AppImage`, `skilliq-desktop_${ver}_amd64.deb`],
+    'linux-x64': [
+      `SKILLIQ-Desktop-${ver}-x86_64.AppImage`,
+      `SKILLIQ-Desktop-${ver}-x64.AppImage`,
+      `skilliq-desktop_${ver}_amd64.deb`,
+    ],
     'linux-arm64': [`SKILLIQ-Desktop-${ver}-arm64.AppImage`, `skilliq-desktop_${ver}_arm64.deb`],
   };
 
