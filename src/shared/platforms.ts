@@ -104,7 +104,7 @@ export {
   type ReleaseAliasChannel,
 };
 
-export const DESKTOP_RELEASE_REPOSITORY = 'skilliq/skilliq-desktop';
+export const DESKTOP_RELEASE_REPOSITORY = 'skilliq1337/skilliq';
 
 export const PERMANENT_DESKTOP_DOWNLOAD_ENDPOINTS: Record<
   ReleaseAliasChannel,

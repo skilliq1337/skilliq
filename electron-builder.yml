@@ -21,8 +21,8 @@ files:
 asar: true
 publish:
   provider: github
-  owner: skilliq
-  repo: skilliq-desktop
+  owner: skilliq1337
+  repo: skilliq
   releaseType: release
   vPrefixedTagName: true
 win:

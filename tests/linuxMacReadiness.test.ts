@@ -88,7 +88,7 @@ describe('Phase 7 — Linux & macOS Production Readiness', () => {
   });
 
   it('validates Linux & macOS updater runtime prerequisites, architecture feeds, and failure classifications', () => {
-    const validYml = 'provider: github\nowner: skilliq\nrepo: skilliq-desktop\n';
+    const validYml = 'provider: github\nowner: skilliq1337\nrepo: skilliq\n';
 
     // Windows Authenticode publisher trust remains strictly enforced
     expect(

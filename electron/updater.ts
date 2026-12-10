@@ -584,8 +584,8 @@ export function inspectDesktopUpdaterRuntime(input: {
 
   if (
     !/^\s*provider:\s*github\b/m.test(input.rawAppUpdateYml) ||
-    !/^\s*owner:\s*skilliq\b/m.test(input.rawAppUpdateYml) ||
-    !/^\s*repo:\s*skilliq-desktop\b/m.test(input.rawAppUpdateYml)
+    !/^\s*owner:\s*skilliq1337\b/m.test(input.rawAppUpdateYml) ||
+    !/^\s*repo:\s*skilliq\b/m.test(input.rawAppUpdateYml)
   ) {
     return {
       supported: false,

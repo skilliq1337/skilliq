@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "react-example",
+      "name": "skilliq-desktop",
       "dependencies": {
         "@google/genai": "^2.4.0",
         "@tailwindcss/vite": "^4.3.3",
@@ -34,6 +34,26 @@
         "tsx": "^4.21.0",
         "typescript": "^7.0.2",
       },
+    },
+    "apps/mobile": {
+      "name": "@skilliq/mobile",
+      "version": "1.0.0",
+      "dependencies": {
+        "@skilliq/platform-adapters": "workspace:*",
+        "@skilliq/shared-core": "workspace:*",
+      },
+    },
+    "packages/platform-adapters": {
+      "name": "@skilliq/platform-adapters",
+      "version": "1.0.0",
+    },
+    "packages/release-contracts": {
+      "name": "@skilliq/release-contracts",
+      "version": "1.0.0",
+    },
+    "packages/shared-core": {
+      "name": "@skilliq/shared-core",
+      "version": "1.0.0",
     },
   },
   "trustedDependencies": [
@@ -346,6 +366,14 @@
     "@rolldown/pluginutils": ["@rolldown/pluginutils@1.1.1", "", {}, "sha512-glFIJDvLNDtJhT9qrMFWLPbvS+skxgt4L0K8Ei2YtnhPysAJnsI7nyxSJxKj4ADeKX0OLjC4ntRkwpLOoS3rwA=="],
 
     "@sindresorhus/is": ["@sindresorhus/is@4.6.0", "", {}, "sha512-t09vSN3MdfsyCHoFcTRCH/iUtG7OJ0CsjzB8cjAmKc/va/kIgeDI/TxsigdncE/4be734m0cvIYwNaV4i2XqAw=="],
+
+    "@skilliq/mobile": ["@skilliq/mobile@workspace:apps/mobile"],
+
+    "@skilliq/platform-adapters": ["@skilliq/platform-adapters@workspace:packages/platform-adapters"],
+
+    "@skilliq/release-contracts": ["@skilliq/release-contracts@workspace:packages/release-contracts"],
+
+    "@skilliq/shared-core": ["@skilliq/shared-core@workspace:packages/shared-core"],
 
     "@szmarczak/http-timer": ["@szmarczak/http-timer@4.0.6", "", { "dependencies": { "defer-to-connect": "^2.0.0" } }, "sha512-4BAffykYOgO+5nzBWYwE3W90sBgLJoUPRWWcL8wlyiM8IB8ipJz3UMJ9KXQd1RKQXpKp8Tutn80HZtWsu2u76w=="],
 

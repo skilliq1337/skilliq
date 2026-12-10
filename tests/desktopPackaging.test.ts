@@ -41,13 +41,13 @@ describe('Desktop Packaging & Asset Resolution', () => {
     const linuxFile = DESKTOP_RELEASE_ASSET_PATTERNS.linux.appImageX64('1.0.0');
 
     expect(buildGitHubReleaseAssetUrl('v1.0.0', winFile)).toBe(
-      'https://github.com/skilliq/skilliq-desktop/releases/download/v1.0.0/SKILLIQ-Desktop-Setup-1.0.0.exe'
+      'https://github.com/skilliq1337/skilliq/releases/download/v1.0.0/SKILLIQ-Desktop-Setup-1.0.0.exe'
     );
     expect(buildGitHubReleaseAssetUrl('1.0.0', macFile)).toBe(
-      'https://github.com/skilliq/skilliq-desktop/releases/download/v1.0.0/SKILLIQ-Desktop-1.0.0-arm64.dmg'
+      'https://github.com/skilliq1337/skilliq/releases/download/v1.0.0/SKILLIQ-Desktop-1.0.0-arm64.dmg'
     );
     expect(buildGitHubReleaseAssetUrl('1.0.0', linuxFile)).toBe(
-      'https://github.com/skilliq/skilliq-desktop/releases/download/v1.0.0/SKILLIQ-Desktop-1.0.0-x64.AppImage'
+      'https://github.com/skilliq1337/skilliq/releases/download/v1.0.0/SKILLIQ-Desktop-1.0.0-x64.AppImage'
     );
   });
 

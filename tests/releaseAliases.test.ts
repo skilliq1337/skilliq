@@ -114,7 +114,7 @@ describe('Release Aliases, Channel Manifest & Permanent Download URLs', () => {
         channel: 'latest',
         version: '1.4.0',
         gitTag: 'v1.4.0',
-        repository: 'skilliq/skilliq-desktop',
+        repository: 'skilliq1337/skilliq',
         publishedAt: '2026-12-07T18:00:00.000Z',
       }) as ChannelReleaseManifest;
 
@@ -129,7 +129,7 @@ describe('Release Aliases, Channel Manifest & Permanent Download URLs', () => {
         'linux-arm64',
       ]);
       expect(aliasManifest.targets['macos-arm64'].downloadUrl).toBe(
-        'https://github.com/skilliq/skilliq-desktop/releases/download/v1.4.0/SKILLIQ-Desktop-1.4.0-arm64.dmg'
+        'https://github.com/skilliq1337/skilliq/releases/download/v1.4.0/SKILLIQ-Desktop-1.4.0-arm64.dmg'
       );
 
       // Resolver finds local manifest and resolves permanent path cleanly

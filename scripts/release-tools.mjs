@@ -435,7 +435,7 @@ export function runGenerateAliasManifest({
   channel,
   version,
   gitTag = '',
-  repository = 'skilliq/skilliq-desktop',
+  repository = 'skilliq1337/skilliq',
   publishedAt = new Date().toISOString(),
 }) {
   if (!isReleaseAliasChannel(channel)) {
@@ -723,7 +723,7 @@ function main() {
         channel: args.channel || parseStrictSemver(args.version || pkg.version)?.channel || 'latest',
         version: args.version || pkg.version,
         gitTag: args.tag || '',
-        repository: args.repo || process.env.GITHUB_REPOSITORY || 'skilliq/skilliq-desktop',
+        repository: args.repo || process.env.GITHUB_REPOSITORY || 'skilliq1337/skilliq',
         publishedAt: args['published-at'] || new Date().toISOString(),
       });
       console.log(

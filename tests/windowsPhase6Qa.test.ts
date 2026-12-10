@@ -242,7 +242,7 @@ describe('Phase 6 — Windows Runtime QA & Packaging Verification', () => {
 
   it('enforces Windows Authenticode publisher trust verification and never relies on unsigned checksums alone', () => {
     expect(inspectWindowsAppUpdateTrust('')).toMatchObject({ trusted: false, publishers: [] });
-    expect(inspectWindowsAppUpdateTrust('provider: github\nowner: skilliq\nrepo: skilliq-desktop\n')).toMatchObject({
+    expect(inspectWindowsAppUpdateTrust('provider: github\nowner: skilliq1337\nrepo: skilliq\n')).toMatchObject({
       trusted: false,
       publishers: [],
     });
@@ -252,7 +252,7 @@ describe('Phase 6 — Windows Runtime QA & Packaging Verification', () => {
     });
 
     const singlePublisher = inspectWindowsAppUpdateTrust(
-      'provider: github\nowner: skilliq\nrepo: skilliq-desktop\npublisherName: "CN=SKILLIQ, O=SKILLIQ, C=US"\n'
+      'provider: github\nowner: skilliq1337\nrepo: skilliq\npublisherName: "CN=SKILLIQ, O=SKILLIQ, C=US"\n'
     );
     expect(singlePublisher).toEqual({
       trusted: true,
@@ -501,7 +501,7 @@ describe('Phase 6 — Windows Runtime QA & Packaging Verification', () => {
       expect(latestWinX64.entry.assetFilename).toBe('SKILLIQ-Desktop-Setup-1.0.0.exe');
       expect(latestWinArm.entry.assetFilename).toBe('SKILLIQ-Desktop-Setup-1.0.0.exe');
       expect(latestWinX64.entry.downloadUrl).toBe(
-        'https://github.com/skilliq/skilliq-desktop/releases/download/v1.0.0/SKILLIQ-Desktop-Setup-1.0.0.exe'
+        'https://github.com/skilliq1337/skilliq/releases/download/v1.0.0/SKILLIQ-Desktop-Setup-1.0.0.exe'
       );
     }
 

@@ -6,6 +6,7 @@ release/
 coverage/
 server.js
 .aistudio/
+public/assets/aistudio/
 .DS_Store
 *.log
 .env*

@@ -48,7 +48,7 @@ export async function loadChannelReleaseManifest(
     }
   }
 
-  const repository = (options.repository || 'skilliq/skilliq-desktop').trim();
+  const repository = (options.repository || 'skilliq1337/skilliq').trim();
   const cacheKey = `${repository}:${channel}`;
   if (!options.bypassCache) {
     const cached = manifestCache.get(cacheKey);

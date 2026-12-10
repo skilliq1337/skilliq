@@ -93,7 +93,7 @@ describe('Electron Auto-Updater Security & Validation', () => {
     expect(isSafeUpdateFileUrl('SKILLIQ-Desktop-1.1.0-x64.AppImage')).toBe(true);
     expect(isSafeUpdateFileUrl('../evil.exe')).toBe(false);
     expect(isSafeUpdateFileUrl('https://evil.example/evil.exe')).toBe(false);
-    expect(isSafeUpdateFileUrl('http://github.com/skilliq/skilliq-desktop/releases/a.exe')).toBe(false);
+    expect(isSafeUpdateFileUrl('http://github.com/skilliq1337/skilliq/releases/a.exe')).toBe(false);
 
     expect(isArchitectureCompatibleWithAsset('SKILLIQ-Desktop-1.1.0-arm64.dmg', 'arm64')).toBe(true);
     expect(isArchitectureCompatibleWithAsset('SKILLIQ-Desktop-1.1.0-arm64.dmg', 'x64')).toBe(false);
