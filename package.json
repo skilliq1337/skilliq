@@ -1,0 +1,70 @@
+{
+  "name": "skilliq-desktop",
+  "private": true,
+  "version": "1.0.0",
+  "description": "SKILLIQ Desktop — Virtual School & Structured YouTube Learning Platform",
+  "author": "SKILLIQ <support@skilliq1337.online>",
+  "homepage": "https://www.skilliq1337.online",
+  "desktopName": "skilliq-desktop.desktop",
+  "main": "dist-electron/main.js",
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "tsx server.ts",
+    "build": "vite build",
+    "build:electron": "vite build --mode electron",
+    "start": "tsx server.ts",
+    "preview": "vite preview",
+    "clean": "rm -rf dist dist-electron release server.js",
+    "lint": "tsc --noEmit",
+    "test": "vitest run",
+    "electron:compile": "tsc -p electron/tsconfig.json",
+    "electron:dev": "npm run electron:compile && electron .",
+    "dist:win": "npm run build:electron && npm run electron:compile && electron-builder --win",
+    "dist:mac": "npm run build:electron && npm run electron:compile && electron-builder --mac",
+    "dist:mac:universal": "npm run build:electron && npm run electron:compile && electron-builder --mac --universal",
+    "dist:linux": "npm run build:electron && npm run electron:compile && electron-builder --linux",
+    "release:verify-version": "node scripts/release-tools.mjs verify-version",
+    "release:manifest": "node scripts/release-tools.mjs generate-manifest",
+    "release:verify-checksums": "node scripts/release-tools.mjs verify-checksums",
+    "release:audit-secrets": "node scripts/release-tools.mjs audit-secrets",
+    "release:verify-workflows": "node scripts/release-tools.mjs verify-workflows"
+  },
+  "dependencies": {
+    "@google/genai": "^2.4.0",
+    "@tailwindcss/vite": "^4.3.3",
+    "@vitejs/plugin-react": "^6.1.1",
+    "dotenv": "^17.2.3",
+    "electron-updater": "^6.8.11",
+    "express": "^4.21.2",
+    "firebase": "^13.4.0",
+    "firebase-admin": "^14.5.1",
+    "jspdf": "^4.2.1",
+    "lucide-react": "^0.546.0",
+    "motion": "^12.23.24",
+    "react": "^19.0.1",
+    "react-dom": "^19.0.1",
+    "vite": "^8.3.0",
+    "vitest": "^5.1.2"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.21",
+    "@types/node": "^22.14.0",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "autoprefixer": "^10.4.21",
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.25.0",
+    "tailwindcss": "^4.3.3",
+    "tsx": "^4.21.0",
+    "typescript": "^7.0.2"
+  },
+  "trustedDependencies": [
+    "electron",
+    "esbuild"
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "expo": {
+    "name": "SKILLIQ",
+    "slug": "skilliq-mobile",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "scheme": "skilliq",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "bundleIdentifier": "edu.skilliq.mobile",
+      "supportsTablet": true
+    },
+    "android": {
+      "package": "edu.skilliq.mobile"
+    },
+    "extra": {
+      "firebaseProjectId": "skilliq1337school",
+      "youtubePolicy": "official-embed-only"
+    }
+  }
+}

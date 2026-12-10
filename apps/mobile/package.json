@@ -1,0 +1,14 @@
+{
+  "name": "@skilliq/mobile",
+  "version": "1.0.0",
+  "private": true,
+  "description": "SKILLIQ Android & iOS foundation (React Native / Expo compatible architecture)",
+  "main": "src/screens/MobileAppFoundation.tsx",
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@skilliq/platform-adapters": "workspace:*",
+    "@skilliq/shared-core": "workspace:*"
+  }
+}

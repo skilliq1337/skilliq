@@ -1,0 +1,106 @@
+appId: edu.skilliq.desktop
+productName: SKILLIQ Desktop
+copyright: Copyright © 2026 SKILLIQ
+directories:
+  output: release
+  buildResources: build-resources
+files:
+  - dist/**/*
+  - "!dist/assets/aistudio/**/*"
+  - dist-electron/**/*
+  - build-resources/icon.png
+  - package.json
+  - "!**/*.map"
+  - "!**/*.p12"
+  - "!**/*.pfx"
+  - "!**/*.key"
+  - "!**/*.pem"
+  - "!**/*.asc"
+  - "!**/*.p8"
+  - "!build-resources/entitlements*.plist"
+asar: true
+publish:
+  provider: github
+  owner: skilliq
+  repo: skilliq-desktop
+  releaseType: release
+  vPrefixedTagName: true
+win:
+  icon: build-resources/icon.ico
+  verifyUpdateCodeSignature: true
+  signtoolOptions:
+    signingHashAlgorithms:
+      - sha256
+    rfc3161TimeStampServer: http://timestamp.digicert.com
+    timeStampServer: http://timestamp.digicert.com
+  target:
+    - target: nsis
+      arch:
+        - x64
+        - arm64
+nsis:
+  artifactName: SKILLIQ-Desktop-Setup-${version}.${ext}
+  unicode: true
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  deleteAppDataOnUninstall: false
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+mac:
+  icon: build-resources/icon.icns
+  category: public.app-category.education
+  minimumSystemVersion: "12.0"
+  darkModeSupport: true
+  hardenedRuntime: true
+  strictVerify: true
+  gatekeeperAssess: false
+  entitlements: build-resources/entitlements.mac.plist
+  entitlementsInherit: build-resources/entitlements.mac.inherit.plist
+  timestamp: http://timestamp.apple.com/ts01
+  artifactName: SKILLIQ-Desktop-${version}-${arch}-mac.${ext}
+  target:
+    - target: dmg
+      arch:
+        - x64
+        - arm64
+    - target: zip
+      arch:
+        - x64
+        - arm64
+dmg:
+  artifactName: SKILLIQ-Desktop-${version}-${arch}.${ext}
+  iconSize: 80
+  window:
+    width: 540
+    height: 380
+linux:
+  icon: build-resources/icon.png
+  category: Education
+  maintainer: SKILLIQ <support@skilliq1337.online>
+  vendor: SKILLIQ
+  synopsis: Virtual School & Structured YouTube Learning Platform
+  syncDesktopName: true
+  desktop:
+    entry:
+      GenericName: Virtual School
+      Keywords: education;learning;courses;youtube;
+      StartupNotify: "true"
+  target:
+    - target: AppImage
+      arch:
+        - x64
+        - arm64
+    - target: deb
+      arch:
+        - x64
+        - arm64
+appImage:
+  artifactName: SKILLIQ-Desktop-${version}-${arch}.${ext}
+deb:
+  artifactName: skilliq-desktop_${version}_${arch}.${ext}
+  packageCategory: education
+  priority: optional
+  recommends:
+    - "libayatana-appindicator3-1 | libappindicator3-1"
+

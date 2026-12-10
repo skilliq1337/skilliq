@@ -1,0 +1,145 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import {
+  compareSemver,
+  isValidSemver,
+  parseSemver,
+  resolveReleaseChannel,
+  validateReleaseTagMatchesPackageVersion,
+} from '../src/shared/versioning.ts';
+import {
+  runAuditSecrets,
+  runGenerateManifest,
+  runVerifyChecksums,
+  runVerifyVersion,
+  runVerifyWorkflows,
+} from '../scripts/release-tools.mjs';
+
+describe('Release Infrastructure, Versioning & Integrity', () => {
+  it('validates Semantic Versioning for stable, beta, and alpha releases', () => {
+    expect(isValidSemver('1.0.0')).toBe(true);
+    expect(isValidSemver('1.2.3-beta.1')).toBe(true);
+    expect(isValidSemver('1.2.3-alpha.0')).toBe(true);
+    expect(isValidSemver('1.2')).toBe(false);
+    expect(isValidSemver('1.2.3-rc.1')).toBe(false);
+
+    expect(resolveReleaseChannel('1.0.0')).toBe('latest');
+    expect(resolveReleaseChannel('1.0.0-beta.2')).toBe('beta');
+    expect(resolveReleaseChannel('1.0.0-alpha.1')).toBe('alpha');
+    expect(parseSemver('v2.1.0-beta.3')?.normalized).toBe('2.1.0-beta.3');
+    expect(compareSemver('1.0.0', '1.0.0-beta.1')).toBe(1);
+
+    expect(validateReleaseTagMatchesPackageVersion('v1.0.0', '1.0.0').ok).toBe(true);
+    expect(validateReleaseTagMatchesPackageVersion('v1.0.0-beta.1', '1.0.0-beta.1').ok).toBe(true);
+    expect(validateReleaseTagMatchesPackageVersion('v1.0.1', '1.0.0').ok).toBe(false);
+    expect(validateReleaseTagMatchesPackageVersion('1.0.0', '1.0.0').ok).toBe(false);
+  });
+
+  it('verifies repository version, electron-builder config, entitlements, and CI workflows', () => {
+    const versionRes = runVerifyVersion({ rootDir: process.cwd() });
+    expect(versionRes.ok).toBe(true);
+    expect(versionRes.channel).toBe('latest');
+
+    const workflowRes = runVerifyWorkflows({ rootDir: process.cwd() });
+    expect(workflowRes.ok).toBe(true);
+
+    const builderYml = fs.readFileSync(path.join(process.cwd(), 'electron-builder.yml'), 'utf8');
+    expect(builderYml).toContain('signingHashAlgorithms:');
+    expect(builderYml).toContain('sha256');
+    expect(builderYml).toContain('hardenedRuntime: true');
+    expect(builderYml).toContain('entitlements: build-resources/entitlements.mac.plist');
+    expect(builderYml).toContain('!**/*.p12');
+    expect(builderYml).toContain('!**/*.key');
+    expect(builderYml).toContain('!**/*.map');
+
+    const mainTs = fs.readFileSync(path.join(process.cwd(), 'electron/main.ts'), 'utf8');
+    expect(mainTs).toContain('autoUpdater.allowDowngrade = false');
+    expect(mainTs).toContain('autoUpdater.autoInstallOnAppQuit = false');
+
+    const macPlist = fs.readFileSync(
+      path.join(process.cwd(), 'build-resources/entitlements.mac.plist'),
+      'utf8'
+    );
+    expect(macPlist).toContain('com.apple.security.cs.allow-jit');
+    expect(macPlist).toContain('com.apple.security.network.client');
+  });
+
+  it('generates SHA256SUMS + release-manifest.json and catches tampered installers or updater YAML', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'skilliq-release-test-'));
+    try {
+      const winBin = Buffer.from('fake-pe-installer-payload');
+      const macBin = Buffer.from('fake-dmg-payload');
+      const linBin = Buffer.from('fake-appimage-payload');
+
+      fs.writeFileSync(path.join(tmpDir, 'SKILLIQ-Desktop-Setup-1.0.0.exe'), winBin);
+      fs.writeFileSync(path.join(tmpDir, 'SKILLIQ-Desktop-1.0.0-x64.dmg'), macBin);
+      fs.writeFileSync(path.join(tmpDir, 'SKILLIQ-Desktop-1.0.0-x64.AppImage'), linBin);
+
+      const sha512 = (buf: Buffer) => crypto.createHash('sha512').update(buf).digest('base64');
+      fs.writeFileSync(
+        path.join(tmpDir, 'latest.yml'),
+        `version: 1.0.0\nfiles:\n  - url: SKILLIQ-Desktop-Setup-1.0.0.exe\n    sha512: ${sha512(winBin)}\n    size: ${winBin.length}\n`
+      );
+      fs.writeFileSync(
+        path.join(tmpDir, 'latest-mac.yml'),
+        `version: 1.0.0\nfiles:\n  - url: SKILLIQ-Desktop-1.0.0-x64.dmg\n    sha512: ${sha512(macBin)}\n    size: ${macBin.length}\n`
+      );
+      fs.writeFileSync(
+        path.join(tmpDir, 'latest-linux.yml'),
+        `version: 1.0.0\nfiles:\n  - url: SKILLIQ-Desktop-1.0.0-x64.AppImage\n    sha512: ${sha512(linBin)}\n    size: ${linBin.length}\n`
+      );
+
+      const manifest = runGenerateManifest({
+        dir: tmpDir,
+        version: '1.0.0',
+        channel: 'latest',
+        gitTag: 'v1.0.0',
+        gitCommit: 'abc1234',
+      });
+      expect(manifest.artifactCount).toBe(6);
+      expect(fs.existsSync(path.join(tmpDir, 'SHA256SUMS.txt'))).toBe(true);
+      expect(fs.existsSync(path.join(tmpDir, 'release-manifest.json'))).toBe(true);
+
+      const verified = runVerifyChecksums({ dir: tmpDir, requireAllPlatforms: true });
+      expect(verified.ok).toBe(true);
+      expect(verified.verifiedChecksums).toBe(6);
+      expect(verified.verifiedUpdaterFeeds).toBe(3);
+
+      // Tamper installer bytes without updating checksums -> verification MUST fail
+      fs.writeFileSync(path.join(tmpDir, 'SKILLIQ-Desktop-Setup-1.0.0.exe'), Buffer.from('tampered'));
+      expect(() => runVerifyChecksums({ dir: tmpDir, requireAllPlatforms: true })).toThrow(
+        /SHA-256 mismatch/
+      );
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('audits built output directories and fails if private keys, certificates, or server secrets appear', () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'skilliq-audit-test-'));
+    try {
+      const distDir = path.join(tmpRoot, 'dist');
+      fs.mkdirSync(distDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(distDir, 'desktop-runtime.json'),
+        JSON.stringify({
+          apiBaseUrl: 'https://api.skilliq1337.online',
+          publicAppUrl: 'https://skilliq1337.online',
+          googleOAuthClientId: '122781032523-test.apps.googleusercontent.com',
+        })
+      );
+      expect(runAuditSecrets({ rootDir: tmpRoot, dirs: ['dist'] }).ok).toBe(true);
+
+      // Adding unexpected key or certificate file triggers failure
+      fs.writeFileSync(path.join(distDir, 'signing-cert.p12'), 'binary');
+      expect(() => runAuditSecrets({ rootDir: tmpRoot, dirs: ['dist'] })).toThrow(
+        /Secret hygiene audit failed/
+      );
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+});

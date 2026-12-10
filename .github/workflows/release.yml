@@ -1,0 +1,468 @@
+name: Release — Cross-Platform Desktop Installers
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      allow_unsigned:
+        description: 'Build unsigned internal test artifacts only (never published to GitHub Releases)'
+        required: true
+        type: boolean
+        default: true
+      release_alias:
+        description: 'Channel alias to associate with verified release builds (auto, latest, beta, alpha)'
+        required: true
+        type: choice
+        default: auto
+        options:
+          - auto
+          - latest
+          - beta
+          - alpha
+
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify Version, Configuration & Security Tests
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      channel: ${{ steps.version.outputs.channel }}
+      alias_channel: ${{ steps.version.outputs.alias_channel }}
+      is_prerelease: ${{ steps.version.outputs.is_prerelease }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install dependencies cleanly from lockfile
+        run: bun install --frozen-lockfile
+
+      - name: Verify SemVer version, tag parity & release alias compatibility
+        id: version
+        shell: bash
+        env:
+          REQUESTED_ALIAS: ${{ inputs.release_alias || 'auto' }}
+        run: |
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            OUT="$(node scripts/release-tools.mjs verify-version --tag "${{ github.ref_name }}")"
+          else
+            OUT="$(node scripts/release-tools.mjs verify-version)"
+          fi
+          echo "$OUT"
+          VERSION="$(node -e 'const d = JSON.parse(process.argv[1]); console.log(d.version)' "$OUT")"
+          CHANNEL="$(node -e 'const d = JSON.parse(process.argv[1]); console.log(d.channel)' "$OUT")"
+          IS_PRE="$(node -e 'const d = JSON.parse(process.argv[1]); console.log(String(d.isPrerelease))' "$OUT")"
+          if [ "$REQUESTED_ALIAS" = "auto" ]; then
+            ALIAS_CHANNEL="$CHANNEL"
+          else
+            ALIAS_CHANNEL="$REQUESTED_ALIAS"
+          fi
+          if [ "$ALIAS_CHANNEL" = "latest" ] && [ "$CHANNEL" != "latest" ]; then
+            echo "::error::Channel isolation error: prerelease $VERSION ($CHANNEL) cannot update latest alias."
+            exit 1
+          fi
+          if [ "$ALIAS_CHANNEL" = "beta" ] && [ "$CHANNEL" = "alpha" ]; then
+            echo "::error::Channel isolation error: alpha version $VERSION cannot update beta alias."
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
+          echo "alias_channel=$ALIAS_CHANNEL" >> "$GITHUB_OUTPUT"
+          echo "is_prerelease=$IS_PRE" >> "$GITHUB_OUTPUT"
+
+      - name: Validate public desktop runtime build variables
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
+          VITE_PUBLIC_APP_URL: ${{ vars.VITE_PUBLIC_APP_URL }}
+          VITE_GOOGLE_OAUTH_CLIENT_ID: ${{ vars.VITE_GOOGLE_OAUTH_CLIENT_ID }}
+        run: |
+          if [ -z "$VITE_API_BASE_URL" ]; then
+            echo "::error::Missing repository variable VITE_API_BASE_URL (must be HTTPS production backend URL)."
+            exit 1
+          fi
+          case "$VITE_API_BASE_URL" in
+            https://localhost*|https://127.*|https://0.0.0.0*|https://10.*|https://192.168.*|https://*.local*|https://*.internal*)
+              echo "::error::VITE_API_BASE_URL cannot point to loopback, private, or internal hosts."
+              exit 1
+              ;;
+            https://*) ;;
+            *)
+              echo "::error::VITE_API_BASE_URL must use https:// in production desktop releases."
+              exit 1
+              ;;
+          esac
+          if [ -z "$VITE_PUBLIC_APP_URL" ]; then
+            echo "::error::Missing repository variable VITE_PUBLIC_APP_URL (must be public HTTPS web origin)."
+            exit 1
+          fi
+          case "$VITE_PUBLIC_APP_URL" in
+            https://localhost*|https://127.*|https://0.0.0.0*|https://10.*|https://192.168.*|https://*.local*|https://*.internal*)
+              echo "::error::VITE_PUBLIC_APP_URL cannot point to loopback, private, or internal hosts."
+              exit 1
+              ;;
+            https://*) ;;
+            *)
+              echo "::error::VITE_PUBLIC_APP_URL must use https:// in production desktop releases."
+              exit 1
+              ;;
+          esac
+          if [ -z "$VITE_GOOGLE_OAUTH_CLIENT_ID" ]; then
+            echo "::error::Missing repository variable VITE_GOOGLE_OAUTH_CLIENT_ID for Desktop Google Sign-In."
+            exit 1
+          fi
+
+      - name: Run TypeScript checks, workflow validation & Vitest suite
+        run: |
+          bun run lint
+          bun run electron:compile
+          bun run release:verify-workflows
+          bun run test
+
+  build:
+    name: Package ${{ matrix.label }}
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: win
+            label: Windows (NSIS x64 + arm64)
+            artifact_name: installers-win
+          - os: macos-latest
+            platform: mac
+            label: macOS (DMG + ZIP x64 + arm64)
+            artifact_name: installers-mac
+          - os: ubuntu-latest
+            platform: linux
+            label: Linux (AppImage + DEB x64 + arm64)
+            artifact_name: installers-linux
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Enforce production code-signing & notarization credentials
+        shell: bash
+        env:
+          IS_PROD_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
+          ALLOW_UNSIGNED: ${{ inputs.allow_unsigned || 'false' }}
+          HAS_CSC_LINK: ${{ secrets.CSC_LINK != '' }}
+          HAS_CSC_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD != '' }}
+          HAS_APPLE_ID: ${{ secrets.APPLE_ID != '' }}
+          HAS_APPLE_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD != '' }}
+          HAS_APPLE_TEAM: ${{ secrets.APPLE_TEAM_ID != '' }}
+          HAS_APPLE_API_KEY: ${{ secrets.APPLE_API_KEY != '' }}
+          HAS_APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID != '' }}
+          HAS_APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER != '' }}
+        run: |
+          if [ "$IS_PROD_TAG" = "true" ] || [ "$ALLOW_UNSIGNED" != "true" ]; then
+            if [ "${{ matrix.platform }}" = "win" ]; then
+              if [ "$HAS_CSC_LINK" != "true" ] || [ "$HAS_CSC_PASSWORD" != "true" ]; then
+                echo "::error::Production Windows signing requires CSC_LINK and CSC_KEY_PASSWORD secrets."
+                exit 1
+              fi
+            elif [ "${{ matrix.platform }}" = "mac" ]; then
+              if [ "$HAS_CSC_LINK" != "true" ] || [ "$HAS_CSC_PASSWORD" != "true" ]; then
+                echo "::error::Production macOS signing requires CSC_LINK and CSC_KEY_PASSWORD secrets."
+                exit 1
+              fi
+              HAS_NOTARY_APPLE_ID="false"
+              if [ "$HAS_APPLE_ID" = "true" ] && [ "$HAS_APPLE_PASSWORD" = "true" ] && [ "$HAS_APPLE_TEAM" = "true" ]; then
+                HAS_NOTARY_APPLE_ID="true"
+              fi
+              HAS_NOTARY_API_KEY="false"
+              if [ "$HAS_APPLE_API_KEY" = "true" ] && [ "$HAS_APPLE_API_KEY_ID" = "true" ] && [ "$HAS_APPLE_API_ISSUER" = "true" ]; then
+                HAS_NOTARY_API_KEY="true"
+              fi
+              if [ "$HAS_NOTARY_APPLE_ID" != "true" ] && [ "$HAS_NOTARY_API_KEY" != "true" ]; then
+                echo "::error::Production macOS notarization requires either APPLE_API_KEY/APPLE_API_KEY_ID/APPLE_API_ISSUER or APPLE_ID/APPLE_APP_SPECIFIC_PASSWORD/APPLE_TEAM_ID."
+                exit 1
+              fi
+            fi
+          fi
+
+      - name: Install Linux packaging dependencies
+        if: matrix.os == 'ubuntu-latest'
+        run: sudo apt-get update && sudo apt-get install -y xz-utils dpkg fakeroot
+
+      - name: Install dependencies cleanly from lockfile
+        run: bun install --frozen-lockfile
+
+      - name: Ensure Electron runtime binary is present
+        run: node node_modules/electron/install.js
+
+      - name: Build Electron frontend & main process
+        env:
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
+          VITE_PUBLIC_APP_URL: ${{ vars.VITE_PUBLIC_APP_URL }}
+          VITE_GOOGLE_OAUTH_CLIENT_ID: ${{ vars.VITE_GOOGLE_OAUTH_CLIENT_ID }}
+          VITE_YOUTUBE_EMBED_ORIGIN: ${{ vars.VITE_YOUTUBE_EMBED_ORIGIN }}
+        run: |
+          bun run build:electron
+          bun run electron:compile
+
+      - name: Audit built renderer and main artifacts for leaked secrets
+        run: node scripts/release-tools.mjs audit-secrets --dirs dist,dist-electron
+
+      - name: Prepare Apple Notary API key file if provided as raw PEM or base64
+        if: matrix.platform == 'mac' && (startsWith(github.ref, 'refs/tags/v') || inputs.allow_unsigned != true)
+        shell: bash
+        env:
+          RAW_APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+        run: |
+          if [ -n "$RAW_APPLE_API_KEY" ]; then
+            if [ -f "$RAW_APPLE_API_KEY" ]; then
+              echo "APPLE_API_KEY_PATH=$RAW_APPLE_API_KEY" >> "$GITHUB_ENV"
+            else
+              KEY_PATH="${RUNNER_TEMP}/AuthKey_${KEY_ID:-notary}.p8"
+              if printf '%s' "$RAW_APPLE_API_KEY" | grep -q 'BEGIN PRIVATE KEY'; then
+                printf '%s\n' "$RAW_APPLE_API_KEY" > "$KEY_PATH"
+              else
+                printf '%s' "$RAW_APPLE_API_KEY" | base64 --decode > "$KEY_PATH"
+              fi
+              chmod 600 "$KEY_PATH"
+              echo "APPLE_API_KEY_PATH=$KEY_PATH" >> "$GITHUB_ENV"
+            fi
+          fi
+
+      - name: Package signed production installers
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.allow_unsigned != true
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_API_KEY: ${{ env.APPLE_API_KEY_PATH }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: npx electron-builder --${{ matrix.platform }} --publish never
+
+      - name: Clean up temporary Apple Notary API key file
+        if: always() && matrix.platform == 'mac'
+        shell: bash
+        run: |
+          rm -f "${RUNNER_TEMP}"/AuthKey_*.p8
+
+      - name: Package unsigned internal test installers
+        if: (!startsWith(github.ref, 'refs/tags/v')) && inputs.allow_unsigned == true
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npx electron-builder --${{ matrix.platform }} --publish never
+
+      - name: Verify signed Windows Authenticode signature & updater trust config
+        if: matrix.platform == 'win' && (startsWith(github.ref, 'refs/tags/v') || inputs.allow_unsigned != true)
+        shell: pwsh
+        run: |
+          $exes = Get-ChildItem -Path release -Filter *.exe
+          if ($exes.Count -eq 0) { throw "No Windows installer found" }
+          foreach ($exe in $exes) {
+            $sig = Get-AuthenticodeSignature $exe.FullName
+            if ($sig.Status -ne 'Valid') {
+              throw "Invalid Authenticode signature on $($exe.Name): $($sig.Status)"
+            }
+          }
+          $appUpdates = Get-ChildItem -Path release -Filter app-update.yml -Recurse -ErrorAction SilentlyContinue
+          if ($appUpdates.Count -eq 0) {
+            throw "Missing packaged Windows app-update.yml inside release output"
+          }
+          foreach ($cfg in $appUpdates) {
+            $raw = Get-Content -Path $cfg.FullName -Raw
+            if ($raw -notmatch '(?m)^\s*publisherName\s*:') {
+              throw "Windows updater publisherName missing from $($cfg.FullName)"
+            }
+          }
+
+      - name: Verify signed and stapled macOS app bundles
+        if: matrix.platform == 'mac' && (startsWith(github.ref, 'refs/tags/v') || inputs.allow_unsigned != true)
+        shell: bash
+        run: |
+          FOUND_APP=0
+          for app_bundle in release/mac*/*.app; do
+            if [ -d "$app_bundle" ]; then
+              FOUND_APP=1
+              codesign --verify --deep --strict --verbose=2 "$app_bundle"
+              spctl --assess --type execute --verbose=4 "$app_bundle"
+              xcrun stapler validate "$app_bundle"
+            fi
+          done
+          if [ "$FOUND_APP" -ne 1 ]; then
+            echo "::error::No signed macOS .app bundle found under release/mac*."
+            exit 1
+          fi
+
+      - name: Verify generated architecture installers, updater metadata & checksums
+        shell: bash
+        run: |
+          VERSION="${{ needs.verify.outputs.version }}"
+          CHANNEL="${{ needs.verify.outputs.channel }}"
+          ls -la release
+          if [ "${{ matrix.platform }}" = "win" ]; then
+            test -f "release/${CHANNEL}.yml"
+            test -f "release/SKILLIQ-Desktop-Setup-${VERSION}.exe"
+          elif [ "${{ matrix.platform }}" = "mac" ]; then
+            test -f "release/${CHANNEL}-mac.yml"
+            test -f "release/SKILLIQ-Desktop-${VERSION}-x64.dmg"
+            test -f "release/SKILLIQ-Desktop-${VERSION}-arm64.dmg"
+            test -f "release/SKILLIQ-Desktop-${VERSION}-x64-mac.zip"
+            test -f "release/SKILLIQ-Desktop-${VERSION}-arm64-mac.zip"
+          elif [ "${{ matrix.platform }}" = "linux" ]; then
+            test -f "release/${CHANNEL}-linux.yml"
+            test -f "release/SKILLIQ-Desktop-${VERSION}-x64.AppImage"
+            test -f "release/SKILLIQ-Desktop-${VERSION}-arm64.AppImage"
+            test -x "release/SKILLIQ-Desktop-${VERSION}-x64.AppImage"
+            test -x "release/SKILLIQ-Desktop-${VERSION}-arm64.AppImage"
+            test -f "release/skilliq-desktop_${VERSION}_amd64.deb"
+            test -f "release/skilliq-desktop_${VERSION}_arm64.deb"
+            for deb_pkg in "release/skilliq-desktop_${VERSION}_amd64.deb" "release/skilliq-desktop_${VERSION}_arm64.deb"; do
+              dpkg-deb --info "$deb_pkg" >/dev/null
+              dpkg-deb --contents "$deb_pkg" | grep -q '/usr/share/applications/skilliq-desktop.desktop'
+              dpkg-deb --contents "$deb_pkg" | grep -q 'resources/package-type'
+            done
+          fi
+          node scripts/release-tools.mjs generate-manifest --dir release --version "$VERSION" --channel "$CHANNEL" --tag "${{ github.ref_name }}" --commit "${{ github.sha }}"
+          node scripts/release-tools.mjs verify-checksums --dir release
+
+      - name: Upload platform installers, checksums & updater metadata
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            release/*.exe
+            release/*.dmg
+            release/*.zip
+            release/*.AppImage
+            release/*.deb
+            release/*.blockmap
+            release/*.yml
+            release/SHA256SUMS.txt
+            release/release-manifest.json
+
+  publish-release:
+    name: Publish Atomic GitHub Release
+    needs: [verify, build]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Download all verified platform installers
+        uses: actions/download-artifact@v4
+        with:
+          path: collected-installers
+          merge-multiple: true
+
+      - name: Regenerate combined release manifest and verify all platform checksums & SHA-512 feeds
+        shell: bash
+        run: |
+          rm -f collected-installers/SHA256SUMS.txt collected-installers/release-manifest.json
+          node scripts/release-tools.mjs generate-manifest \
+            --dir collected-installers \
+            --version "${{ needs.verify.outputs.version }}" \
+            --channel "${{ needs.verify.outputs.channel }}" \
+            --tag "${{ github.ref_name }}" \
+            --commit "${{ github.sha }}"
+          node scripts/release-tools.mjs verify-checksums --dir collected-installers --require-all-platforms true
+
+      - name: Optional GPG sign SHA256SUMS.txt when GPG secret is configured
+        if: secrets.GPG_PRIVATE_KEY != ''
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+        run: |
+          gpg --batch --import <(printf '%s' "$GPG_PRIVATE_KEY")
+          gpg --batch --yes --pinentry-mode loopback --passphrase "$GPG_PASSPHRASE" \
+            --armor --detach-sign --output collected-installers/SHA256SUMS.txt.asc collected-installers/SHA256SUMS.txt
+          gpg --verify collected-installers/SHA256SUMS.txt.asc collected-installers/SHA256SUMS.txt
+
+      - name: Generate permanent channel manifest for verified artifacts
+        shell: bash
+        run: |
+          node scripts/release-tools.mjs generate-alias-manifest \
+            --dir collected-installers \
+            --channel "${{ needs.verify.outputs.alias_channel }}" \
+            --version "${{ needs.verify.outputs.version }}" \
+            --tag "${{ github.ref_name }}" \
+            --repo "${{ github.repository }}"
+
+      - name: Create or update draft GitHub Release and publish atomically
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ github.ref_name }}
+          IS_PRERELEASE: ${{ needs.verify.outputs.is_prerelease }}
+        run: |
+          PRERELEASE_FLAG=""
+          if [ "$IS_PRERELEASE" = "true" ]; then
+            PRERELEASE_FLAG="--prerelease"
+          fi
+          if ! gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release create "$TAG_NAME" --draft $PRERELEASE_FLAG --verify-tag --title "SKILLIQ Desktop $TAG_NAME" --generate-notes
+          fi
+          gh release upload "$TAG_NAME" collected-installers/* --clobber
+          gh release edit "$TAG_NAME" --draft=false
+
+      - name: Atomically update rolling channel alias pointer (preserving historical releases)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ github.ref_name }}
+          ALIAS_CHANNEL: ${{ needs.verify.outputs.alias_channel }}
+          TARGET_COMMIT: ${{ github.sha }}
+        run: |
+          ALIAS_TAG="desktop-${ALIAS_CHANNEL}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f "$ALIAS_TAG" "$TARGET_COMMIT"
+          git push origin "refs/tags/${ALIAS_TAG}" --force
+          PRERELEASE_FLAG=""
+          if [ "$ALIAS_CHANNEL" != "latest" ]; then
+            PRERELEASE_FLAG="--prerelease"
+          fi
+          if ! gh release view "$ALIAS_TAG" >/dev/null 2>&1; then
+            gh release create "$ALIAS_TAG" $PRERELEASE_FLAG --target "$TARGET_COMMIT" --title "SKILLIQ Desktop (${ALIAS_CHANNEL} -> ${TAG_NAME})" --notes "Rolling permanent channel pointer for ${ALIAS_CHANNEL}. Points to verified release ${TAG_NAME} without modifying historical releases."
+          else
+            gh release edit "$ALIAS_TAG" $PRERELEASE_FLAG --title "SKILLIQ Desktop (${ALIAS_CHANNEL} -> ${TAG_NAME})" --notes "Rolling permanent channel pointer for ${ALIAS_CHANNEL}. Points to verified release ${TAG_NAME} without modifying historical releases."
+          fi
+          gh release upload "$ALIAS_TAG" \
+            "collected-installers/channel-manifest-${ALIAS_CHANNEL}.json" \
+            "collected-installers/channel-manifest.json" \
+            "collected-installers/SHA256SUMS.txt" \
+            --clobber

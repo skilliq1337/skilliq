@@ -1,0 +1,212 @@
+import type {
+  DesktopBridgeAPI,
+  DesktopUpdateChannel,
+  DesktopUpdateStatusPayload,
+} from '../../electron/preload.ts';
+
+declare global {
+  interface Window {
+    skilliqDesktop?: DesktopBridgeAPI;
+  }
+}
+
+export const APP_VERSION: string =
+  typeof __SKILLIQ_APP_VERSION__ === 'string' && __SKILLIQ_APP_VERSION__.trim()
+    ? __SKILLIQ_APP_VERSION__.trim()
+    : '1.0.0';
+
+export interface NativeRuntimeSignals {
+  hasElectronBridge?: boolean;
+  isCapacitorNative?: boolean;
+  hasCordova?: boolean;
+  hasReactNativeWebView?: boolean;
+  hasAndroidBridge?: boolean;
+  hasIosWebkitBridge?: boolean;
+}
+
+export function detectNativeAppFromSignals(signals: NativeRuntimeSignals): boolean {
+  return Boolean(
+    signals.hasElectronBridge ||
+      signals.isCapacitorNative ||
+      signals.hasCordova ||
+      signals.hasReactNativeWebView ||
+      signals.hasAndroidBridge ||
+      signals.hasIosWebkitBridge
+  );
+}
+
+export function isElectronEnvironment(): boolean {
+  return typeof window !== 'undefined' && Boolean(window.skilliqDesktop);
+}
+
+export function isNativeMobileEnvironment(): boolean {
+  if (typeof window === 'undefined') return false;
+  const win = window as unknown as {
+    Capacitor?: { isNativePlatform?: () => boolean };
+    cordova?: unknown;
+    ReactNativeWebView?: unknown;
+    Android?: unknown;
+    webkit?: { messageHandlers?: Record<string, unknown> };
+  };
+  const isCapacitorNative =
+    typeof win.Capacitor?.isNativePlatform === 'function'
+      ? Boolean(win.Capacitor.isNativePlatform())
+      : false;
+  const hasIosWebkitHandlers = Boolean(
+    win.webkit?.messageHandlers && Object.keys(win.webkit.messageHandlers).length > 0
+  );
+  return detectNativeAppFromSignals({
+    isCapacitorNative,
+    hasCordova: Boolean(win.cordova),
+    hasReactNativeWebView: Boolean(win.ReactNativeWebView),
+    hasAndroidBridge: Boolean(win.Android),
+    hasIosWebkitBridge: hasIosWebkitHandlers,
+  });
+}
+
+export function isNativeAppEnvironment(): boolean {
+  return isElectronEnvironment() || isNativeMobileEnvironment();
+}
+
+export function isWebBrowserEnvironment(): boolean {
+  return !isNativeAppEnvironment();
+}
+
+export async function getDesktopInfo() {
+  if (window.skilliqDesktop) {
+    return window.skilliqDesktop.getInfo();
+  }
+  return {
+    isElectron: false,
+    version: APP_VERSION,
+    platform: navigator.platform || 'web',
+    isMaximized: false,
+    isFullScreen: Boolean(document.fullscreenElement),
+  };
+}
+
+export async function minimizeDesktopWindow(): Promise<void> {
+  if (window.skilliqDesktop) {
+    await window.skilliqDesktop.minimize();
+  }
+}
+
+export async function toggleMaximizeDesktopWindow(): Promise<boolean> {
+  if (window.skilliqDesktop) {
+    return window.skilliqDesktop.toggleMaximize();
+  }
+  return false;
+}
+
+export async function toggleDesktopFullscreen(): Promise<boolean> {
+  if (window.skilliqDesktop) {
+    return window.skilliqDesktop.toggleFullscreen();
+  }
+  if (!document.fullscreenElement) {
+    await document.documentElement.requestFullscreen?.();
+    return true;
+  }
+  await document.exitFullscreen?.();
+  return false;
+}
+
+export async function closeDesktopWindow(): Promise<void> {
+  if (window.skilliqDesktop) {
+    await window.skilliqDesktop.close();
+  }
+}
+
+export function isSafeHttpsUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+export async function openSafeExternalUrl(rawUrl: string): Promise<boolean> {
+  if (!isSafeHttpsUrl(rawUrl)) return false;
+  if (window.skilliqDesktop) {
+    return window.skilliqDesktop.openExternal(rawUrl);
+  }
+  const anchor = document.createElement('a');
+  anchor.href = rawUrl;
+  anchor.target = '_blank';
+  anchor.rel = 'noopener noreferrer';
+  anchor.click();
+  return true;
+}
+
+export async function sendDesktopNotification(title: string, body: string): Promise<void> {
+  if (window.skilliqDesktop) {
+    await window.skilliqDesktop.notify(title, body);
+    return;
+  }
+  if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+    new Notification(title, { body });
+  }
+}
+
+export async function checkDesktopUpdates(): Promise<{
+  status: string;
+  version?: string;
+  notes?: string;
+  channel?: DesktopUpdateChannel;
+  message?: string;
+}> {
+  if (window.skilliqDesktop) {
+    return window.skilliqDesktop.checkForUpdates();
+  }
+  return {
+    status: 'up-to-date',
+    version: APP_VERSION,
+    notes: 'GitHub Releases auto-update runs inside the packaged Windows, macOS, and Linux desktop installers.',
+  };
+}
+
+export async function getDesktopUpdateStatus(): Promise<DesktopUpdateStatusPayload | null> {
+  if (window.skilliqDesktop?.getUpdateStatus) {
+    return window.skilliqDesktop.getUpdateStatus();
+  }
+  return null;
+}
+
+export async function setDesktopUpdateChannel(
+  channel: DesktopUpdateChannel
+): Promise<{ channel: DesktopUpdateChannel; state: DesktopUpdateStatusPayload } | null> {
+  if (window.skilliqDesktop?.setUpdateChannel) {
+    return window.skilliqDesktop.setUpdateChannel(channel);
+  }
+  return null;
+}
+
+export async function downloadDesktopUpdate(): Promise<{ ok: boolean; message?: string }> {
+  if (window.skilliqDesktop?.downloadUpdate) {
+    return window.skilliqDesktop.downloadUpdate();
+  }
+  return { ok: false, message: 'Auto-update download is only available in packaged desktop builds.' };
+}
+
+export async function cancelDesktopUpdateDownload(): Promise<boolean> {
+  if (window.skilliqDesktop?.cancelUpdateDownload) {
+    return window.skilliqDesktop.cancelUpdateDownload();
+  }
+  return false;
+}
+
+export async function installDesktopUpdate(): Promise<{ ok: boolean; message?: string }> {
+  if (window.skilliqDesktop?.installUpdate) {
+    return window.skilliqDesktop.installUpdate();
+  }
+  return { ok: false, message: 'Update installation is only available in packaged desktop builds.' };
+}
+
+export function subscribeDesktopUpdateStatus(
+  callback: (status: DesktopUpdateStatusPayload) => void
+): () => void {
+  if (window.skilliqDesktop?.onUpdateStatus) {
+    return window.skilliqDesktop.onUpdateStatus(callback);
+  }
+  return () => {};
+}

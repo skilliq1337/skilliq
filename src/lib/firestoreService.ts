@@ -1,0 +1,1387 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+  type Unsubscribe,
+} from 'firebase/firestore';
+import { auth, db, handleFirestoreError, OperationType } from './firebase.ts';
+import { apiRequestJson } from './apiClient.ts';
+import {
+  enqueueRuntimeOfflineProgress,
+  flushRuntimeOfflineProgressQueue,
+  type FlushOfflineQueueResult,
+} from './offlineProgressQueue.ts';
+import { isProjectCourse } from '../shared/learning.ts';
+import type {
+  Achievement,
+  AppNotification,
+  AuditLog,
+  Bookmark,
+  Category,
+  Certificate,
+  ChatMessage,
+  ChatRoom,
+  ContactMessage,
+  ContactMessageStatus,
+  ContactMessageTopic,
+  Course,
+  CourseProgress,
+  CreatorChannel,
+  Enrollment,
+  LessonNote,
+  LessonProgress,
+  Masterclass,
+  PlatformSettings,
+  PublicLearnerProfile,
+  SupportTicket,
+  SupportTicketCategory,
+  SupportTicketPriority,
+  SupportTicketReply,
+  SupportTicketStatus,
+  UserAccount,
+  UserProfile,
+  UserRole,
+  UserTelemetry,
+  VideoIssueReport,
+  VideoIssueStatus,
+  VideoLesson,
+  XpTransaction,
+} from '../shared/types.ts';
+
+export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
+  requiredWatchPercent: 100,
+  xpPerLesson: 50,
+  xpPerCourse: 250,
+  xpStreakBonus: 30,
+  allowPublicCatalogPreview: true,
+  requireAdminApprovalForPartners: true,
+  allowNewRegistrations: true,
+  maintenanceMode: false,
+  maintenanceMessage: '',
+  enableCommunityChat: true,
+  enableSupportTickets: true,
+  enableProjectsCertificates: true,
+  strictSequentialUnlock: true,
+  maxPlaybackSpeed: 2,
+  minAppVersionDesktop: '1.0.0',
+  featuredAnnouncement: '',
+  updatedAt: new Date().toISOString(),
+};
+
+function stripUndefinedFields<T extends Record<string, unknown>>(obj: T): T {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (v !== undefined) {
+      out[k] = v;
+    }
+  }
+  return out as T;
+}
+
+export function sanitizeId(raw: string): string {
+  return raw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+}
+
+async function syncLessonPositionDirect(progress: LessonProgress): Promise<void> {
+  const currentUser = auth.currentUser;
+  const activeUid = currentUser?.uid;
+  if (!currentUser || !activeUid || activeUid !== progress.userId) {
+    throw new Error('auth/session-mismatch');
+  }
+
+  const token = await currentUser.getIdToken();
+  if (!token) {
+    throw new Error('auth/missing-token');
+  }
+
+  const serverResult = await apiRequestJson<{
+    validated: boolean;
+    persistedByServer?: boolean;
+    normalizedProgress: LessonProgress;
+  }>('/api/learning/sync-progress', {
+    method: 'POST',
+    token,
+    body: {
+      id: progress.id,
+      userId: activeUid,
+      courseId: progress.courseId,
+      lessonId: progress.lessonId,
+      lastPositionSeconds: progress.lastPositionSeconds,
+      watchedSeconds: progress.watchedSeconds,
+      watchedPercent: progress.watchedPercent,
+      completed: false,
+      updatedAt: progress.updatedAt,
+    },
+  });
+
+  if (serverResult.persistedByServer) {
+    return;
+  }
+
+  const normalized = serverResult.normalizedProgress;
+  const ref = doc(db, 'lessonProgress', normalized.id);
+  const existing = await getDoc(ref);
+  if (!existing.exists()) {
+    await setDoc(ref, {
+      ...normalized,
+      completed: false,
+    });
+  } else {
+    const prev = existing.data() as Partial<LessonProgress>;
+    await updateDoc(ref, {
+      lastPositionSeconds: normalized.lastPositionSeconds,
+      watchedSeconds: Math.max(Number(prev.watchedSeconds) || 0, normalized.watchedSeconds),
+      watchedPercent: Math.max(Number(prev.watchedPercent) || 0, normalized.watchedPercent),
+      updatedAt: normalized.updatedAt,
+    });
+  }
+}
+
+export async function queueOfflineProgress(progress: LessonProgress, uid?: string): Promise<void> {
+  const targetUid = uid || auth.currentUser?.uid;
+  if (!targetUid || progress.userId !== targetUid) return;
+  await enqueueRuntimeOfflineProgress(targetUid, progress);
+}
+
+export async function flushOfflineProgressQueue(
+  authenticatedUid?: string
+): Promise<FlushOfflineQueueResult> {
+  const uid = authenticatedUid || auth.currentUser?.uid || '';
+  return flushRuntimeOfflineProgressQueue({
+    uid,
+    getCurrentUid: () => auth.currentUser?.uid,
+    isOnline: () => (typeof navigator !== 'undefined' ? navigator.onLine : true),
+    syncItem: syncLessonPositionDirect,
+  });
+}
+
+export async function fetchCategories(): Promise<Category[]> {
+  try {
+    const snap = await getDocs(query(collection(db, 'categories'), orderBy('name', 'asc')));
+    return snap.docs.map((d) => d.data() as Category);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'categories');
+  }
+}
+
+export async function fetchCreators(): Promise<CreatorChannel[]> {
+  try {
+    const snap = await getDocs(collection(db, 'creators'));
+    return snap.docs.map((d) => d.data() as CreatorChannel);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'creators');
+  }
+}
+
+export async function fetchCourses(
+  roleOrAdmin: boolean | UserRole = false,
+  partnerUid?: string
+): Promise<Course[]> {
+  try {
+    const mode: UserRole =
+      typeof roleOrAdmin === 'boolean' ? (roleOrAdmin ? 'admin' : 'student') : roleOrAdmin;
+
+    const mapDoc = (c: Course): Course => ({
+      ...c,
+      courseType: isProjectCourse(c) ? ('project' as const) : ('course' as const),
+    });
+
+    if (mode === 'admin') {
+      const snap = await getDocs(query(collection(db, 'courses')));
+      return snap.docs
+        .map((d) => mapDoc(d.data() as Course))
+        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    }
+
+    if (mode === 'partner' && partnerUid) {
+      const [pubSnap, ownSnap] = await Promise.all([
+        getDocs(query(collection(db, 'courses'), where('status', '==', 'published'))),
+        getDocs(query(collection(db, 'courses'), where('submittedByUid', '==', partnerUid))),
+      ]);
+      const byId = new Map<string, Course>();
+      for (const d of pubSnap.docs) {
+        const mapped = mapDoc(d.data() as Course);
+        byId.set(mapped.id, mapped);
+      }
+      for (const d of ownSnap.docs) {
+        const mapped = mapDoc(d.data() as Course);
+        byId.set(mapped.id, mapped);
+      }
+      return Array.from(byId.values()).sort(
+        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      );
+    }
+
+    const snap = await getDocs(query(collection(db, 'courses'), where('status', '==', 'published')));
+    return snap.docs
+      .map((d) => mapDoc(d.data() as Course))
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'courses');
+  }
+}
+
+export async function fetchCourseLessons(courseId: string): Promise<VideoLesson[]> {
+  try {
+    const q = query(collection(db, 'videos'), where('courseId', '==', courseId));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => d.data() as VideoLesson)
+      .sort((a, b) => a.orderIndex - b.orderIndex);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, `videos?courseId=${courseId}`);
+  }
+}
+
+export async function fetchMasterclasses(
+  roleOrAdmin: boolean | UserRole = false,
+  partnerUid?: string
+): Promise<Masterclass[]> {
+  try {
+    const mode: UserRole =
+      typeof roleOrAdmin === 'boolean' ? (roleOrAdmin ? 'admin' : 'student') : roleOrAdmin;
+
+    if (mode === 'admin') {
+      const snap = await getDocs(query(collection(db, 'masterclasses')));
+      return snap.docs
+        .map((d) => d.data() as Masterclass)
+        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    }
+
+    if (mode === 'partner' && partnerUid) {
+      const [pubSnap, ownSnap] = await Promise.all([
+        getDocs(query(collection(db, 'masterclasses'), where('status', '==', 'published'))),
+        getDocs(query(collection(db, 'masterclasses'), where('submittedByUid', '==', partnerUid))),
+      ]);
+      const byId = new Map<string, Masterclass>();
+      for (const d of pubSnap.docs) {
+        const mc = d.data() as Masterclass;
+        byId.set(mc.id, mc);
+      }
+      for (const d of ownSnap.docs) {
+        const mc = d.data() as Masterclass;
+        byId.set(mc.id, mc);
+      }
+      return Array.from(byId.values()).sort(
+        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      );
+    }
+
+    const snap = await getDocs(
+      query(collection(db, 'masterclasses'), where('status', '==', 'published'))
+    );
+    return snap.docs
+      .map((d) => d.data() as Masterclass)
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'masterclasses');
+  }
+}
+
+export function subscribeCategories(onUpdate: (categories: Category[]) => void): Unsubscribe {
+  return onSnapshot(
+    query(collection(db, 'categories'), orderBy('name', 'asc')),
+    (snap) => {
+      onUpdate(snap.docs.map((d) => d.data() as Category));
+    },
+    (error) => {
+      console.warn('Categories real-time listener error:', error);
+    }
+  );
+}
+
+export function subscribeCreators(onUpdate: (creators: CreatorChannel[]) => void): Unsubscribe {
+  return onSnapshot(
+    collection(db, 'creators'),
+    (snap) => {
+      onUpdate(snap.docs.map((d) => d.data() as CreatorChannel));
+    },
+    (error) => {
+      console.warn('Creators real-time listener error:', error);
+    }
+  );
+}
+
+export function subscribeCourses(
+  role: UserRole,
+  partnerUid: string | undefined,
+  onUpdate: (courses: Course[]) => void
+): Unsubscribe {
+  const mapDoc = (c: Course): Course => ({
+    ...c,
+    courseType: isProjectCourse(c) ? ('project' as const) : ('course' as const),
+  });
+
+  const sortCourses = (items: Course[]) =>
+    items.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+  if (role === 'admin') {
+    return onSnapshot(
+      collection(db, 'courses'),
+      (snap) => {
+        onUpdate(sortCourses(snap.docs.map((d) => mapDoc(d.data() as Course))));
+      },
+      (error) => {
+        console.warn('Admin courses listener error:', error);
+      }
+    );
+  }
+
+  if (role === 'partner' && partnerUid) {
+    let pubDocs: Course[] = [];
+    let ownDocs: Course[] = [];
+    const emitMerged = () => {
+      const byId = new Map<string, Course>();
+      for (const item of pubDocs) byId.set(item.id, item);
+      for (const item of ownDocs) byId.set(item.id, item);
+      onUpdate(sortCourses(Array.from(byId.values())));
+    };
+
+    const unsubPub = onSnapshot(
+      query(collection(db, 'courses'), where('status', '==', 'published')),
+      (snap) => {
+        pubDocs = snap.docs.map((d) => mapDoc(d.data() as Course));
+        emitMerged();
+      },
+      (error) => {
+        console.warn('Partner published courses listener error:', error);
+      }
+    );
+
+    const unsubOwn = onSnapshot(
+      query(collection(db, 'courses'), where('submittedByUid', '==', partnerUid)),
+      (snap) => {
+        ownDocs = snap.docs.map((d) => mapDoc(d.data() as Course));
+        emitMerged();
+      },
+      (error) => {
+        console.warn('Partner own courses listener error:', error);
+      }
+    );
+
+    return () => {
+      unsubPub();
+      unsubOwn();
+    };
+  }
+
+  return onSnapshot(
+    query(collection(db, 'courses'), where('status', '==', 'published')),
+    (snap) => {
+      onUpdate(sortCourses(snap.docs.map((d) => mapDoc(d.data() as Course))));
+    },
+    (error) => {
+      console.warn('Public courses listener error:', error);
+    }
+  );
+}
+
+export function subscribeMasterclasses(
+  role: UserRole,
+  partnerUid: string | undefined,
+  onUpdate: (masterclasses: Masterclass[]) => void
+): Unsubscribe {
+  const sortMasterclasses = (items: Masterclass[]) =>
+    items.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+  if (role === 'admin') {
+    return onSnapshot(
+      collection(db, 'masterclasses'),
+      (snap) => {
+        onUpdate(sortMasterclasses(snap.docs.map((d) => d.data() as Masterclass)));
+      },
+      (error) => {
+        console.warn('Admin masterclasses listener error:', error);
+      }
+    );
+  }
+
+  if (role === 'partner' && partnerUid) {
+    let pubDocs: Masterclass[] = [];
+    let ownDocs: Masterclass[] = [];
+    const emitMerged = () => {
+      const byId = new Map<string, Masterclass>();
+      for (const item of pubDocs) byId.set(item.id, item);
+      for (const item of ownDocs) byId.set(item.id, item);
+      onUpdate(sortMasterclasses(Array.from(byId.values())));
+    };
+
+    const unsubPub = onSnapshot(
+      query(collection(db, 'masterclasses'), where('status', '==', 'published')),
+      (snap) => {
+        pubDocs = snap.docs.map((d) => d.data() as Masterclass);
+        emitMerged();
+      },
+      (error) => {
+        console.warn('Partner published masterclasses listener error:', error);
+      }
+    );
+
+    const unsubOwn = onSnapshot(
+      query(collection(db, 'masterclasses'), where('submittedByUid', '==', partnerUid)),
+      (snap) => {
+        ownDocs = snap.docs.map((d) => d.data() as Masterclass);
+        emitMerged();
+      },
+      (error) => {
+        console.warn('Partner own masterclasses listener error:', error);
+      }
+    );
+
+    return () => {
+      unsubPub();
+      unsubOwn();
+    };
+  }
+
+  return onSnapshot(
+    query(collection(db, 'masterclasses'), where('status', '==', 'published')),
+    (snap) => {
+      onUpdate(sortMasterclasses(snap.docs.map((d) => d.data() as Masterclass)));
+    },
+    (error) => {
+      console.warn('Public masterclasses listener error:', error);
+    }
+  );
+}
+
+export async function fetchPlatformSettings(): Promise<PlatformSettings> {
+  try {
+    const snap = await getDoc(doc(db, 'platformSettings', 'global'));
+    if (snap.exists()) {
+      return {
+        ...DEFAULT_PLATFORM_SETTINGS,
+        ...(snap.data() as Partial<PlatformSettings>),
+      };
+    }
+    return DEFAULT_PLATFORM_SETTINGS;
+  } catch {
+    return DEFAULT_PLATFORM_SETTINGS;
+  }
+}
+
+export async function fetchUserLearningState(uid: string): Promise<{
+  enrollments: Enrollment[];
+  lessonProgress: LessonProgress[];
+  courseProgress: CourseProgress[];
+  certificates: Certificate[];
+  xpTransactions: XpTransaction[];
+  achievements: Achievement[];
+  bookmarks: Bookmark[];
+  notifications: AppNotification[];
+  lessonNotes: LessonNote[];
+}> {
+  const [
+    enrollSnap,
+    lpSnap,
+    cpSnap,
+    certSnap,
+    xpSnap,
+    achSnap,
+    bmSnap,
+    notifSnap,
+    notesSnap,
+  ] = await Promise.all([
+    getDocs(query(collection(db, 'enrollments'), where('userId', '==', uid))),
+    getDocs(query(collection(db, 'lessonProgress'), where('userId', '==', uid))),
+    getDocs(query(collection(db, 'courseProgress'), where('userId', '==', uid))),
+    getDocs(query(collection(db, 'certificates'), where('userId', '==', uid))),
+    getDocs(query(collection(db, 'xpTransactions'), where('userId', '==', uid), limit(50))),
+    getDocs(query(collection(db, 'achievements'), where('userId', '==', uid))),
+    getDocs(query(collection(db, 'bookmarks'), where('userId', '==', uid))),
+    getDocs(query(collection(db, 'notifications'), where('userId', '==', uid), limit(30))),
+    getDocs(query(collection(db, 'lessonNotes'), where('userId', '==', uid))).catch(() => null),
+  ]);
+
+  return {
+    enrollments: enrollSnap.docs.map((d) => d.data() as Enrollment),
+    lessonProgress: lpSnap.docs.map((d) => d.data() as LessonProgress),
+    courseProgress: cpSnap.docs.map((d) => d.data() as CourseProgress),
+    certificates: certSnap.docs.map((d) => d.data() as Certificate),
+    xpTransactions: xpSnap.docs.map((d) => d.data() as XpTransaction),
+    achievements: achSnap.docs.map((d) => d.data() as Achievement),
+    bookmarks: bmSnap.docs.map((d) => d.data() as Bookmark),
+    notifications: notifSnap.docs.map((d) => d.data() as AppNotification),
+    lessonNotes: notesSnap ? notesSnap.docs.map((d) => d.data() as LessonNote) : [],
+  };
+}
+
+export async function enrollStudentInCourse(
+  uid: string,
+  courseId: string,
+  firstLessonId?: string
+): Promise<Enrollment> {
+  const id = sanitizeId(`${uid}_${courseId}`);
+  const now = new Date().toISOString();
+  const enrollment: Enrollment = {
+    id,
+    userId: uid,
+    courseId,
+    enrolledAt: now,
+    lastAccessedAt: now,
+    currentLessonId: firstLessonId,
+  };
+  try {
+    await setDoc(doc(db, 'enrollments', id), enrollment, { merge: true });
+    return enrollment;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `enrollments/${id}`);
+  }
+}
+
+export async function updateEnrollmentAccess(
+  uid: string,
+  courseId: string,
+  currentLessonId: string
+): Promise<void> {
+  const id = sanitizeId(`${uid}_${courseId}`);
+  try {
+    await updateDoc(doc(db, 'enrollments', id), {
+      lastAccessedAt: new Date().toISOString(),
+      currentLessonId,
+    });
+  } catch {
+    // non-fatal if not enrolled yet
+  }
+}
+
+export async function upsertLessonPosition(progress: LessonProgress): Promise<void> {
+  const activeUid = auth.currentUser?.uid;
+  if (!activeUid || activeUid !== progress.userId) return;
+  if (!navigator.onLine) {
+    await queueOfflineProgress(progress, activeUid);
+    return;
+  }
+  try {
+    await syncLessonPositionDirect(progress);
+  } catch (error) {
+    await queueOfflineProgress(progress, activeUid);
+    console.warn('Queued lesson progress locally after write failure:', error);
+  }
+}
+
+export async function toggleBookmarkDoc(
+  uid: string,
+  itemType: 'course' | 'masterclass',
+  itemId: string,
+  currentlyBookmarked: boolean
+): Promise<Bookmark | null> {
+  const id = sanitizeId(`${uid}_${itemType}_${itemId}`);
+  try {
+    if (currentlyBookmarked) {
+      await deleteDoc(doc(db, 'bookmarks', id));
+      return null;
+    }
+    const bookmark: Bookmark = {
+      id,
+      userId: uid,
+      itemType,
+      itemId,
+      createdAt: new Date().toISOString(),
+    };
+    await setDoc(doc(db, 'bookmarks', id), bookmark);
+    return bookmark;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `bookmarks/${id}`);
+  }
+}
+
+export async function markNotificationReadDoc(notificationId: string): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'notifications', notificationId), { read: true });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `notifications/${notificationId}`);
+  }
+}
+
+export async function verifyCertificateById(certificateId: string): Promise<Certificate | null> {
+  const clean = sanitizeId(certificateId.trim());
+  if (!clean) return null;
+  try {
+    const snap = await getDoc(doc(db, 'certificates', clean));
+    return snap.exists() ? (snap.data() as Certificate) : null;
+  } catch {
+    return null;
+  }
+}
+
+// -------------------------------------------------------------------------
+// Smart Notes & Video Issue Reports
+// -------------------------------------------------------------------------
+export async function fetchUserLessonNotes(uid: string, courseId: string): Promise<LessonNote[]> {
+  try {
+    const q = query(
+      collection(db, 'lessonNotes'),
+      where('userId', '==', uid),
+      where('courseId', '==', courseId)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => d.data() as LessonNote)
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  } catch {
+    return [];
+  }
+}
+
+export async function saveLessonNoteDoc(note: LessonNote): Promise<void> {
+  try {
+    await setDoc(doc(db, 'lessonNotes', note.id), note, { merge: true });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `lessonNotes/${note.id}`);
+  }
+}
+
+export async function deleteLessonNoteDoc(noteId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'lessonNotes', noteId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `lessonNotes/${noteId}`);
+  }
+}
+
+export async function submitVideoReportDoc(report: VideoIssueReport): Promise<void> {
+  try {
+    await setDoc(doc(db, 'videoReports', report.id), report);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `videoReports/${report.id}`);
+  }
+}
+
+// -------------------------------------------------------------------------
+// Admin Operations (protected by Firestore Rules + Admin auth)
+// -------------------------------------------------------------------------
+export async function writeAuditLog(entry: Omit<AuditLog, 'id' | 'createdAt'>): Promise<void> {
+  const id = sanitizeId(`log_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`);
+  try {
+    await setDoc(doc(db, 'auditLogs', id), {
+      ...entry,
+      id,
+      createdAt: new Date().toISOString(),
+    });
+  } catch (error) {
+    console.warn('Audit log write skipped:', error);
+  }
+}
+
+export async function saveCategoryDoc(category: Category): Promise<void> {
+  try {
+    const clean = stripUndefinedFields({ ...category });
+    await setDoc(doc(db, 'categories', category.id), clean, { merge: true });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `categories/${category.id}`);
+  }
+}
+
+export async function deleteCategoryDoc(categoryId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'categories', categoryId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `categories/${categoryId}`);
+  }
+}
+
+export async function saveCourseWithLessons(
+  course: Course,
+  lessons: VideoLesson[],
+  creator: CreatorChannel
+): Promise<void> {
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'creators', creator.channelId), stripUndefinedFields({ ...creator }), {
+      merge: true,
+    });
+    batch.set(
+      doc(db, 'playlists', course.playlistId),
+      {
+        playlistId: course.playlistId,
+        title: course.title,
+        description: course.description.slice(0, 2000),
+        channelId: creator.channelId,
+        itemCount: lessons.length,
+        syncedAt: new Date().toISOString(),
+      },
+      { merge: true }
+    );
+    const firestoreCourse = stripUndefinedFields({
+      ...course,
+      courseType: isProjectCourse(course) ? ('project' as const) : ('course' as const),
+    });
+    batch.set(doc(db, 'courses', course.id), firestoreCourse, { merge: true });
+    for (const lesson of lessons) {
+      batch.set(doc(db, 'videos', lesson.id), stripUndefinedFields({ ...lesson }), { merge: true });
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `courses/${course.id}`);
+  }
+}
+
+export async function deleteCourseAndLessons(courseId: string, lessons: VideoLesson[]): Promise<void> {
+  try {
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'courses', courseId));
+    for (const lesson of lessons) {
+      batch.delete(doc(db, 'videos', lesson.id));
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `courses/${courseId}`);
+  }
+}
+
+export async function saveMasterclassDoc(
+  masterclass: Masterclass,
+  creator: CreatorChannel
+): Promise<void> {
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'creators', creator.channelId), stripUndefinedFields({ ...creator }), {
+      merge: true,
+    });
+    batch.set(
+      doc(db, 'masterclasses', masterclass.id),
+      stripUndefinedFields({
+        ...masterclass,
+        issuesCertificate: false,
+      }),
+      { merge: true }
+    );
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `masterclasses/${masterclass.id}`);
+  }
+}
+
+export async function deleteMasterclassDoc(masterclassId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'masterclasses', masterclassId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `masterclasses/${masterclassId}`);
+  }
+}
+
+export async function saveCreatorDoc(creator: CreatorChannel): Promise<void> {
+  const safeId = sanitizeId(creator.channelId);
+  if (!safeId) throw new Error('Invalid channelId');
+  try {
+    const clean = stripUndefinedFields({
+      ...creator,
+      channelId: safeId,
+      channelName: creator.channelName.trim().slice(0, 160),
+      channelUrl: creator.channelUrl.trim().slice(0, 256),
+      syncedAt: creator.syncedAt || new Date().toISOString(),
+    });
+    await setDoc(doc(db, 'creators', safeId), clean, { merge: true });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `creators/${safeId}`);
+  }
+}
+
+export async function deleteCreatorDoc(channelId: string): Promise<void> {
+  if (!channelId) return;
+  try {
+    await deleteDoc(doc(db, 'creators', channelId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `creators/${channelId}`);
+  }
+}
+
+export async function savePlatformSettingsDoc(settings: PlatformSettings): Promise<void> {
+  try {
+    await setDoc(doc(db, 'platformSettings', 'global'), stripUndefinedFields({ ...settings }), {
+      merge: true,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'platformSettings/global');
+  }
+}
+
+export async function upsertUserTelemetryDoc(telemetry: UserTelemetry): Promise<void> {
+  try {
+    const clean = stripUndefinedFields({ ...telemetry });
+    await setDoc(doc(db, 'userTelemetry', telemetry.uid), clean, { merge: true });
+  } catch (error) {
+    console.warn('User telemetry sync skipped:', error);
+  }
+}
+
+export async function fetchUserTelemetryDoc(uid: string): Promise<UserTelemetry | null> {
+  try {
+    const snap = await getDoc(doc(db, 'userTelemetry', uid));
+    return snap.exists() ? (snap.data() as UserTelemetry) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchAdminDashboardData(): Promise<{
+  students: UserAccount[];
+  profiles: UserProfile[];
+  certificates: Certificate[];
+  auditLogs: AuditLog[];
+  reports: VideoIssueReport[];
+  telemetries: UserTelemetry[];
+  enrollments: Enrollment[];
+  courseProgress: CourseProgress[];
+  lessonProgress: LessonProgress[];
+}> {
+  const [
+    usersSnap,
+    profilesSnap,
+    certsSnap,
+    logsSnap,
+    reportsSnap,
+    telemetrySnap,
+    enrollSnap,
+    cpSnap,
+    lpSnap,
+  ] = await Promise.all([
+    getDocs(query(collection(db, 'users'), limit(200))),
+    getDocs(query(collection(db, 'userProfiles'), limit(200))),
+    getDocs(query(collection(db, 'certificates'), orderBy('issuedAt', 'desc'), limit(200))),
+    getDocs(query(collection(db, 'auditLogs'), orderBy('createdAt', 'desc'), limit(120))),
+    getDocs(query(collection(db, 'videoReports'), orderBy('createdAt', 'desc'), limit(200))),
+    getDocs(query(collection(db, 'userTelemetry'), limit(200))).catch(() => null),
+    getDocs(query(collection(db, 'enrollments'), limit(350))).catch(() => null),
+    getDocs(query(collection(db, 'courseProgress'), limit(350))).catch(() => null),
+    getDocs(query(collection(db, 'lessonProgress'), limit(450))).catch(() => null),
+  ]);
+
+  return {
+    students: usersSnap.docs.map((d) => d.data() as UserAccount),
+    profiles: profilesSnap.docs.map((d) => d.data() as UserProfile),
+    certificates: certsSnap.docs.map((d) => d.data() as Certificate),
+    auditLogs: logsSnap.docs.map((d) => d.data() as AuditLog),
+    reports: reportsSnap.docs.map((d) => d.data() as VideoIssueReport),
+    telemetries: telemetrySnap ? telemetrySnap.docs.map((d) => d.data() as UserTelemetry) : [],
+    enrollments: enrollSnap ? enrollSnap.docs.map((d) => d.data() as Enrollment) : [],
+    courseProgress: cpSnap ? cpSnap.docs.map((d) => d.data() as CourseProgress) : [],
+    lessonProgress: lpSnap ? lpSnap.docs.map((d) => d.data() as LessonProgress) : [],
+  };
+}
+
+export async function updateVideoReportDoc(
+  reportId: string,
+  status: VideoIssueStatus,
+  adminNote?: string
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'videoReports', reportId), {
+      status,
+      ...(typeof adminNote === 'string' ? { adminNote: adminNote.slice(0, 1000) } : {}),
+      updatedAt: new Date().toISOString(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `videoReports/${reportId}`);
+  }
+}
+
+export async function deleteVideoReportDoc(reportId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'videoReports', reportId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `videoReports/${reportId}`);
+  }
+}
+
+// -------------------------------------------------------------------------
+// Public Peer Directory, Real-Time Peer/Group Chat & Admin Support Tickets
+// -------------------------------------------------------------------------
+export async function syncPublicLearnerProfileDoc(
+  publicProfile: PublicLearnerProfile
+): Promise<void> {
+  try {
+    // Full replacement (no merge) guarantees fields toggled to hidden are removed server-side.
+    await setDoc(doc(db, 'publicProfiles', publicProfile.uid), publicProfile);
+  } catch (error) {
+    console.warn('Public learner profile sync skipped:', error);
+  }
+}
+
+export function subscribePublicLearnerProfiles(
+  onUpdate: (profiles: PublicLearnerProfile[]) => void
+): Unsubscribe {
+  const q = query(collection(db, 'publicProfiles'), limit(200));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => d.data() as PublicLearnerProfile)
+        .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+      onUpdate(list);
+    },
+    (err) => {
+      console.warn('Unable to subscribe public learner profiles:', err);
+    }
+  );
+}
+
+export function subscribeUserChatRooms(
+  uid: string,
+  onUpdate: (rooms: ChatRoom[]) => void
+): Unsubscribe {
+  const q = query(collection(db, 'chatRooms'), where('participantIds', 'array-contains', uid));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => d.data() as ChatRoom)
+        .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+      onUpdate(list);
+    },
+    (err) => {
+      console.warn('Unable to subscribe chat rooms:', err);
+    }
+  );
+}
+
+export async function createOrOpenDirectChatRoom(params: {
+  currentUser: { uid: string; fullName: string };
+  peer: { uid: string; fullName: string };
+}): Promise<ChatRoom> {
+  const { currentUser, peer } = params;
+  const sortedIds = [currentUser.uid, peer.uid].sort();
+  const roomId = sanitizeId(`dm_${sortedIds[0]}_${sortedIds[1]}`);
+  const ref = doc(db, 'chatRooms', roomId);
+
+  try {
+    const existingSnap = await getDoc(ref);
+    if (existingSnap.exists()) {
+      return existingSnap.data() as ChatRoom;
+    }
+  } catch {
+    // Proceed to creation if snapshot read didn't exist yet
+  }
+
+  const now = new Date().toISOString();
+  const room: ChatRoom = {
+    id: roomId,
+    type: 'direct',
+    name: `${currentUser.fullName} & ${peer.fullName}`.slice(0, 120),
+    participantIds: sortedIds,
+    participantNames: {
+      [currentUser.uid]: currentUser.fullName.slice(0, 120),
+      [peer.uid]: peer.fullName.slice(0, 120),
+    },
+    createdBy: currentUser.uid,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  try {
+    await setDoc(ref, room);
+    return room;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `chatRooms/${roomId}`);
+  }
+}
+
+export async function createGroupChatRoom(params: {
+  creatorUid: string;
+  creatorName: string;
+  name: string;
+  description?: string;
+  members: Array<{ uid: string; fullName: string }>;
+}): Promise<ChatRoom> {
+  const { creatorUid, creatorName, name, description, members } = params;
+  const roomId = sanitizeId(`grp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
+  const now = new Date().toISOString();
+
+  const participantMap = new Map<string, string>();
+  participantMap.set(creatorUid, creatorName.slice(0, 120));
+  for (const m of members) {
+    if (m.uid && m.uid !== creatorUid) {
+      participantMap.set(m.uid, (m.fullName || 'Student').slice(0, 120));
+    }
+  }
+
+  const participantIds = Array.from(participantMap.keys()).slice(0, 50);
+  if (participantIds.length < 2) {
+    throw new Error('Select at least one peer to create a group conversation.');
+  }
+
+  const participantNames: Record<string, string> = {};
+  for (const pid of participantIds) {
+    participantNames[pid] = participantMap.get(pid) || 'Student';
+  }
+
+  const room: ChatRoom = {
+    id: roomId,
+    type: 'group',
+    name: name.trim().slice(0, 120) || 'Study Group',
+    ...(description?.trim() ? { description: description.trim().slice(0, 500) } : {}),
+    participantIds,
+    participantNames,
+    createdBy: creatorUid,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  try {
+    await setDoc(doc(db, 'chatRooms', roomId), room);
+    return room;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `chatRooms/${roomId}`);
+  }
+}
+
+export async function addMembersToGroupChatRoom(
+  room: ChatRoom,
+  newMembers: Array<{ uid: string; fullName: string }>
+): Promise<void> {
+  const nextNames: Record<string, string> = { ...(room.participantNames || {}) };
+  const nextIds = new Set<string>(room.participantIds);
+  for (const m of newMembers) {
+    if (m.uid && nextIds.size < 50) {
+      nextIds.add(m.uid);
+      nextNames[m.uid] = (m.fullName || 'Student').slice(0, 120);
+    }
+  }
+  try {
+    await updateDoc(doc(db, 'chatRooms', room.id), {
+      participantIds: Array.from(nextIds),
+      participantNames: nextNames,
+      updatedAt: new Date().toISOString(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `chatRooms/${room.id}`);
+  }
+}
+
+export async function leaveGroupChatRoom(room: ChatRoom, uid: string): Promise<void> {
+  const remaining = room.participantIds.filter((id) => id !== uid);
+  try {
+    if (remaining.length < 2 && room.createdBy === uid) {
+      await deleteDoc(doc(db, 'chatRooms', room.id));
+      return;
+    }
+    if (remaining.length < 2) {
+      throw new Error('Cannot leave when fewer than 2 members remain unless created by you.');
+    }
+    await updateDoc(doc(db, 'chatRooms', room.id), {
+      participantIds: remaining,
+      updatedAt: new Date().toISOString(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `chatRooms/${room.id}`);
+  }
+}
+
+export function subscribeChatRoomMessages(
+  roomId: string,
+  onUpdate: (messages: ChatMessage[]) => void
+): Unsubscribe {
+  const q = query(
+    collection(db, 'chatRooms', roomId, 'messages'),
+    orderBy('createdAt', 'asc'),
+    limit(200)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      onUpdate(snap.docs.map((d) => d.data() as ChatMessage));
+    },
+    (err) => {
+      console.warn(`Unable to subscribe messages for ${roomId}:`, err);
+    }
+  );
+}
+
+export async function sendChatMessageDoc(params: {
+  roomId: string;
+  senderId: string;
+  senderName: string;
+  senderAvatarUrl?: string;
+  text: string;
+}): Promise<void> {
+  const { roomId, senderId, senderName, senderAvatarUrl, text } = params;
+  const cleanText = text.trim().slice(0, 2000);
+  if (!cleanText) return;
+
+  const msgId = sanitizeId(`msg_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`);
+  const now = new Date().toISOString();
+  const safeName = senderName.trim().slice(0, 120) || 'Student';
+  const msg: ChatMessage = {
+    id: msgId,
+    roomId,
+    senderId,
+    senderName: safeName,
+    ...(senderAvatarUrl && senderAvatarUrl.length <= 118000 ? { senderAvatarUrl } : {}),
+    text: cleanText,
+    createdAt: now,
+  };
+
+  try {
+    await setDoc(doc(db, 'chatRooms', roomId, 'messages', msgId), msg);
+    await updateDoc(doc(db, 'chatRooms', roomId), {
+      lastMessageText: cleanText,
+      lastMessageSenderId: senderId,
+      lastMessageSenderName: safeName,
+      lastMessageAt: now,
+      updatedAt: now,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `chatRooms/${roomId}/messages/${msgId}`);
+  }
+}
+
+export async function createSupportTicketDoc(params: {
+  userId: string;
+  userName: string;
+  userEmail?: string;
+  subject: string;
+  category: SupportTicketCategory;
+  priority: SupportTicketPriority;
+  description: string;
+}): Promise<SupportTicket> {
+  const id = sanitizeId(`tkt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
+  const now = new Date().toISOString();
+  const ticket: SupportTicket = {
+    id,
+    userId: params.userId,
+    userName: params.userName.trim().slice(0, 120) || 'Student',
+    ...(params.userEmail ? { userEmail: params.userEmail.slice(0, 254) } : {}),
+    subject: params.subject.trim().slice(0, 180),
+    category: params.category,
+    priority: params.priority,
+    description: params.description.trim().slice(0, 3000),
+    status: 'open',
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  try {
+    await setDoc(doc(db, 'supportTickets', id), ticket);
+    return ticket;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `supportTickets/${id}`);
+  }
+}
+
+export function subscribeUserSupportTickets(
+  uid: string,
+  onUpdate: (tickets: SupportTicket[]) => void
+): Unsubscribe {
+  const q = query(collection(db, 'supportTickets'), where('userId', '==', uid));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => d.data() as SupportTicket)
+        .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+      onUpdate(list);
+    },
+    (err) => {
+      console.warn('Unable to subscribe user support tickets:', err);
+    }
+  );
+}
+
+export function subscribeAllSupportTicketsAdmin(
+  onUpdate: (tickets: SupportTicket[]) => void
+): Unsubscribe {
+  const q = query(collection(db, 'supportTickets'), limit(200));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => d.data() as SupportTicket)
+        .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+      onUpdate(list);
+    },
+    (err) => {
+      console.warn('Unable to subscribe admin support tickets:', err);
+    }
+  );
+}
+
+export function subscribeSupportTicketReplies(
+  ticketId: string,
+  onUpdate: (replies: SupportTicketReply[]) => void
+): Unsubscribe {
+  const q = query(
+    collection(db, 'supportTickets', ticketId, 'replies'),
+    orderBy('createdAt', 'asc')
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      onUpdate(snap.docs.map((d) => d.data() as SupportTicketReply));
+    },
+    (err) => {
+      console.warn(`Unable to subscribe ticket replies for ${ticketId}:`, err);
+    }
+  );
+}
+
+export async function sendSupportTicketReplyDoc(params: {
+  ticket: SupportTicket;
+  senderId: string;
+  senderName: string;
+  senderRole: UserRole;
+  message: string;
+}): Promise<void> {
+  const { ticket, senderId, senderName, senderRole, message } = params;
+  const cleanMsg = message.trim().slice(0, 2500);
+  if (!cleanMsg) return;
+
+  const replyId = sanitizeId(`rep_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
+  const now = new Date().toISOString();
+  const safeSenderName = senderName.trim().slice(0, 120) || 'User';
+
+  const reply: SupportTicketReply = {
+    id: replyId,
+    ticketId: ticket.id,
+    senderId,
+    senderName: safeSenderName,
+    senderRole,
+    message: cleanMsg,
+    createdAt: now,
+  };
+
+  try {
+    await setDoc(doc(db, 'supportTickets', ticket.id, 'replies', replyId), reply);
+    await updateDoc(doc(db, 'supportTickets', ticket.id), {
+      lastReplyText: cleanMsg.slice(0, 2000),
+      lastReplyAt: now,
+      updatedAt: now,
+      ...(senderRole === 'admin'
+        ? {
+            adminResponderId: senderId,
+            adminResponderName: safeSenderName,
+            ...(ticket.status === 'open' ? { status: 'in_progress' as SupportTicketStatus } : {}),
+          }
+        : {}),
+    });
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.CREATE,
+      `supportTickets/${ticket.id}/replies/${replyId}`
+    );
+  }
+}
+
+export async function updateSupportTicketStatusDoc(params: {
+  ticketId: string;
+  status: SupportTicketStatus;
+  adminResponderId?: string;
+  adminResponderName?: string;
+}): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'supportTickets', params.ticketId), {
+      status: params.status,
+      ...(params.adminResponderId ? { adminResponderId: params.adminResponderId } : {}),
+      ...(params.adminResponderName ? { adminResponderName: params.adminResponderName } : {}),
+      updatedAt: new Date().toISOString(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `supportTickets/${params.ticketId}`);
+  }
+}
+
+export async function createContactMessageDoc(params: {
+  senderName: string;
+  senderEmail: string;
+  topic: ContactMessageTopic;
+  message: string;
+  userId?: string;
+}): Promise<ContactMessage> {
+  const cleanName = params.senderName.trim().slice(0, 120);
+  const cleanEmail = params.senderEmail.trim().slice(0, 254);
+  const cleanMessage = params.message.trim().slice(0, 3000);
+
+  if (cleanName.length < 1) {
+    throw new Error('Please enter your name.');
+  }
+  if (cleanEmail.length < 3 || !cleanEmail.includes('@')) {
+    throw new Error('Please enter a valid reply email address.');
+  }
+  if (cleanMessage.length < 2) {
+    throw new Error('Please enter a message before sending.');
+  }
+
+  const id = sanitizeId(`cmsg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
+  const now = new Date().toISOString();
+  const safeUid = params.userId ? sanitizeId(params.userId) : '';
+
+  const contactMessage: ContactMessage = {
+    id,
+    senderName: cleanName,
+    senderEmail: cleanEmail,
+    topic: params.topic,
+    message: cleanMessage,
+    status: 'new',
+    ...(safeUid ? { userId: safeUid } : {}),
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  try {
+    await setDoc(doc(db, 'contactMessages', id), contactMessage);
+    return contactMessage;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `contactMessages/${id}`);
+  }
+}
+
+export function subscribeAllContactMessagesAdmin(
+  onUpdate: (messages: ContactMessage[]) => void
+): Unsubscribe {
+  const q = query(collection(db, 'contactMessages'), limit(200));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => d.data() as ContactMessage)
+        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      onUpdate(list);
+    },
+    (err) => {
+      console.warn('Unable to subscribe admin contact messages:', err);
+    }
+  );
+}
+
+export async function updateContactMessageDoc(params: {
+  messageId: string;
+  status: ContactMessageStatus;
+  adminNote?: string;
+  handledByUid?: string;
+  handledByName?: string;
+}): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'contactMessages', params.messageId), {
+      status: params.status,
+      ...(typeof params.adminNote === 'string'
+        ? { adminNote: params.adminNote.trim().slice(0, 1000) }
+        : {}),
+      ...(params.handledByUid ? { handledByUid: sanitizeId(params.handledByUid) } : {}),
+      ...(params.handledByName
+        ? { handledByName: params.handledByName.trim().slice(0, 120) }
+        : {}),
+      updatedAt: new Date().toISOString(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `contactMessages/${params.messageId}`);
+  }
+}
+
+export async function deleteContactMessageDoc(messageId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'contactMessages', messageId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `contactMessages/${messageId}`);
+  }
+}

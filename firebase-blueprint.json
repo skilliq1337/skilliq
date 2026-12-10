@@ -1,0 +1,594 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Private user account record with isolated PII.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "photoURL": { "type": "string", "maxLength": 512 },
+        "emailVerified": { "type": "boolean" },
+        "role": { "type": "string", "enum": ["student", "partner", "admin"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Student learning profile, extended bio/school/career/notes/focus/privacy settings, and verified gamification totals.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "avatarUrl": { "type": "string", "maxLength": 120000 },
+        "bannerUrl": { "type": "string", "maxLength": 180000 },
+        "bio": { "type": "string", "maxLength": 240 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "preferredTheme": { "type": "string", "enum": ["light", "dark", "system"] },
+        "preferredLanguage": { "type": "string", "enum": ["en", "fr", "es", "ar"] },
+        "desktopNotifications": { "type": "boolean" },
+        "totalXp": { "type": "number" },
+        "level": { "type": "number" },
+        "streakDays": { "type": "number" },
+        "lastActiveDate": { "type": "string", "maxLength": 32 },
+        "enrolledCount": { "type": "number" },
+        "completedCoursesCount": { "type": "number" },
+        "certificatesCount": { "type": "number" },
+        "socialLinks": { "type": "object" },
+        "schoolInfo": { "type": "object" },
+        "careerInfo": { "type": "object" },
+        "certificatesInfo": { "type": "object" },
+        "noteSettings": { "type": "object" },
+        "studyPreferences": { "type": "object" },
+        "privacy": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "fullName", "preferredTheme", "preferredLanguage", "totalXp", "level", "streakDays", "createdAt"]
+    },
+    "PublicLearnerProfile": {
+      "title": "PublicLearnerProfile",
+      "description": "PII-free privacy-respecting learner directory profile visible to signed-in peers.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "avatarUrl": { "type": "string", "maxLength": 120000 },
+        "bannerUrl": { "type": "string", "maxLength": 180000 },
+        "role": { "type": "string", "enum": ["student", "partner", "admin"] },
+        "bio": { "type": "string", "maxLength": 240 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "privacy": { "type": "object" },
+        "level": { "type": "number" },
+        "totalXp": { "type": "number" },
+        "streakDays": { "type": "number" },
+        "enrolledCoursesCount": { "type": "number" },
+        "completedCoursesCount": { "type": "number" },
+        "completedLessonsCount": { "type": "number" },
+        "overallProgressPercent": { "type": "number" },
+        "totalFocusMinutes": { "type": "number" },
+        "currentCourseId": { "type": "string", "maxLength": 128 },
+        "currentCourseTitle": { "type": "string", "maxLength": 220 },
+        "currentLessonTitle": { "type": "string", "maxLength": 220 },
+        "certificatesCount": { "type": "number" },
+        "certificateTitles": { "type": "array" },
+        "certificatesInfo": { "type": "object" },
+        "schoolInfo": { "type": "object" },
+        "careerInfo": { "type": "object" },
+        "socialLinks": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "fullName", "privacy", "updatedAt"]
+    },
+    "ChatRoom": {
+      "title": "ChatRoom",
+      "description": "Peer direct message or group conversation room.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["direct", "group"] },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 500 },
+        "participantIds": { "type": "array" },
+        "participantNames": { "type": "object" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "lastMessageText": { "type": "string", "maxLength": 2000 },
+        "lastMessageSenderId": { "type": "string", "maxLength": 128 },
+        "lastMessageSenderName": { "type": "string", "maxLength": 120 },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "type", "name", "participantIds", "createdBy", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Message inside a peer DM or group chat room.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roomId": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "senderAvatarUrl": { "type": "string", "maxLength": 120000 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "roomId", "senderId", "senderName", "text", "createdAt"]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "Student-opened helpdesk support ticket addressed to platform administrators.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "userEmail": { "type": "string", "maxLength": 254 },
+        "subject": { "type": "string", "minLength": 2, "maxLength": 180 },
+        "category": { "type": "string", "enum": ["technical", "course_content", "certificate", "account", "other"] },
+        "priority": { "type": "string", "enum": ["low", "medium", "high"] },
+        "description": { "type": "string", "minLength": 5, "maxLength": 3000 },
+        "status": { "type": "string", "enum": ["open", "in_progress", "resolved", "closed"] },
+        "adminResponderId": { "type": "string", "maxLength": 128 },
+        "adminResponderName": { "type": "string", "maxLength": 120 },
+        "lastReplyText": { "type": "string", "maxLength": 2000 },
+        "lastReplyAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "userName", "subject", "category", "priority", "description", "status", "createdAt", "updatedAt"]
+    },
+    "SupportTicketReply": {
+      "title": "SupportTicketReply",
+      "description": "Reply message in an admin support ticket thread.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ticketId": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "senderRole": { "type": "string", "enum": ["student", "partner", "admin"] },
+        "message": { "type": "string", "minLength": 1, "maxLength": 2500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ticketId", "senderId", "senderName", "senderRole", "message", "createdAt"]
+    },
+    "ContactMessage": {
+      "title": "ContactMessage",
+      "description": "Public or signed-in Contact Us message delivered to the Admin Console.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "senderEmail": { "type": "string", "format": "email", "minLength": 3, "maxLength": 254 },
+        "topic": { "type": "string", "enum": ["general", "creator", "copyright", "technical"] },
+        "message": { "type": "string", "minLength": 2, "maxLength": 3000 },
+        "status": { "type": "string", "enum": ["new", "in_progress", "replied", "archived"] },
+        "userId": { "type": "string", "maxLength": 128 },
+        "adminNote": { "type": "string", "maxLength": 1000 },
+        "handledByUid": { "type": "string", "maxLength": 128 },
+        "handledByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "senderName", "senderEmail", "topic", "message", "status", "createdAt", "updatedAt"]
+    },
+    "RoleRecord": {
+      "title": "RoleRecord",
+      "description": "Authoritative server-managed RBAC role document.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "role": { "type": "string", "enum": ["student", "partner", "admin"] },
+        "grantedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "role", "updatedAt"]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Hierarchical learning category (main category or subcategory) for Courses, Projects, and Masterclasses.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "slug": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "parentId": { "type": "string", "maxLength": 128 },
+        "orderIndex": { "type": "number" },
+        "description": { "type": "string", "maxLength": 500 },
+        "sections": { "type": "array", "description": "Catalog sections where this category appears (courses, projects, masterclasses)." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "slug", "createdAt"]
+    },
+    "CreatorChannel": {
+      "title": "CreatorChannel",
+      "description": "Original YouTube content creator attribution keyed by Channel ID.",
+      "type": "object",
+      "properties": {
+        "channelId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "channelName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 5000 },
+        "thumbnailUrl": { "type": "string", "maxLength": 512 },
+        "subscriberCount": { "type": "number" },
+        "subscriberCountHidden": { "type": "boolean" },
+        "videoCount": { "type": "number" },
+        "channelUrl": { "type": "string", "maxLength": 256 },
+        "syncedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["channelId", "channelName", "channelUrl", "syncedAt"]
+    },
+    "Course": {
+      "title": "Course",
+      "description": "Structured sequential course backed by a YouTube playlist.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 5000 },
+        "playlistId": { "type": "string", "minLength": 2, "maxLength": 128 },
+        "categoryId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "categoryName": { "type": "string", "maxLength": 80 },
+        "channelId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "channelName": { "type": "string", "maxLength": 160 },
+        "thumbnailUrl": { "type": "string", "maxLength": 512 },
+        "difficulty": { "type": "string", "enum": ["beginner", "intermediate", "advanced"] },
+        "language": { "type": "string", "enum": ["en", "fr", "es", "ar"] },
+        "status": { "type": "string", "enum": ["draft", "pending_review", "published", "rejected", "hidden"] },
+        "lessonCount": { "type": "number" },
+        "totalDurationSeconds": { "type": "number" },
+        "requiredWatchPercent": { "type": "number" },
+        "enrollmentCount": { "type": "number" },
+        "rating": { "type": "number" },
+        "courseType": { "type": "string", "enum": ["course", "project"] },
+        "isFixture": { "type": "boolean" },
+        "submittedByUid": { "type": "string", "maxLength": 128 },
+        "submittedByName": { "type": "string", "maxLength": 120 },
+        "submittedByEmail": { "type": "string", "maxLength": 254 },
+        "reviewNote": { "type": "string", "maxLength": 1000 },
+        "reviewedByUid": { "type": "string", "maxLength": 128 },
+        "reviewedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "playlistId", "categoryId", "channelId", "difficulty", "language", "status", "lessonCount", "createdAt"]
+    },
+    "Playlist": {
+      "title": "Playlist",
+      "description": "Synchronized YouTube playlist metadata and ordered lesson video IDs.",
+      "type": "object",
+      "properties": {
+        "playlistId": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 5000 },
+        "channelId": { "type": "string", "maxLength": 128 },
+        "itemCount": { "type": "number" },
+        "syncedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["playlistId", "title", "channelId", "itemCount", "syncedAt"]
+    },
+    "VideoLesson": {
+      "title": "VideoLesson",
+      "description": "Individual sequential lesson belonging to a course playlist.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "playlistId": { "type": "string", "minLength": 2, "maxLength": 128 },
+        "videoId": { "type": "string", "minLength": 5, "maxLength": 64 },
+        "orderIndex": { "type": "number" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 5000 },
+        "thumbnailUrl": { "type": "string", "maxLength": 512 },
+        "durationSeconds": { "type": "number" },
+        "channelId": { "type": "string", "maxLength": 128 },
+        "channelName": { "type": "string", "maxLength": 160 },
+        "publishedAt": { "type": "string", "maxLength": 64 },
+        "viewCount": { "type": "number" },
+        "likeCount": { "type": "number" },
+        "commentCount": { "type": "number" },
+        "isAvailable": { "type": "boolean" }
+      },
+      "required": ["id", "courseId", "videoId", "orderIndex", "title", "durationSeconds", "isAvailable"]
+    },
+    "Masterclass": {
+      "title": "Masterclass",
+      "description": "Single long-form educational YouTube video. Never issues certificates.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "videoId": { "type": "string", "minLength": 5, "maxLength": 64 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 5000 },
+        "categoryId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "categoryName": { "type": "string", "maxLength": 80 },
+        "channelId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "channelName": { "type": "string", "maxLength": 160 },
+        "thumbnailUrl": { "type": "string", "maxLength": 512 },
+        "durationSeconds": { "type": "number" },
+        "language": { "type": "string", "enum": ["en", "fr", "es", "ar"] },
+        "status": { "type": "string", "enum": ["draft", "pending_review", "published", "rejected", "hidden"] },
+        "viewCount": { "type": "number" },
+        "likeCount": { "type": "number" },
+        "commentCount": { "type": "number" },
+        "issuesCertificate": { "type": "boolean" },
+        "isFixture": { "type": "boolean" },
+        "submittedByUid": { "type": "string", "maxLength": 128 },
+        "submittedByName": { "type": "string", "maxLength": 120 },
+        "submittedByEmail": { "type": "string", "maxLength": 254 },
+        "reviewNote": { "type": "string", "maxLength": 1000 },
+        "reviewedByUid": { "type": "string", "maxLength": 128 },
+        "reviewedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "videoId", "title", "categoryId", "channelId", "status", "issuesCertificate", "createdAt"]
+    },
+    "Enrollment": {
+      "title": "Enrollment",
+      "description": "Student enrollment record for a specific course.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "enrolledAt": { "type": "string", "format": "date-time" },
+        "lastAccessedAt": { "type": "string", "format": "date-time" },
+        "currentLessonId": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "userId", "courseId", "enrolledAt"]
+    },
+    "LessonProgress": {
+      "title": "LessonProgress",
+      "description": "Per-lesson playback position and verified completion state.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 180, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "lessonId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "lastPositionSeconds": { "type": "number" },
+        "watchedSeconds": { "type": "number" },
+        "watchedPercent": { "type": "number" },
+        "completed": { "type": "boolean" },
+        "completedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "courseId", "lessonId", "watchedSeconds", "watchedPercent", "completed", "updatedAt"]
+    },
+    "CourseProgress": {
+      "title": "CourseProgress",
+      "description": "Aggregated sequential progress for a student in a course.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "completedLessonIds": { "type": "array" },
+        "totalLessons": { "type": "number" },
+        "progressPercent": { "type": "number" },
+        "completed": { "type": "boolean" },
+        "completedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "courseId", "totalLessons", "progressPercent", "completed", "updatedAt"]
+    },
+    "Certificate": {
+      "title": "Certificate",
+      "description": "Server-issued certificate of completion for a regular Course.",
+      "type": "object",
+      "properties": {
+        "certificateId": { "type": "string", "minLength": 6, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "studentName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "courseTitle": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "creatorName": { "type": "string", "maxLength": 160 },
+        "issuedAt": { "type": "string", "format": "date-time" },
+        "revoked": { "type": "boolean" }
+      },
+      "required": ["certificateId", "userId", "studentName", "courseId", "courseTitle", "issuedAt", "revoked"]
+    },
+    "XpTransaction": {
+      "title": "XpTransaction",
+      "description": "Immutable backend-validated XP reward ledger entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "amount": { "type": "number" },
+        "reason": { "type": "string", "enum": ["lesson_completed", "course_completed", "streak_bonus", "milestone"] },
+        "sourceId": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "amount", "reason", "sourceId", "createdAt"]
+    },
+    "Achievement": {
+      "title": "Achievement",
+      "description": "Earned student achievement badge record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "code": { "type": "string", "maxLength": 64 },
+        "title": { "type": "string", "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 300 },
+        "unlockedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "code", "title", "unlockedAt"]
+    },
+    "Bookmark": {
+      "title": "Bookmark",
+      "description": "Student-saved course or masterclass bookmark.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "itemType": { "type": "string", "enum": ["course", "masterclass"] },
+        "itemId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "itemType", "itemId", "createdAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "Student notification item.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 160 },
+        "body": { "type": "string", "maxLength": 500 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "title", "body", "read", "createdAt"]
+    },
+    "PlatformSettings": {
+      "title": "PlatformSettings",
+      "description": "Global completion, XP, feature flags, and cross-platform governance configuration.",
+      "type": "object",
+      "properties": {
+        "requiredWatchPercent": { "type": "number" },
+        "xpPerLesson": { "type": "number" },
+        "xpPerCourse": { "type": "number" },
+        "xpStreakBonus": { "type": "number" },
+        "allowPublicCatalogPreview": { "type": "boolean" },
+        "requireAdminApprovalForPartners": { "type": "boolean" },
+        "allowNewRegistrations": { "type": "boolean" },
+        "maintenanceMode": { "type": "boolean" },
+        "maintenanceMessage": { "type": "string", "maxLength": 500 },
+        "enableCommunityChat": { "type": "boolean" },
+        "enableSupportTickets": { "type": "boolean" },
+        "enableProjectsCertificates": { "type": "boolean" },
+        "strictSequentialUnlock": { "type": "boolean" },
+        "maxPlaybackSpeed": { "type": "number" },
+        "minAppVersionDesktop": { "type": "string", "maxLength": 32 },
+        "featuredAnnouncement": { "type": "string", "maxLength": 500 },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["requiredWatchPercent", "xpPerLesson", "xpPerCourse", "xpStreakBonus", "updatedAt"]
+    },
+    "UserTelemetry": {
+      "title": "UserTelemetry",
+      "description": "Cross-platform OS, web/desktop version, route movement, and per-project time tracking.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "os": { "type": "string", "enum": ["windows", "linux", "macos", "android", "ios", "other"] },
+        "clientType": { "type": "string", "enum": ["desktop", "web"] },
+        "appVersion": { "type": "string", "maxLength": 32 },
+        "platformRaw": { "type": "string", "maxLength": 80 },
+        "currentRoute": { "type": "string", "maxLength": 64 },
+        "activeCourseId": { "type": "string", "maxLength": 128 },
+        "activeCourseTitle": { "type": "string", "maxLength": 220 },
+        "activeProjectId": { "type": "string", "maxLength": 128 },
+        "activeProjectTitle": { "type": "string", "maxLength": 220 },
+        "recentRoutes": { "type": "array" },
+        "totalStudySeconds": { "type": "number" },
+        "projectStudySeconds": { "type": "object" },
+        "lastSeenAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "os", "clientType", "appVersion", "currentRoute", "lastSeenAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable administrative audit trail record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 254 },
+        "action": { "type": "string", "maxLength": 120 },
+        "targetType": { "type": "string", "maxLength": 64 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "details": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actorUid", "action", "targetType", "targetId", "createdAt"]
+    },
+    "LessonNote": {
+      "title": "LessonNote",
+      "description": "Timestamped smart study note created by a student on a video lesson.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "lessonId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "lessonTitle": { "type": "string", "maxLength": 220 },
+        "videoId": { "type": "string", "minLength": 3, "maxLength": 64 },
+        "timestampSeconds": { "type": "number" },
+        "content": { "type": "string", "minLength": 1, "maxLength": 4000 },
+        "tag": { "type": "string", "enum": ["concept", "question", "code", "summary"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "courseId", "lessonId", "videoId", "timestampSeconds", "content", "tag", "createdAt", "updatedAt"]
+    },
+    "VideoIssueReport": {
+      "title": "VideoIssueReport",
+      "description": "Student-submitted report for broken video embeds, links, subtitles, or lesson order.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "reporterName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "reporterEmail": { "type": "string", "maxLength": 254 },
+        "itemType": { "type": "string", "enum": ["course", "masterclass"] },
+        "courseId": { "type": "string", "maxLength": 128 },
+        "courseTitle": { "type": "string", "minLength": 1, "maxLength": 220 },
+        "lessonId": { "type": "string", "maxLength": 128 },
+        "lessonTitle": { "type": "string", "minLength": 1, "maxLength": 220 },
+        "videoId": { "type": "string", "minLength": 3, "maxLength": 64 },
+        "channelId": { "type": "string", "maxLength": 128 },
+        "channelName": { "type": "string", "maxLength": 160 },
+        "issueType": { "type": "string", "enum": ["broken_video", "broken_link", "audio_subtitles", "wrong_order", "other"] },
+        "description": { "type": "string", "maxLength": 2000 },
+        "status": { "type": "string", "enum": ["open", "in_review", "resolved", "dismissed"] },
+        "adminNote": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "reporterUid", "reporterName", "itemType", "courseTitle", "lessonTitle", "videoId", "issueType", "status", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": { "schema": { "$ref": "#/entities/UserAccount" }, "description": "Private user account PII" },
+    "/userProfiles/{userId}": { "schema": { "$ref": "#/entities/UserProfile" }, "description": "Student learning profile" },
+    "/roles/{userId}": { "schema": { "$ref": "#/entities/RoleRecord" }, "description": "Server-managed user role" },
+    "/admins/{userId}": { "schema": { "$ref": "#/entities/RoleRecord" }, "description": "Explicit admin allowlist" },
+    "/categories/{categoryId}": { "schema": { "$ref": "#/entities/Category" }, "description": "Course categories" },
+    "/creators/{channelId}": { "schema": { "$ref": "#/entities/CreatorChannel" }, "description": "YouTube creator channels" },
+    "/courses/{courseId}": { "schema": { "$ref": "#/entities/Course" }, "description": "Structured courses" },
+    "/playlists/{playlistId}": { "schema": { "$ref": "#/entities/Playlist" }, "description": "Synced YouTube playlists" },
+    "/videos/{videoDocId}": { "schema": { "$ref": "#/entities/VideoLesson" }, "description": "Sequential course lessons" },
+    "/masterclasses/{masterclassId}": { "schema": { "$ref": "#/entities/Masterclass" }, "description": "Standalone masterclass videos" },
+    "/enrollments/{enrollmentId}": { "schema": { "$ref": "#/entities/Enrollment" }, "description": "Student course enrollments" },
+    "/lessonProgress/{progressId}": { "schema": { "$ref": "#/entities/LessonProgress" }, "description": "Lesson watch tracking" },
+    "/courseProgress/{progressId}": { "schema": { "$ref": "#/entities/CourseProgress" }, "description": "Course completion progress" },
+    "/certificates/{certificateId}": { "schema": { "$ref": "#/entities/Certificate" }, "description": "Issued completion certificates" },
+    "/xpTransactions/{txId}": { "schema": { "$ref": "#/entities/XpTransaction" }, "description": "Verified XP ledger" },
+    "/achievements/{achievementId}": { "schema": { "$ref": "#/entities/Achievement" }, "description": "Student earned achievements" },
+    "/bookmarks/{bookmarkId}": { "schema": { "$ref": "#/entities/Bookmark" }, "description": "Saved bookmarks" },
+    "/notifications/{notificationId}": { "schema": { "$ref": "#/entities/Notification" }, "description": "User notifications" },
+    "/platformSettings/{settingId}": { "schema": { "$ref": "#/entities/PlatformSettings" }, "description": "Platform configuration" },
+    "/auditLogs/{logId}": { "schema": { "$ref": "#/entities/AuditLog" }, "description": "Administrative audit log" },
+    "/lessonNotes/{noteId}": { "schema": { "$ref": "#/entities/LessonNote" }, "description": "Student timestamped smart notes" },
+    "/videoReports/{reportId}": { "schema": { "$ref": "#/entities/VideoIssueReport" }, "description": "Broken video and link issue reports for admin review" },
+    "/publicProfiles/{userId}": { "schema": { "$ref": "#/entities/PublicLearnerProfile" }, "description": "Privacy-filtered public peer directory profiles (no PII)" },
+    "/chatRooms/{roomId}": { "schema": { "$ref": "#/entities/ChatRoom" }, "description": "Peer 1-on-1 and group conversation rooms" },
+    "/chatRooms/{roomId}/messages/{messageId}": { "schema": { "$ref": "#/entities/ChatMessage" }, "description": "Messages inside peer or group chat rooms" },
+    "/supportTickets/{ticketId}": { "schema": { "$ref": "#/entities/SupportTicket" }, "description": "Student support tickets addressed to platform administrators" },
+    "/supportTickets/{ticketId}/replies/{replyId}": { "schema": { "$ref": "#/entities/SupportTicketReply" }, "description": "Support ticket reply messages between student and admin" },
+    "/contactMessages/{messageId}": { "schema": { "$ref": "#/entities/ContactMessage" }, "description": "Contact Us inquiry messages visible exclusively to platform administrators" },
+    "/userTelemetry/{userId}": { "schema": { "$ref": "#/entities/UserTelemetry" }, "description": "Cross-platform OS, app version, movement, and study time telemetry" }
+  }
+}

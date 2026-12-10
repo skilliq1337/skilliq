@@ -1,0 +1,6 @@
+{
+  "name": "SKILLIQ Desktop",
+  "description": "Virtual School and structured desktop learning platform transforming YouTube educational playlists and masterclasses into sequential courses with progress tracking, XP, certificates, and creator profiles.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

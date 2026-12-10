@@ -1,0 +1,37 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "experimentalDecorators": true,
+    "useDefineForClassFields": false,
+    "module": "ESNext",
+    "types": ["vite/client", "node"],
+    "lib": [
+      "ES2022",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "skipLibCheck": true,
+    "moduleResolution": "bundler",
+    "isolatedModules": true,
+    "moduleDetection": "force",
+    "allowJs": true,
+    "jsx": "react-jsx",
+    "paths": {
+      "@/*": [
+        "./*"
+      ],
+      "@skilliq/shared-core": [
+        "./packages/shared-core/src/index.ts"
+      ],
+      "@skilliq/platform-adapters": [
+        "./packages/platform-adapters/src/index.ts"
+      ],
+      "@skilliq/release-contracts": [
+        "./packages/release-contracts/src/index.ts"
+      ]
+    },
+    "allowImportingTsExtensions": true,
+    "noEmit": true
+  },
+  "exclude": ["dist", "dist-electron", "electron/main.ts", "electron/preload.ts"]
+}

@@ -1,0 +1,50 @@
+name: CI — Verify, Lint, Test & Build
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install dependencies cleanly from lockfile
+        run: bun install --frozen-lockfile
+
+      - name: Verify SemVer & release workflow definitions
+        run: |
+          bun run release:verify-version
+          bun run release:verify-workflows
+
+      - name: TypeScript check (Web, Backend, Shared Packages & Mobile Foundation)
+        run: |
+          bun run lint
+          npx tsc -p apps/mobile/tsconfig.json --noEmit
+
+      - name: Run unit, cross-platform adapter & security tests
+        run: bun run test
+
+      - name: Build Web frontend
+        run: bun run build
+
+      - name: Build Electron frontend
+        run: bun run build:electron
+
+      - name: Compile Electron TypeScript
+        run: bun run electron:compile
+
+      - name: Audit packaged outputs for backend/signing secrets
+        run: bun run release:audit-secrets
