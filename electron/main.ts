@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import http from 'node:http';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -16,7 +17,10 @@ import {
   Tray,
   type IpcMainInvokeEvent,
 } from 'electron';
-import { autoUpdater, CancellationToken } from 'electron-updater';
+import type { CancellationToken as CancellationTokenType } from 'electron-updater';
+
+const require = createRequire(import.meta.url);
+const { autoUpdater, CancellationToken } = require('electron-updater') as typeof import('electron-updater');
 import {
   classifyUpdaterError,
   compareUpdaterSemver,
@@ -550,7 +554,7 @@ interface DesktopUpdaterState {
 let subscribedUpdateChannel: UpdateChannel = 'latest';
 let validatedAvailableVersion: string | null = null;
 let downloadedUpdateVersion: string | null = null;
-let activeDownloadCancellation: CancellationToken | null = null;
+let activeDownloadCancellation: CancellationTokenType | null = null;
 let updaterState: DesktopUpdaterState = {
   status: 'idle',
   channel: 'latest',
@@ -1244,7 +1248,7 @@ function createMainWindow(): void {
     backgroundColor: '#0B1120',
     show: false,
     webPreferences: {
-      preload: path.join(__dirname, 'preload.js'),
+      preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,

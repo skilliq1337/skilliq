@@ -33,5 +33,5 @@
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "exclude": ["dist", "dist-electron", "electron/main.ts", "electron/preload.ts"]
+  "exclude": ["dist", "dist-electron", "electron/main.ts", "electron/preload.ts", "electron/preload.cts"]
 }

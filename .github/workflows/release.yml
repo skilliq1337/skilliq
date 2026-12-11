@@ -103,49 +103,84 @@ jobs:
           echo "alias_channel=$ALIAS_CHANNEL" >> "$GITHUB_OUTPUT"
           echo "is_prerelease=$IS_PRE" >> "$GITHUB_OUTPUT"
 
-      - name: Validate public desktop runtime build variables
+      - name: Validate public desktop runtime build variables & signing secrets
         if: startsWith(github.ref, 'refs/tags/v')
         env:
-          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
-          VITE_PUBLIC_APP_URL: ${{ vars.VITE_PUBLIC_APP_URL }}
-          VITE_GOOGLE_OAUTH_CLIENT_ID: ${{ vars.VITE_GOOGLE_OAUTH_CLIENT_ID }}
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL || secrets.VITE_API_BASE_URL }}
+          VITE_PUBLIC_APP_URL: ${{ vars.VITE_PUBLIC_APP_URL || secrets.VITE_PUBLIC_APP_URL }}
+          VITE_GOOGLE_OAUTH_CLIENT_ID: ${{ vars.VITE_GOOGLE_OAUTH_CLIENT_ID || secrets.VITE_GOOGLE_OAUTH_CLIENT_ID }}
+          HAS_WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK != '' }}
+          HAS_WIN_CSC_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD != '' }}
+          HAS_MAC_CSC_LINK: ${{ secrets.MAC_CSC_LINK != '' }}
+          HAS_MAC_CSC_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD != '' }}
+          HAS_CSC_LINK: ${{ secrets.CSC_LINK != '' }}
+          HAS_CSC_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD != '' }}
+          HAS_APPLE_ID: ${{ secrets.APPLE_ID != '' }}
+          HAS_APPLE_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD != '' }}
+          HAS_APPLE_TEAM: ${{ secrets.APPLE_TEAM_ID != '' }}
+          HAS_APPLE_API_KEY: ${{ secrets.APPLE_API_KEY != '' }}
+          HAS_APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID != '' }}
+          HAS_APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER != '' }}
         run: |
+          FAILED=0
           if [ -z "$VITE_API_BASE_URL" ]; then
             echo "::error::Missing repository variable VITE_API_BASE_URL (must be HTTPS production backend URL)."
-            exit 1
+            FAILED=1
+          else
+            case "$VITE_API_BASE_URL" in
+              https://localhost*|https://127.*|https://0.0.0.0*|https://10.*|https://192.168.*|https://*.local*|https://*.internal*)
+                echo "::error::VITE_API_BASE_URL cannot point to loopback, private, or internal hosts."
+                FAILED=1
+                ;;
+              https://*) ;;
+              *)
+                echo "::error::VITE_API_BASE_URL must use https:// in production desktop releases."
+                FAILED=1
+                ;;
+            esac
           fi
-          case "$VITE_API_BASE_URL" in
-            https://localhost*|https://127.*|https://0.0.0.0*|https://10.*|https://192.168.*|https://*.local*|https://*.internal*)
-              echo "::error::VITE_API_BASE_URL cannot point to loopback, private, or internal hosts."
-              exit 1
-              ;;
-            https://*) ;;
-            *)
-              echo "::error::VITE_API_BASE_URL must use https:// in production desktop releases."
-              exit 1
-              ;;
-          esac
+
           if [ -z "$VITE_PUBLIC_APP_URL" ]; then
             echo "::error::Missing repository variable VITE_PUBLIC_APP_URL (must be public HTTPS web origin)."
-            exit 1
+            FAILED=1
+          else
+            case "$VITE_PUBLIC_APP_URL" in
+              https://localhost*|https://127.*|https://0.0.0.0*|https://10.*|https://192.168.*|https://*.local*|https://*.internal*)
+                echo "::error::VITE_PUBLIC_APP_URL cannot point to loopback, private, or internal hosts."
+                FAILED=1
+                ;;
+              https://*) ;;
+              *)
+                echo "::error::VITE_PUBLIC_APP_URL must use https:// in production desktop releases."
+                FAILED=1
+                ;;
+            esac
           fi
-          case "$VITE_PUBLIC_APP_URL" in
-            https://localhost*|https://127.*|https://0.0.0.0*|https://10.*|https://192.168.*|https://*.local*|https://*.internal*)
-              echo "::error::VITE_PUBLIC_APP_URL cannot point to loopback, private, or internal hosts."
-              exit 1
-              ;;
-            https://*) ;;
-            *)
-              echo "::error::VITE_PUBLIC_APP_URL must use https:// in production desktop releases."
-              exit 1
-              ;;
-          esac
+
           if [ -z "$VITE_GOOGLE_OAUTH_CLIENT_ID" ]; then
             echo "::error::Missing repository variable VITE_GOOGLE_OAUTH_CLIENT_ID for Desktop Google Sign-In."
-            exit 1
-          fi
-          if ! printf '%s' "$VITE_GOOGLE_OAUTH_CLIENT_ID" | grep -Eq '^[0-9]+-[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com$'; then
+            FAILED=1
+          elif ! printf '%s' "$VITE_GOOGLE_OAUTH_CLIENT_ID" | grep -Eq '^[0-9]+-[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com$'; then
             echo "::error::Repository variable VITE_GOOGLE_OAUTH_CLIENT_ID must be a valid Google OAuth Client ID (*.apps.googleusercontent.com)."
+            FAILED=1
+          fi
+
+          if ! { [ "$HAS_WIN_CSC_LINK" = "true" ] && [ "$HAS_WIN_CSC_PASSWORD" = "true" ]; } && ! { [ "$HAS_CSC_LINK" = "true" ] && [ "$HAS_CSC_PASSWORD" = "true" ]; }; then
+            echo "::error::Missing Windows code-signing secrets: configure WIN_CSC_LINK + WIN_CSC_KEY_PASSWORD (or CSC_LINK + CSC_KEY_PASSWORD)."
+            FAILED=1
+          fi
+
+          if ! { [ "$HAS_MAC_CSC_LINK" = "true" ] && [ "$HAS_MAC_CSC_PASSWORD" = "true" ]; } && ! { [ "$HAS_CSC_LINK" = "true" ] && [ "$HAS_CSC_PASSWORD" = "true" ]; }; then
+            echo "::error::Missing macOS code-signing secrets: configure MAC_CSC_LINK + MAC_CSC_KEY_PASSWORD (or CSC_LINK + CSC_KEY_PASSWORD)."
+            FAILED=1
+          fi
+
+          if ! { [ "$HAS_APPLE_API_KEY" = "true" ] && [ "$HAS_APPLE_API_KEY_ID" = "true" ] && [ "$HAS_APPLE_API_ISSUER" = "true" ]; } && ! { [ "$HAS_APPLE_ID" = "true" ] && [ "$HAS_APPLE_PASSWORD" = "true" ] && [ "$HAS_APPLE_TEAM" = "true" ]; }; then
+            echo "::error::Missing macOS notarization secrets: configure APPLE_API_KEY + APPLE_API_KEY_ID + APPLE_API_ISSUER (or APPLE_ID + APPLE_APP_SPECIFIC_PASSWORD + APPLE_TEAM_ID)."
+            FAILED=1
+          fi
+
+          if [ "$FAILED" -ne 0 ]; then
             exit 1
           fi
 
@@ -289,17 +324,17 @@ jobs:
 
       - name: Build Electron frontend & main process
         env:
-          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
-          VITE_PUBLIC_APP_URL: ${{ vars.VITE_PUBLIC_APP_URL }}
-          VITE_GOOGLE_OAUTH_CLIENT_ID: ${{ vars.VITE_GOOGLE_OAUTH_CLIENT_ID }}
-          VITE_YOUTUBE_EMBED_ORIGIN: ${{ vars.VITE_YOUTUBE_EMBED_ORIGIN }}
-          VITE_FIREBASE_API_KEY: ${{ vars.VITE_FIREBASE_API_KEY }}
-          VITE_FIREBASE_AUTH_DOMAIN: ${{ vars.VITE_FIREBASE_AUTH_DOMAIN }}
-          VITE_FIREBASE_PROJECT_ID: ${{ vars.VITE_FIREBASE_PROJECT_ID }}
-          VITE_FIREBASE_STORAGE_BUCKET: ${{ vars.VITE_FIREBASE_STORAGE_BUCKET }}
-          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ vars.VITE_FIREBASE_MESSAGING_SENDER_ID }}
-          VITE_FIREBASE_APP_ID: ${{ vars.VITE_FIREBASE_APP_ID }}
-          VITE_FIREBASE_DATABASE_ID: ${{ vars.VITE_FIREBASE_DATABASE_ID }}
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL || secrets.VITE_API_BASE_URL }}
+          VITE_PUBLIC_APP_URL: ${{ vars.VITE_PUBLIC_APP_URL || secrets.VITE_PUBLIC_APP_URL }}
+          VITE_GOOGLE_OAUTH_CLIENT_ID: ${{ vars.VITE_GOOGLE_OAUTH_CLIENT_ID || secrets.VITE_GOOGLE_OAUTH_CLIENT_ID }}
+          VITE_YOUTUBE_EMBED_ORIGIN: ${{ vars.VITE_YOUTUBE_EMBED_ORIGIN || secrets.VITE_YOUTUBE_EMBED_ORIGIN }}
+          VITE_FIREBASE_API_KEY: ${{ vars.VITE_FIREBASE_API_KEY || secrets.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ vars.VITE_FIREBASE_AUTH_DOMAIN || secrets.VITE_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_PROJECT_ID: ${{ vars.VITE_FIREBASE_PROJECT_ID || secrets.VITE_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_STORAGE_BUCKET: ${{ vars.VITE_FIREBASE_STORAGE_BUCKET || secrets.VITE_FIREBASE_STORAGE_BUCKET }}
+          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ vars.VITE_FIREBASE_MESSAGING_SENDER_ID || secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
+          VITE_FIREBASE_APP_ID: ${{ vars.VITE_FIREBASE_APP_ID || secrets.VITE_FIREBASE_APP_ID }}
+          VITE_FIREBASE_DATABASE_ID: ${{ vars.VITE_FIREBASE_DATABASE_ID || secrets.VITE_FIREBASE_DATABASE_ID }}
         run: |
           bun run build:electron
           bun run electron:compile

@@ -560,4 +560,19 @@ describe('Phase 6 — Windows Runtime QA & Packaging Verification', () => {
       }).readyForLearningSession
     ).toBe(true);
   });
+
+  it('loads CommonJS electron-updater via createRequire and uses CommonJS preload.cjs for sandboxed BrowserWindow', () => {
+    const root = process.cwd();
+    const mainTs = fs.readFileSync(path.join(root, 'electron/main.ts'), 'utf8');
+    const preloadCts = fs.readFileSync(path.join(root, 'electron/preload.cts'), 'utf8');
+    const electronTsconfig = fs.readFileSync(path.join(root, 'electron/tsconfig.json'), 'utf8');
+
+    expect(mainTs).not.toMatch(/import\s*\{[^}]*\}\s*from\s*['"]electron-updater['"]/);
+    expect(mainTs).toContain("createRequire(import.meta.url)");
+    expect(mainTs).toContain("require('electron-updater')");
+    expect(mainTs).toContain("preload: path.join(__dirname, 'preload.cjs')");
+
+    expect(preloadCts).toContain("contextBridge.exposeInMainWorld('skilliqDesktop', api)");
+    expect(electronTsconfig).toContain('./**/*.cts');
+  });
 });
