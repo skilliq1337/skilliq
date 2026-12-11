@@ -22,20 +22,20 @@ on:
           - beta
           - alpha
       include_macos:
-        description: 'Include macOS build (uncheck to build Windows + Linux only if GitHub macOS runners are unavailable)'
+        description: 'Include macOS build on manual dispatch (tag releases always require Windows, macOS, and Linux)'
         required: true
         type: boolean
-        default: false
+        default: true
       macos_runner:
         description: 'macOS runner image when Include macOS build is enabled'
         required: true
         type: choice
-        default: macos-14
+        default: macos-latest
         options:
+          - macos-latest
           - macos-14
           - macos-15
           - macos-15-intel
-          - macos-latest
 
 concurrency:
   group: desktop-release-${{ github.ref }}
@@ -144,6 +144,10 @@ jobs:
             echo "::error::Missing repository variable VITE_GOOGLE_OAUTH_CLIENT_ID for Desktop Google Sign-In."
             exit 1
           fi
+          if ! printf '%s' "$VITE_GOOGLE_OAUTH_CLIENT_ID" | grep -Eq '^[0-9]+-[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com$'; then
+            echo "::error::Repository variable VITE_GOOGLE_OAUTH_CLIENT_ID must be a valid Google OAuth Client ID (*.apps.googleusercontent.com)."
+            exit 1
+          fi
 
       - name: Run TypeScript checks, workflow validation & Vitest suite
         run: |
@@ -157,17 +161,14 @@ jobs:
         shell: bash
         env:
           IS_TAG_RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') }}
-          ENABLE_MACOS_RELEASE: ${{ vars.ENABLE_MACOS_RELEASE || 'false' }}
-          INCLUDE_MACOS: ${{ inputs.include_macos == true }}
-          MACOS_RUNNER: ${{ inputs.macos_runner || 'macos-14' }}
+          INCLUDE_MACOS: ${{ inputs.include_macos != false }}
+          MACOS_RUNNER: ${{ inputs.macos_runner || vars.MACOS_RUNNER || 'macos-latest' }}
         run: |
           node -e '
             const fs = require("node:fs");
             const isTag = process.env.IS_TAG_RELEASE === "true";
-            const includeMac = isTag
-              ? process.env.ENABLE_MACOS_RELEASE === "true"
-              : process.env.INCLUDE_MACOS === "true";
-            const macOs = isTag ? "macos-latest" : (process.env.MACOS_RUNNER || "macos-14");
+            const includeMac = isTag ? true : process.env.INCLUDE_MACOS === "true";
+            const macOs = process.env.MACOS_RUNNER || "macos-latest";
             const targets = [
               {
                 os: "windows-latest",
@@ -225,6 +226,10 @@ jobs:
         env:
           IS_PROD_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
           ALLOW_UNSIGNED: ${{ inputs.allow_unsigned || 'false' }}
+          HAS_WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK != '' }}
+          HAS_WIN_CSC_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD != '' }}
+          HAS_MAC_CSC_LINK: ${{ secrets.MAC_CSC_LINK != '' }}
+          HAS_MAC_CSC_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD != '' }}
           HAS_CSC_LINK: ${{ secrets.CSC_LINK != '' }}
           HAS_CSC_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD != '' }}
           HAS_APPLE_ID: ${{ secrets.APPLE_ID != '' }}
@@ -236,13 +241,25 @@ jobs:
         run: |
           if [ "$IS_PROD_TAG" = "true" ] || [ "$ALLOW_UNSIGNED" != "true" ]; then
             if [ "${{ matrix.platform }}" = "win" ]; then
-              if [ "$HAS_CSC_LINK" != "true" ] || [ "$HAS_CSC_PASSWORD" != "true" ]; then
-                echo "::error::Production Windows signing requires CSC_LINK and CSC_KEY_PASSWORD secrets."
+              HAS_WIN_PAIR="false"
+              if [ "$HAS_WIN_CSC_LINK" = "true" ] && [ "$HAS_WIN_CSC_PASSWORD" = "true" ]; then
+                HAS_WIN_PAIR="true"
+              elif [ "$HAS_CSC_LINK" = "true" ] && [ "$HAS_CSC_PASSWORD" = "true" ]; then
+                HAS_WIN_PAIR="true"
+              fi
+              if [ "$HAS_WIN_PAIR" != "true" ]; then
+                echo "::error::Production Windows signing requires WIN_CSC_LINK + WIN_CSC_KEY_PASSWORD (or CSC_LINK + CSC_KEY_PASSWORD) secrets."
                 exit 1
               fi
             elif [ "${{ matrix.platform }}" = "mac" ]; then
-              if [ "$HAS_CSC_LINK" != "true" ] || [ "$HAS_CSC_PASSWORD" != "true" ]; then
-                echo "::error::Production macOS signing requires CSC_LINK and CSC_KEY_PASSWORD secrets."
+              HAS_MAC_PAIR="false"
+              if [ "$HAS_MAC_CSC_LINK" = "true" ] && [ "$HAS_MAC_CSC_PASSWORD" = "true" ]; then
+                HAS_MAC_PAIR="true"
+              elif [ "$HAS_CSC_LINK" = "true" ] && [ "$HAS_CSC_PASSWORD" = "true" ]; then
+                HAS_MAC_PAIR="true"
+              fi
+              if [ "$HAS_MAC_PAIR" != "true" ]; then
+                echo "::error::Production macOS signing requires MAC_CSC_LINK + MAC_CSC_KEY_PASSWORD (or CSC_LINK + CSC_KEY_PASSWORD) secrets."
                 exit 1
               fi
               HAS_NOTARY_APPLE_ID="false"
@@ -276,6 +293,13 @@ jobs:
           VITE_PUBLIC_APP_URL: ${{ vars.VITE_PUBLIC_APP_URL }}
           VITE_GOOGLE_OAUTH_CLIENT_ID: ${{ vars.VITE_GOOGLE_OAUTH_CLIENT_ID }}
           VITE_YOUTUBE_EMBED_ORIGIN: ${{ vars.VITE_YOUTUBE_EMBED_ORIGIN }}
+          VITE_FIREBASE_API_KEY: ${{ vars.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ vars.VITE_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_PROJECT_ID: ${{ vars.VITE_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_STORAGE_BUCKET: ${{ vars.VITE_FIREBASE_STORAGE_BUCKET }}
+          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ vars.VITE_FIREBASE_MESSAGING_SENDER_ID }}
+          VITE_FIREBASE_APP_ID: ${{ vars.VITE_FIREBASE_APP_ID }}
+          VITE_FIREBASE_DATABASE_ID: ${{ vars.VITE_FIREBASE_DATABASE_ID }}
         run: |
           bun run build:electron
           bun run electron:compile
@@ -298,7 +322,7 @@ jobs:
               if printf '%s' "$RAW_APPLE_API_KEY" | grep -q 'BEGIN PRIVATE KEY'; then
                 printf '%s\n' "$RAW_APPLE_API_KEY" > "$KEY_PATH"
               else
-                printf '%s' "$RAW_APPLE_API_KEY" | base64 --decode > "$KEY_PATH"
+                node -e 'process.stdout.write(Buffer.from(process.env.RAW_APPLE_API_KEY.trim(), "base64"))' > "$KEY_PATH"
               fi
               chmod 600 "$KEY_PATH"
               echo "APPLE_API_KEY_PATH=$KEY_PATH" >> "$GITHUB_ENV"
@@ -307,16 +331,29 @@ jobs:
 
       - name: Package signed production installers
         if: startsWith(github.ref, 'refs/tags/v') || inputs.allow_unsigned != true
+        shell: bash
         env:
-          CSC_LINK: ${{ secrets.CSC_LINK }}
-          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          MAC_CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          MAC_CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          DEFAULT_CSC_LINK: ${{ secrets.CSC_LINK }}
+          DEFAULT_CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_API_KEY: ${{ env.APPLE_API_KEY_PATH }}
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-        run: npx electron-builder --${{ matrix.platform }} --publish never
+        run: |
+          if [ "${{ matrix.platform }}" = "win" ]; then
+            export CSC_LINK="${WIN_CSC_LINK:-$DEFAULT_CSC_LINK}"
+            export CSC_KEY_PASSWORD="${WIN_CSC_KEY_PASSWORD:-$DEFAULT_CSC_KEY_PASSWORD}"
+          elif [ "${{ matrix.platform }}" = "mac" ]; then
+            export CSC_LINK="${MAC_CSC_LINK:-$DEFAULT_CSC_LINK}"
+            export CSC_KEY_PASSWORD="${MAC_CSC_KEY_PASSWORD:-$DEFAULT_CSC_KEY_PASSWORD}"
+          fi
+          npx electron-builder --${{ matrix.platform }} --publish never
 
       - name: Clean up temporary Apple Notary API key file
         if: always() && matrix.platform == 'mac'
@@ -483,6 +520,33 @@ jobs:
             --repo "${{ github.repository }}" \
             --platforms "${{ needs.verify.outputs.platforms }}"
 
+      - name: Create stable version-free installer aliases for permanent web download links
+        shell: bash
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          if [ -f "collected-installers/SKILLIQ-Desktop-Setup-${VERSION}.exe" ]; then
+            cp "collected-installers/SKILLIQ-Desktop-Setup-${VERSION}.exe" "collected-installers/SKILLIQ-Desktop-Windows-Setup.exe"
+          fi
+          if [ -f "collected-installers/SKILLIQ-Desktop-${VERSION}-arm64.dmg" ]; then
+            cp "collected-installers/SKILLIQ-Desktop-${VERSION}-arm64.dmg" "collected-installers/SKILLIQ-Desktop-macOS-arm64.dmg"
+          fi
+          if [ -f "collected-installers/SKILLIQ-Desktop-${VERSION}-x64.dmg" ]; then
+            cp "collected-installers/SKILLIQ-Desktop-${VERSION}-x64.dmg" "collected-installers/SKILLIQ-Desktop-macOS-x64.dmg"
+          fi
+          if [ -f "collected-installers/SKILLIQ-Desktop-${VERSION}-x86_64.AppImage" ]; then
+            cp "collected-installers/SKILLIQ-Desktop-${VERSION}-x86_64.AppImage" "collected-installers/SKILLIQ-Desktop-Linux-x86_64.AppImage"
+          fi
+          if [ -f "collected-installers/SKILLIQ-Desktop-${VERSION}-arm64.AppImage" ]; then
+            cp "collected-installers/SKILLIQ-Desktop-${VERSION}-arm64.AppImage" "collected-installers/SKILLIQ-Desktop-Linux-arm64.AppImage"
+          fi
+          if [ -f "collected-installers/skilliq-desktop_${VERSION}_amd64.deb" ]; then
+            cp "collected-installers/skilliq-desktop_${VERSION}_amd64.deb" "collected-installers/SKILLIQ-Desktop-Linux-amd64.deb"
+          fi
+          if [ -f "collected-installers/skilliq-desktop_${VERSION}_arm64.deb" ]; then
+            cp "collected-installers/skilliq-desktop_${VERSION}_arm64.deb" "collected-installers/SKILLIQ-Desktop-Linux-arm64.deb"
+          fi
+
       - name: Create or update draft GitHub Release and publish atomically
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -490,14 +554,16 @@ jobs:
           IS_PRERELEASE: ${{ needs.verify.outputs.is_prerelease }}
         run: |
           PRERELEASE_FLAG=""
+          LATEST_FLAG="--latest"
           if [ "$IS_PRERELEASE" = "true" ]; then
             PRERELEASE_FLAG="--prerelease"
+            LATEST_FLAG="--latest=false"
           fi
           if ! gh release view "$TAG_NAME" >/dev/null 2>&1; then
             gh release create "$TAG_NAME" --draft $PRERELEASE_FLAG --verify-tag --title "SKILLIQ Desktop $TAG_NAME" --generate-notes
           fi
           gh release upload "$TAG_NAME" collected-installers/* --clobber
-          gh release edit "$TAG_NAME" --draft=false
+          gh release edit "$TAG_NAME" --draft=false $LATEST_FLAG
 
       - name: Atomically update rolling channel alias pointer (preserving historical releases)
         env:
@@ -516,12 +582,15 @@ jobs:
             PRERELEASE_FLAG="--prerelease"
           fi
           if ! gh release view "$ALIAS_TAG" >/dev/null 2>&1; then
-            gh release create "$ALIAS_TAG" $PRERELEASE_FLAG --target "$TARGET_COMMIT" --title "SKILLIQ Desktop (${ALIAS_CHANNEL} -> ${TAG_NAME})" --notes "Rolling permanent channel pointer for ${ALIAS_CHANNEL}. Points to verified release ${TAG_NAME} without modifying historical releases."
+            gh release create "$ALIAS_TAG" $PRERELEASE_FLAG --latest=false --target "$TARGET_COMMIT" --title "SKILLIQ Desktop (${ALIAS_CHANNEL} -> ${TAG_NAME})" --notes "Rolling permanent channel pointer for ${ALIAS_CHANNEL}. Points to verified release ${TAG_NAME} without modifying historical releases."
           else
-            gh release edit "$ALIAS_TAG" $PRERELEASE_FLAG --title "SKILLIQ Desktop (${ALIAS_CHANNEL} -> ${TAG_NAME})" --notes "Rolling permanent channel pointer for ${ALIAS_CHANNEL}. Points to verified release ${TAG_NAME} without modifying historical releases."
+            gh release edit "$ALIAS_TAG" $PRERELEASE_FLAG --latest=false --title "SKILLIQ Desktop (${ALIAS_CHANNEL} -> ${TAG_NAME})" --notes "Rolling permanent channel pointer for ${ALIAS_CHANNEL}. Points to verified release ${TAG_NAME} without modifying historical releases."
           fi
           gh release upload "$ALIAS_TAG" \
             "collected-installers/channel-manifest-${ALIAS_CHANNEL}.json" \
             "collected-installers/channel-manifest.json" \
             "collected-installers/SHA256SUMS.txt" \
             --clobber
+          if [ "$ALIAS_CHANNEL" = "latest" ]; then
+            gh release edit "$TAG_NAME" --latest
+          fi

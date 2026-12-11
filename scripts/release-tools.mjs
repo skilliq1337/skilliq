@@ -699,6 +699,8 @@ export function runVerifyWorkflows({ rootDir = process.cwd() } = {}) {
     [releaseRaw.includes('windows-latest'), 'release.yml must include Windows runner'],
     [releaseRaw.includes('macos-latest'), 'release.yml must include macOS runner'],
     [releaseRaw.includes('ubuntu-latest'), 'release.yml must include Linux runner'],
+    [!releaseRaw.includes('ENABLE_MACOS_RELEASE'), 'release.yml must not gate or silently skip macOS on tag releases'],
+    [releaseRaw.includes('const includeMac = isTag ? true'), 'release.yml must unconditionally include macOS for tag releases'],
     [releaseRaw.includes('codesign --verify --deep --strict'), 'release.yml must verify macOS deep codesign signature'],
     [releaseRaw.includes('xcrun stapler validate'), 'release.yml must verify macOS notarization staple'],
     [releaseRaw.includes('/usr/share/applications/skilliq-desktop.desktop'), 'release.yml must verify Linux .desktop entry inside .deb'],
