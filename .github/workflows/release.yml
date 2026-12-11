@@ -54,6 +54,7 @@ jobs:
       alias_channel: ${{ steps.version.outputs.alias_channel }}
       is_prerelease: ${{ steps.version.outputs.is_prerelease }}
       build_matrix: ${{ steps.matrix.outputs.matrix }}
+      platforms: ${{ steps.matrix.outputs.platforms }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -156,13 +157,17 @@ jobs:
         shell: bash
         env:
           IS_TAG_RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') }}
+          ENABLE_MACOS_RELEASE: ${{ vars.ENABLE_MACOS_RELEASE || 'false' }}
           INCLUDE_MACOS: ${{ inputs.include_macos == true }}
           MACOS_RUNNER: ${{ inputs.macos_runner || 'macos-14' }}
         run: |
           node -e '
             const fs = require("node:fs");
-            const includeMac = process.env.IS_TAG_RELEASE === "true" || process.env.INCLUDE_MACOS === "true";
-            const macOs = process.env.IS_TAG_RELEASE === "true" ? "macos-latest" : (process.env.MACOS_RUNNER || "macos-14");
+            const isTag = process.env.IS_TAG_RELEASE === "true";
+            const includeMac = isTag
+              ? process.env.ENABLE_MACOS_RELEASE === "true"
+              : process.env.INCLUDE_MACOS === "true";
+            const macOs = isTag ? "macos-latest" : (process.env.MACOS_RUNNER || "macos-14");
             const targets = [
               {
                 os: "windows-latest",
@@ -177,6 +182,7 @@ jobs:
                 artifact_name: "installers-linux",
               },
             ];
+            const platforms = ["windows", "linux"];
             if (includeMac) {
               targets.splice(1, 0, {
                 os: macOs,
@@ -184,10 +190,12 @@ jobs:
                 label: "macOS (DMG + ZIP x64 + arm64)",
                 artifact_name: "installers-mac",
               });
+              platforms.splice(1, 0, "macos");
             }
             const payload = JSON.stringify({ include: targets });
             console.log("Resolved build matrix:", payload);
             fs.appendFileSync(process.env.GITHUB_OUTPUT, `matrix=${payload}\n`);
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `platforms=${platforms.join(",")}\n`);
           '
 
   build:
@@ -447,7 +455,7 @@ jobs:
             --channel "${{ needs.verify.outputs.channel }}" \
             --tag "${{ github.ref_name }}" \
             --commit "${{ github.sha }}"
-          node scripts/release-tools.mjs verify-checksums --dir collected-installers --require-all-platforms true
+          node scripts/release-tools.mjs verify-checksums --dir collected-installers --require-all-platforms true --platforms "${{ needs.verify.outputs.platforms }}"
 
       - name: Optional GPG sign SHA256SUMS.txt when GPG secret is configured
         shell: bash
@@ -472,7 +480,8 @@ jobs:
             --channel "${{ needs.verify.outputs.alias_channel }}" \
             --version "${{ needs.verify.outputs.version }}" \
             --tag "${{ github.ref_name }}" \
-            --repo "${{ github.repository }}"
+            --repo "${{ github.repository }}" \
+            --platforms "${{ needs.verify.outputs.platforms }}"
 
       - name: Create or update draft GitHub Release and publish atomically
         env:

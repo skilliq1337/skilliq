@@ -326,7 +326,32 @@ export function runGenerateManifest({
   return manifest;
 }
 
-export function runVerifyChecksums({ dir = 'release', requireAllPlatforms = false } = {}) {
+export function parsePlatformsList(rawPlatforms) {
+  const defaultList = ['windows', 'macos', 'linux'];
+  if (!rawPlatforms) return defaultList;
+  const items = Array.isArray(rawPlatforms)
+    ? rawPlatforms
+    : String(rawPlatforms)
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+  if (items.length === 0) return defaultList;
+  const normalized = new Set();
+  for (const item of items) {
+    const lower = item.toLowerCase();
+    if (lower === 'win' || lower === 'windows') normalized.add('windows');
+    else if (lower === 'mac' || lower === 'macos' || lower === 'darwin') normalized.add('macos');
+    else if (lower === 'linux') normalized.add('linux');
+    else throw new Error(`Unsupported release platform "${item}".`);
+  }
+  return Array.from(normalized);
+}
+
+export function runVerifyChecksums({
+  dir = 'release',
+  requireAllPlatforms = false,
+  platforms = ['windows', 'macos', 'linux'],
+} = {}) {
   if (!dir || !fs.existsSync(dir)) {
     throw new Error(`Release directory does not exist: ${dir}`);
   }
@@ -390,13 +415,14 @@ export function runVerifyChecksums({ dir = 'release', requireAllPlatforms = fals
     .readdirSync(dir)
     .filter((name) => isUpdaterFeedFilename(name));
 
+  const activePlatforms = new Set(parsePlatformsList(platforms));
   const expectedChannel = manifest.channel || 'latest';
   if (requireAllPlatforms) {
-    for (const reqFeed of [
-      `${expectedChannel}.yml`,
-      `${expectedChannel}-mac.yml`,
-      `${expectedChannel}-linux.yml`,
-    ]) {
+    const requiredFeeds = [];
+    if (activePlatforms.has('windows')) requiredFeeds.push(`${expectedChannel}.yml`);
+    if (activePlatforms.has('macos')) requiredFeeds.push(`${expectedChannel}-mac.yml`);
+    if (activePlatforms.has('linux')) requiredFeeds.push(`${expectedChannel}-linux.yml`);
+    for (const reqFeed of requiredFeeds) {
       if (!ymlFiles.includes(reqFeed)) {
         throw new Error(`Missing required platform updater feed: ${reqFeed}`);
       }
@@ -443,6 +469,7 @@ export function runGenerateAliasManifest({
   gitTag = '',
   repository = 'skilliq1337/skilliq',
   publishedAt = new Date().toISOString(),
+  platforms = ['windows', 'macos', 'linux'],
 }) {
   if (!isReleaseAliasChannel(channel)) {
     throw new Error(`Invalid alias channel "${channel}". Expected latest, beta, or alpha.`);
@@ -457,8 +484,10 @@ export function runGenerateAliasManifest({
     );
   }
 
-  // Ensure all required platform updater feeds and SHA-256 checksums exist and match before alias update
-  runVerifyChecksums({ dir, requireAllPlatforms: true });
+  const activePlatforms = new Set(parsePlatformsList(platforms));
+
+  // Ensure all enabled platform updater feeds and SHA-256 checksums exist and match before alias update
+  runVerifyChecksums({ dir, requireAllPlatforms: true, platforms: Array.from(activePlatforms) });
 
   const manifestPath = path.join(dir, 'release-manifest.json');
   const releaseManifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
@@ -490,6 +519,9 @@ export function runGenerateAliasManifest({
   const targets = {};
   for (const [targetKey, candidates] of Object.entries(candidateFilesByTarget)) {
     const spec = DOWNLOAD_TARGET_SPECS[targetKey];
+    if (!activePlatforms.has(spec.platform)) {
+      continue;
+    }
     const matchedFile = candidates.find((candidate) => artifactByFile.has(candidate));
     if (!matchedFile) {
       throw new Error(
@@ -725,6 +757,7 @@ function main() {
       const res = runVerifyChecksums({
         dir: path.resolve(args.dir || 'release'),
         requireAllPlatforms: args['require-all-platforms'] === 'true',
+        platforms: args.platforms ? parsePlatformsList(args.platforms) : undefined,
       });
       console.log(JSON.stringify(res, null, 2));
       return;
@@ -738,6 +771,7 @@ function main() {
         gitTag: args.tag || '',
         repository: args.repo || process.env.GITHUB_REPOSITORY || 'skilliq1337/skilliq',
         publishedAt: args['published-at'] || new Date().toISOString(),
+        platforms: args.platforms ? parsePlatformsList(args.platforms) : undefined,
       });
       console.log(
         JSON.stringify(

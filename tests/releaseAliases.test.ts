@@ -181,4 +181,65 @@ describe('Release Aliases, Channel Manifest & Permanent Download URLs', () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('supports Windows + Linux release verification and alias manifests when macOS is excluded', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'skilliq-win-lin-only-'));
+    try {
+      const sha512 = (buf: Buffer) => crypto.createHash('sha512').update(buf).digest('base64');
+      const winBuf = Buffer.from('win-1.0.0');
+      const linX64Buf = Buffer.from('lin-x64-1.0.0');
+      const linArmBuf = Buffer.from('lin-arm64-1.0.0');
+
+      fs.writeFileSync(path.join(tmpDir, 'SKILLIQ-Desktop-Setup-1.0.0.exe'), winBuf);
+      fs.writeFileSync(path.join(tmpDir, 'SKILLIQ-Desktop-1.0.0-x86_64.AppImage'), linX64Buf);
+      fs.writeFileSync(path.join(tmpDir, 'SKILLIQ-Desktop-1.0.0-arm64.AppImage'), linArmBuf);
+
+      fs.writeFileSync(
+        path.join(tmpDir, 'latest.yml'),
+        `version: 1.0.0\nfiles:\n  - url: SKILLIQ-Desktop-Setup-1.0.0.exe\n    sha512: ${sha512(winBuf)}\n    size: ${winBuf.length}\n`
+      );
+      fs.writeFileSync(
+        path.join(tmpDir, 'latest-linux.yml'),
+        `version: 1.0.0\nfiles:\n  - url: SKILLIQ-Desktop-1.0.0-x86_64.AppImage\n    sha512: ${sha512(linX64Buf)}\n    size: ${linX64Buf.length}\n`
+      );
+      fs.writeFileSync(
+        path.join(tmpDir, 'latest-linux-arm64.yml'),
+        `version: 1.0.0\nfiles:\n  - url: SKILLIQ-Desktop-1.0.0-arm64.AppImage\n    sha512: ${sha512(linArmBuf)}\n    size: ${linArmBuf.length}\n`
+      );
+
+      runGenerateManifest({
+        dir: tmpDir,
+        version: '1.0.0',
+        channel: 'latest',
+        gitTag: 'v1.0.0',
+        gitCommit: 'winlin',
+      });
+
+      const aliasManifest = runGenerateAliasManifest({
+        dir: tmpDir,
+        channel: 'latest',
+        version: '1.0.0',
+        gitTag: 'v1.0.0',
+        platforms: ['windows', 'linux'],
+      }) as ChannelReleaseManifest;
+
+      expect(Object.keys(aliasManifest.targets)).toEqual([
+        'windows-x64',
+        'windows-arm64',
+        'linux-x64',
+        'linux-arm64',
+      ]);
+
+      const resolvedWin = await resolvePermanentDownloadRequest('latest', 'windows-x64', {
+        localManifestDir: tmpDir,
+      });
+      const resolvedLin = await resolvePermanentDownloadRequest('latest', 'linux-x64', {
+        localManifestDir: tmpDir,
+      });
+      expect(resolvedWin.ok && resolvedWin.entry.assetFilename).toBe('SKILLIQ-Desktop-Setup-1.0.0.exe');
+      expect(resolvedLin.ok && resolvedLin.entry.assetFilename).toBe('SKILLIQ-Desktop-1.0.0-x86_64.AppImage');
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });
