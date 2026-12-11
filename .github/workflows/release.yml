@@ -21,6 +21,21 @@ on:
           - latest
           - beta
           - alpha
+      include_macos:
+        description: 'Include macOS build (uncheck to build Windows + Linux only if GitHub macOS runners are unavailable)'
+        required: true
+        type: boolean
+        default: false
+      macos_runner:
+        description: 'macOS runner image when Include macOS build is enabled'
+        required: true
+        type: choice
+        default: macos-14
+        options:
+          - macos-14
+          - macos-15
+          - macos-15-intel
+          - macos-latest
 
 concurrency:
   group: desktop-release-${{ github.ref }}
@@ -38,6 +53,7 @@ jobs:
       channel: ${{ steps.version.outputs.channel }}
       alias_channel: ${{ steps.version.outputs.alias_channel }}
       is_prerelease: ${{ steps.version.outputs.is_prerelease }}
+      build_matrix: ${{ steps.matrix.outputs.matrix }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -135,25 +151,52 @@ jobs:
           bun run release:verify-workflows
           bun run test
 
+      - name: Resolve target platform build matrix
+        id: matrix
+        shell: bash
+        env:
+          IS_TAG_RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') }}
+          INCLUDE_MACOS: ${{ inputs.include_macos == true }}
+          MACOS_RUNNER: ${{ inputs.macos_runner || 'macos-14' }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const includeMac = process.env.IS_TAG_RELEASE === "true" || process.env.INCLUDE_MACOS === "true";
+            const macOs = process.env.IS_TAG_RELEASE === "true" ? "macos-latest" : (process.env.MACOS_RUNNER || "macos-14");
+            const targets = [
+              {
+                os: "windows-latest",
+                platform: "win",
+                label: "Windows (NSIS x64 + arm64)",
+                artifact_name: "installers-win",
+              },
+              {
+                os: "ubuntu-latest",
+                platform: "linux",
+                label: "Linux (AppImage + DEB x64 + arm64)",
+                artifact_name: "installers-linux",
+              },
+            ];
+            if (includeMac) {
+              targets.splice(1, 0, {
+                os: macOs,
+                platform: "mac",
+                label: "macOS (DMG + ZIP x64 + arm64)",
+                artifact_name: "installers-mac",
+              });
+            }
+            const payload = JSON.stringify({ include: targets });
+            console.log("Resolved build matrix:", payload);
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `matrix=${payload}\n`);
+          '
+
   build:
     name: Package ${{ matrix.label }}
     needs: verify
+    timeout-minutes: 35
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            platform: win
-            label: Windows (NSIS x64 + arm64)
-            artifact_name: installers-win
-          - os: macos-latest
-            platform: mac
-            label: macOS (DMG + ZIP x64 + arm64)
-            artifact_name: installers-mac
-          - os: ubuntu-latest
-            platform: linux
-            label: Linux (AppImage + DEB x64 + arm64)
-            artifact_name: installers-linux
+      matrix: ${{ fromJson(needs.verify.outputs.build_matrix) }}
 
     runs-on: ${{ matrix.os }}
 
