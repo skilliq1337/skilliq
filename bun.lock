@@ -37,7 +37,7 @@
     },
     "apps/mobile": {
       "name": "@skilliq/mobile",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "dependencies": {
         "@skilliq/platform-adapters": "workspace:*",
         "@skilliq/shared-core": "workspace:*",
@@ -45,15 +45,15 @@
     },
     "packages/platform-adapters": {
       "name": "@skilliq/platform-adapters",
-      "version": "1.0.0",
+      "version": "1.0.1",
     },
     "packages/release-contracts": {
       "name": "@skilliq/release-contracts",
-      "version": "1.0.0",
+      "version": "1.0.1",
     },
     "packages/shared-core": {
       "name": "@skilliq/shared-core",
-      "version": "1.0.0",
+      "version": "1.0.1",
     },
   },
   "trustedDependencies": [

@@ -8,7 +8,7 @@ export default defineConfig(({ mode }) => {
   const isElectronBuild =
     mode === 'electron' || process.env.BUILD_TARGET === 'electron';
 
-  let packageVersion = '1.0.0';
+  let packageVersion = '1.0.1';
   try {
     const pkg = JSON.parse(
       fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf8')

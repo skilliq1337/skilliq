@@ -558,7 +558,7 @@ let activeDownloadCancellation: CancellationTokenType | null = null;
 let updaterState: DesktopUpdaterState = {
   status: 'idle',
   channel: 'latest',
-  currentVersion: '1.0.0',
+  currentVersion: '1.0.1',
 };
 
 function getUpdaterPrefsPath(): string {

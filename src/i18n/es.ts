@@ -816,7 +816,7 @@ export const es: TranslationDictionary = {
     desktopFeature4: 'Atajos globales de teclado (Ctrl/Cmd+K Buscar, F11 Pantalla completa)',
     desktopInstallWebAppBtn: 'Instalar App de Escritorio Web',
     desktopRequestInstallerBtn: 'Solicitar enlace del instalador',
-    desktopVersionTag: 'Versión v1.0.0 · Windows · macOS · Linux',
+    desktopVersionTag: 'Versión v1.0.1 · Windows · macOS · Linux',
     aboutLiveStatsTitle: 'Estado en Vivo de la Plataforma',
     aboutMetricCourses: 'Cursos Publicados',
     aboutMetricProjects: 'Proyectos Prácticos',

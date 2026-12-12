@@ -253,14 +253,14 @@ export function AdminPlatformSettingsPanel({
               </label>
               <input
                 type="text"
-                value={settingsDraft.minAppVersionDesktop || '1.0.0'}
+                value={settingsDraft.minAppVersionDesktop || '1.0.1'}
                 onChange={(e) =>
                   setSettingsDraft({
                     ...settingsDraft,
                     minAppVersionDesktop: e.target.value,
                   })
                 }
-                placeholder="1.0.0"
+                placeholder="1.0.1"
                 className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-mono tabular-nums"
               />
             </div>

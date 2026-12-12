@@ -816,7 +816,7 @@ export const ar: TranslationDictionary = {
     desktopFeature4: 'اختصارات لوحة المفاتيح (Ctrl/Cmd+K للبحث، F11 لملء الشاشة)',
     desktopInstallWebAppBtn: 'تثبيت كتطبيق سطح مكتب عبر المتصفح',
     desktopRequestInstallerBtn: 'طلب رابط مثبّت سطح المكتب',
-    desktopVersionTag: 'الإصدار v1.0.0 · Windows · macOS · Linux',
+    desktopVersionTag: 'الإصدار v1.0.1 · Windows · macOS · Linux',
     aboutLiveStatsTitle: 'إحصائيات المنصة المباشرة',
     aboutMetricCourses: 'الدورات المنشورة',
     aboutMetricProjects: 'المشاريع التطبيقية',

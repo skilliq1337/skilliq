@@ -48,6 +48,6 @@ export class MobileBackendClient {
     requiredThresholdPercent: number
   ): boolean {
     const pct = calculateWatchedPercentage(watchedIntervals, durationSeconds);
-    return canCompleteLesson(pct, requiredThresholdPercent) && Boolean(parseSemver('1.0.0'));
+    return canCompleteLesson(pct, requiredThresholdPercent) && Boolean(parseSemver('1.0.1'));
   }
 }

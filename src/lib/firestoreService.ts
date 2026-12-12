@@ -73,7 +73,7 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   enableProjectsCertificates: true,
   strictSequentialUnlock: true,
   maxPlaybackSpeed: 2,
-  minAppVersionDesktop: '1.0.0',
+  minAppVersionDesktop: '1.0.1',
   featuredAnnouncement: '',
   updatedAt: new Date().toISOString(),
 };

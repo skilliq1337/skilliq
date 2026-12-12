@@ -55,7 +55,7 @@ export function createMobilePlatformAdapter(
       async checkForUpdates() {
         return {
           status: 'store-managed',
-          currentVersion: '1.0.0',
+          currentVersion: '1.0.1',
           message: 'Mobile updates are managed through Google Play / Apple App Store.',
         };
       },

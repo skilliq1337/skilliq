@@ -50,7 +50,7 @@ export function detectClientEnvironment(input: ClientEnvInput): DetectedClientEn
   return {
     os,
     clientType,
-    appVersion: (input.appVersion || '1.0.0').slice(0, 32),
+    appVersion: (input.appVersion || '1.0.1').slice(0, 32),
     platformRaw: raw || 'unknown',
   };
 }
@@ -108,7 +108,7 @@ export function summarizePlatformTelemetry(
     const cType: ClientType = item.clientType === 'desktop' ? 'desktop' : 'web';
     clientCounts[cType] += 1;
 
-    const ver = (item.appVersion || '1.0.0').trim() || '1.0.0';
+    const ver = (item.appVersion || '1.0.1').trim() || '1.0.1';
     const vKey = `${cType}:${ver}`;
     const prevV = versionMap.get(vKey);
     if (prevV) {

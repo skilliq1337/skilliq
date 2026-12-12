@@ -816,7 +816,7 @@ export const fr: TranslationDictionary = {
     desktopFeature4: 'Raccourcis clavier globaux (Ctrl/Cmd+K Recherche, F11 Plein écran)',
     desktopInstallWebAppBtn: 'Installer l’application Web Bureau',
     desktopRequestInstallerBtn: 'Demander l’installateur Desktop',
-    desktopVersionTag: 'Version v1.0.0 · Windows · macOS · Linux',
+    desktopVersionTag: 'Version v1.0.1 · Windows · macOS · Linux',
     aboutLiveStatsTitle: 'Aperçu en direct de la plateforme',
     aboutMetricCourses: 'Cours publiés',
     aboutMetricProjects: 'Projets pratiques',
