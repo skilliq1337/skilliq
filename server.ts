@@ -42,7 +42,7 @@ import type {
   YouTubeVideoImportResult,
 } from './src/shared/types.ts';
 
-if (!process.env.VERCEL) {
+if (!process.env.VERCEL && !process.env.VITEST) {
   dotenv.config();
 }
 
@@ -209,12 +209,30 @@ async function probeFirestoreHealth(forceRefresh = false): Promise<FirestoreHeal
     return firestoreHealthCache;
   }
 
+  if (
+    process.env.VERCEL &&
+    adminCredentialSource === 'adc-default' &&
+    !process.env.FIRESTORE_EMULATOR_HOST?.trim()
+  ) {
+    firestoreHealthCache = {
+      connected: false,
+      state: 'credentials_missing',
+      checkedAtMs: now,
+    };
+    return firestoreHealthCache;
+  }
+
   let timeoutId: NodeJS.Timeout | undefined;
   try {
+    const probePromise = adminDb.collection('platformSettings').doc('global').get();
+    probePromise.catch(() => {
+      // Prevent late gRPC/ADC rejection from becoming unhandled if FIRESTORE_HEALTH_TIMEOUT wins the race
+    });
     await Promise.race([
-      adminDb.collection('platformSettings').doc('global').get(),
+      probePromise,
       new Promise<never>((_, reject) => {
         timeoutId = setTimeout(() => reject(new Error('FIRESTORE_HEALTH_TIMEOUT')), 4000);
+        timeoutId.unref?.();
       }),
     ]);
     firestoreHealthCache = {

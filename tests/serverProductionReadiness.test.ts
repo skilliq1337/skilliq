@@ -1,7 +1,71 @@
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { PassThrough, Readable } from 'node:stream';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { evaluateApiCors } from '../src/shared/cors.ts';
+
+type MockFirestoreProbeMode = 'ready' | 'credentials_missing';
+
+const firebaseAdminMockState = vi.hoisted(() => ({
+  apps: [] as Array<{ name: string; options: Record<string, unknown> }>,
+  probeMode: 'ready' as MockFirestoreProbeMode,
+  healthGetCount: 0,
+}));
+
+vi.mock('firebase-admin/app', () => ({
+  cert: vi.fn((account: Record<string, unknown>) => ({ type: 'service_account', ...account })),
+  getApps: vi.fn(() => firebaseAdminMockState.apps),
+  getApp: vi.fn(() => {
+    if (firebaseAdminMockState.apps.length === 0) {
+      throw new Error('No Firebase app initialized');
+    }
+    return firebaseAdminMockState.apps[0];
+  }),
+  initializeApp: vi.fn((options: Record<string, unknown> = {}) => {
+    const app = { name: '[DEFAULT]', options };
+    firebaseAdminMockState.apps.push(app);
+    return app;
+  }),
+}));
+
+vi.mock('firebase-admin/auth', () => ({
+  getAuth: vi.fn(() => ({
+    verifyIdToken: vi.fn(async () => ({ uid: 'mock-user', email_verified: true })),
+    getUser: vi.fn(async (uid: string) => ({ uid, email: 'student@example.com' })),
+    setCustomUserClaims: vi.fn(async () => undefined),
+  })),
+}));
+
+vi.mock('firebase-admin/firestore', () => ({
+  getFirestore: vi.fn(() => ({
+    collection: (collectionName: string) => ({
+      doc: (docId: string) => ({
+        get: async () => {
+          if (collectionName === 'platformSettings' && docId === 'global') {
+            firebaseAdminMockState.healthGetCount += 1;
+            if (firebaseAdminMockState.probeMode === 'credentials_missing') {
+              throw new Error('Could not load the default credentials.');
+            }
+          }
+          return { exists: false, data: () => undefined };
+        },
+        set: async () => undefined,
+      }),
+    }),
+    runTransaction: async (
+      fn: (tx: {
+        get: () => Promise<{ exists: boolean; data: () => undefined }>;
+        set: () => void;
+      }) => Promise<unknown>
+    ) =>
+      fn({
+        get: async () => ({ exists: false, data: () => undefined }),
+        set: () => undefined,
+      }),
+    terminate: async () => undefined,
+  })),
+}));
 
 const ROOT_DIR = path.resolve(import.meta.dirname, '..');
 
@@ -9,7 +73,126 @@ function readRepoFile(relativePath: string): string {
   return fs.readFileSync(path.join(ROOT_DIR, relativePath), 'utf8');
 }
 
+async function invokeHandler(
+  handler: (req: never, res: never) => unknown,
+  options: {
+    method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'OPTIONS';
+    url: string;
+    headers?: Record<string, string>;
+    body?: Record<string, unknown>;
+  }
+): Promise<{ statusCode: number; body: string; headers: Record<string, string> }> {
+  const payloadBuf = options.body ? Buffer.from(JSON.stringify(options.body), 'utf8') : null;
+  const reqStream = payloadBuf
+    ? Readable.from([payloadBuf])
+    : new Readable({
+        read() {
+          this.push(null);
+        },
+      });
+
+  const mockSocket = Object.assign(new PassThrough(), { remoteAddress: '127.0.0.1' });
+
+  const req = Object.assign(reqStream, {
+    url: options.url,
+    originalUrl: options.url,
+    method: options.method || 'GET',
+    headers: {
+      host: 'skilliq-1337.vercel.app',
+      ...(payloadBuf
+        ? {
+            'content-type': 'application/json',
+            'content-length': String(payloadBuf.length),
+          }
+        : {}),
+      ...(options.headers || {}),
+    },
+    socket: mockSocket,
+  });
+
+  const resHeaders: Record<string, string> = {};
+  const chunks: Buffer[] = [];
+  const emitter = new EventEmitter();
+
+  return await new Promise<{ statusCode: number; body: string; headers: Record<string, string> }>(
+    (resolve, reject) => {
+      const res = Object.assign(emitter, {
+        statusCode: 200,
+        headersSent: false,
+        writableEnded: false,
+        setHeader(k: string, v: string | number | string[]) {
+          resHeaders[k.toLowerCase()] = Array.isArray(v) ? v.join(',') : String(v);
+        },
+        getHeader(k: string) {
+          return resHeaders[k.toLowerCase()];
+        },
+        removeHeader(k: string) {
+          delete resHeaders[k.toLowerCase()];
+        },
+        writeHead(code: number, hdrs?: Record<string, string | number | string[]>) {
+          res.statusCode = code;
+          res.headersSent = true;
+          if (hdrs) {
+            for (const [k, v] of Object.entries(hdrs)) {
+              res.setHeader(k, v);
+            }
+          }
+          return res;
+        },
+        write(chunk: Buffer | string) {
+          res.headersSent = true;
+          chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+          return true;
+        },
+        end(chunk?: Buffer | string) {
+          if (res.writableEnded) {
+            return res;
+          }
+          if (chunk) {
+            chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+          }
+          res.headersSent = true;
+          res.writableEnded = true;
+          const result = {
+            statusCode: res.statusCode,
+            body: Buffer.concat(chunks).toString('utf8'),
+            headers: resHeaders,
+          };
+          emitter.emit('finish');
+          reqStream.destroy();
+          mockSocket.destroy();
+          resolve(result);
+          return res;
+        },
+      });
+
+      try {
+        const maybePromise = handler(req as never, res as never);
+        if (maybePromise && typeof (maybePromise as Promise<unknown>).catch === 'function') {
+          (maybePromise as Promise<unknown>).catch((err) => {
+            reqStream.destroy();
+            mockSocket.destroy();
+            reject(err);
+          });
+        }
+      } catch (err) {
+        reqStream.destroy();
+        mockSocket.destroy();
+        reject(err);
+      }
+    }
+  );
+}
+
 describe('Express Backend Production Readiness', () => {
+  beforeEach(() => {
+    firebaseAdminMockState.probeMode = 'ready';
+    firebaseAdminMockState.healthGetCount = 0;
+  });
+
+  afterEach(() => {
+    vi.clearAllMocks();
+  });
   it('uses native Node 22 start command without devDependencies in package.json', () => {
     const pkg = JSON.parse(readRepoFile('package.json')) as {
       type?: string;
@@ -156,39 +339,42 @@ describe('Express Backend Production Readiness', () => {
     expect(untrustedBrowserOrigin.allowed).toBe(false);
   });
 
-  it('ships non-root Node 22 Dockerfile without Electron/frontend bloat, strict .dockerignore, and secret-free Render blueprint', () => {
-    const dockerfile = readRepoFile('Dockerfile');
-    expect(dockerfile).toContain('FROM node:22-slim AS runner');
-    expect(dockerfile).toContain('--production');
-    expect(dockerfile).toContain('--ignore-scripts');
-    expect(dockerfile).toContain('SERVE_WEB_APP=false');
-    expect(dockerfile).toContain('USER node');
-    expect(dockerfile).toContain('/api/health');
-    expect(dockerfile).toContain('CMD ["node", "server.ts"]');
-    expect(dockerfile).toContain('COPY src/shared ./src/shared');
-    expect(dockerfile).toContain('COPY src/lib/downloadResolver.ts ./src/lib/downloadResolver.ts');
-    expect(dockerfile).toContain('COPY electron/oauth.ts ./electron/oauth.ts');
-    expect(dockerfile).not.toMatch(/^COPY src \./m);
-    expect(dockerfile).not.toMatch(/^COPY electron \./m);
+  it('enforces secret-free Vercel configuration, gitignore hygiene, and serverless error isolation without Docker/Render dependencies', () => {
+    const gitignore = readRepoFile('.gitignore');
+    expect(gitignore).toContain('node_modules/');
+    expect(gitignore).toContain('dist/');
+    expect(gitignore).toContain('dist-server/');
+    expect(gitignore).toContain('.env*');
+    expect(gitignore).toContain('!.env.example');
+    expect(gitignore).toContain('*.p12');
+    expect(gitignore).toContain('*.pfx');
+    expect(gitignore).toContain('*.key');
+    expect(gitignore).toContain('*.pem');
 
-    const dockerignore = readRepoFile('.dockerignore');
-    expect(dockerignore).toContain('node_modules/');
-    expect(dockerignore).toContain('.env.*');
-    expect(dockerignore).toContain('*.p12');
-    expect(dockerignore).toContain('*.pem');
+    const vercelJsonRaw = readRepoFile('vercel.json');
+    expect(vercelJsonRaw).not.toMatch(/AIza[0-9A-Za-z_-]{20,}/);
+    expect(vercelJsonRaw).not.toContain('BEGIN PRIVATE KEY');
+    expect(vercelJsonRaw).not.toContain('GOCSPX-');
 
-    const renderYaml = readRepoFile('render.yaml');
-    expect(renderYaml).toContain('runtime: docker');
-    expect(renderYaml).toContain('healthCheckPath: /api/health');
-    expect(renderYaml).toContain('key: FIREBASE_SERVICE_ACCOUNT_JSON');
-    expect(renderYaml).toContain('key: YOUTUBE_API_KEY');
-    expect(renderYaml).toContain('key: GOOGLE_OAUTH_CLIENT_ID');
-    expect(renderYaml).toContain('key: GOOGLE_OAUTH_CLIENT_SECRET');
-    expect(renderYaml).toContain('key: DESKTOP_GOOGLE_OAUTH_CLIENT_ID');
-    expect(renderYaml).toContain('key: DESKTOP_GOOGLE_OAUTH_CLIENT_SECRET');
-    expect(renderYaml).toContain('sync: false');
-    expect(renderYaml).not.toMatch(/AIza[0-9A-Za-z_-]{20,}/);
-    expect(renderYaml).not.toContain('BEGIN PRIVATE KEY');
+    const vercelConfig = JSON.parse(vercelJsonRaw) as {
+      headers?: Array<{ source: string; headers: Array<{ key: string; value: string }> }>;
+    };
+    const securityHeaderKeys = (vercelConfig.headers || [])
+      .flatMap((rule) => rule.headers.map((h) => h.key));
+    expect(securityHeaderKeys).toContain('X-Content-Type-Options');
+    expect(securityHeaderKeys).toContain('Referrer-Policy');
+    expect(securityHeaderKeys).toContain('Permissions-Policy');
+
+    const apiIndexSource = readRepoFile('api/index.mjs');
+    expect(apiIndexSource).toContain("stage = 'import_server'");
+    expect(apiIndexSource).toContain("stage = 'resolve_export'");
+    expect(apiIndexSource).toContain("stage = 'create_app'");
+    expect(apiIndexSource).toContain('cachedAppPromise = null');
+    expect(apiIndexSource).toContain("res.off('finish', onComplete)");
+    expect(apiIndexSource).toContain("res.off('close', onComplete)");
+    expect(apiIndexSource).toContain("res.off('error', onError)");
+    expect(apiIndexSource).not.toMatch(/from ['"]electron['"]/);
+    expect(apiIndexSource).not.toMatch(/from ['"]vite['"]/);
   });
 
   it('documents server-only secrets safely in .env.example without VITE_ leaks', () => {
@@ -253,28 +439,25 @@ describe('Express Backend Production Readiness', () => {
     expect(apiIndexSource).not.toContain('.listen(');
     expect(fs.existsSync(path.join(ROOT_DIR, 'api/index.ts'))).toBe(false);
 
-    // Build dist-server/server.mjs with esbuild and invoke api/index.mjs end-to-end
-    const { execFileSync } = await import('node:child_process');
-    execFileSync(
-      'npx',
-      [
-        'esbuild',
-        'server.ts',
-        '--bundle',
-        '--platform=node',
-        '--format=esm',
-        '--packages=external',
-        '--outfile=dist-server/server.mjs',
-      ],
-      { cwd: ROOT_DIR, stdio: 'pipe' }
-    );
+    // Build dist-server/server.mjs with esbuild (matching build:server) and invoke api/index.mjs end-to-end
+    const esbuild = await import('esbuild');
+    await esbuild.build({
+      entryPoints: [path.join(ROOT_DIR, 'server.ts')],
+      bundle: true,
+      platform: 'node',
+      format: 'esm',
+      packages: 'external',
+      outfile: path.join(ROOT_DIR, 'dist-server/server.mjs'),
+    });
+
     const compiledServer = readRepoFile('dist-server/server.mjs');
     expect(compiledServer).not.toMatch(/\bfrom\s+["'][^"']+\.ts["']/);
     expect(compiledServer).not.toMatch(/\bimport\s*\(\s*["'][^"']+\.ts["']\s*\)/);
 
     // Guard against ERR_REQUIRE_ESM (e.g. firebase-admin -> jwks-rsa -> jose) in Node serverless loaders
+    const { execFileSync } = await import('node:child_process');
     const strictEsmOutput = execFileSync(
-      'node',
+      process.execPath,
       [
         '--no-experimental-require-module',
         '-e',
@@ -293,64 +476,36 @@ describe('Express Backend Production Readiness', () => {
     };
     expect(typeof vercelHandlerMod.default).toBe('function');
 
-    const { EventEmitter: VercelEventEmitter } = await import('node:events');
-    const { Readable: VercelReadable } = await import('node:stream');
-    const readyResponse = await new Promise<{ statusCode: number; body: string }>((resolve) => {
-      const req = Object.assign(
-        new VercelReadable({
-          read() {
-            this.push(null);
-          },
-        }),
-        {
-          url: '/api/health/ready',
-          originalUrl: '/api/health/ready',
-          method: 'GET',
-          headers: { host: 'skilliq-1337.vercel.app' },
-          socket: { remoteAddress: '127.0.0.1' },
-        }
-      );
-      const resHeaders: Record<string, string> = {};
-      const chunks: Buffer[] = [];
-      const emitter = new VercelEventEmitter();
-      const res = Object.assign(emitter, {
-        statusCode: 200,
-        setHeader(k: string, v: string | number | string[]) {
-          resHeaders[k.toLowerCase()] = Array.isArray(v) ? v.join(',') : String(v);
-        },
-        getHeader(k: string) {
-          return resHeaders[k.toLowerCase()];
-        },
-        removeHeader(k: string) {
-          delete resHeaders[k.toLowerCase()];
-        },
-        writeHead(code: number) {
-          res.statusCode = code;
-          return res;
-        },
-        write(chunk: Buffer | string) {
-          chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-          return true;
-        },
-        end(chunk?: Buffer | string) {
-          if (chunk) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-          resolve({
-            statusCode: res.statusCode,
-            body: Buffer.concat(chunks).toString('utf8'),
-          });
-          emitter.emit('finish');
-          return res;
-        },
-      });
-      void vercelHandlerMod.default(req, res);
+    // Ready response when mocked Firestore succeeds
+    firebaseAdminMockState.probeMode = 'ready';
+    const readyResponse = await invokeHandler(vercelHandlerMod.default, {
+      method: 'GET',
+      url: '/api/health/ready',
     });
-    expect([200, 503]).toContain(readyResponse.statusCode);
+    expect(readyResponse.statusCode).toBe(200);
     const readyJson = JSON.parse(readyResponse.body) as {
+      ready?: boolean;
       projectId?: string;
-      firestore?: { state?: string };
+      firestore?: { connected?: boolean; state?: string };
     };
+    expect(readyJson.ready).toBe(true);
     expect(readyJson.projectId).toBe('skilliq1337school');
-    expect(typeof readyJson.firestore?.state).toBe('string');
+    expect(readyJson.firestore).toEqual({ connected: true, state: 'ready' });
+    expect(firebaseAdminMockState.healthGetCount).toBe(1);
+
+    // Graceful 503 degradation when mocked Firestore reports missing ADC credentials
+    firebaseAdminMockState.probeMode = 'credentials_missing';
+    const degradedResponse = await invokeHandler(vercelHandlerMod.default, {
+      method: 'GET',
+      url: '/api/health/ready',
+    });
+    expect(degradedResponse.statusCode).toBe(503);
+    const degradedJson = JSON.parse(degradedResponse.body) as {
+      ready?: boolean;
+      firestore?: { connected?: boolean; state?: string };
+    };
+    expect(degradedJson.ready).toBe(false);
+    expect(degradedJson.firestore).toEqual({ connected: false, state: 'credentials_missing' });
 
     const vercelProductionCors = evaluateApiCors({
       originHeader: 'https://skilliq-1337.vercel.app',
@@ -366,77 +521,36 @@ describe('Express Backend Production Readiness', () => {
     expect(vercelProductionCors.allowOriginHeader).toBe('https://skilliq-1337.vercel.app');
 
     // Verify serverless Express app initializes cleanly without binding a port
+    firebaseAdminMockState.probeMode = 'ready';
     const { createBackendApp } = await import('../server.ts');
     const app = await createBackendApp({ serverless: true });
     expect(typeof app).toBe('function');
 
-    const { EventEmitter } = await import('node:events');
-    const invokeMock = (url: string, headers: Record<string, string> = {}) =>
-      new Promise<{ statusCode: number; body: string; headers: Record<string, string> }>(
-        (resolve) => {
-          const req = Object.assign(new EventEmitter(), {
-            url,
-            originalUrl: url,
-            method: 'GET',
-            headers: { host: 'skilliq-1337.vercel.app', ...headers },
-            socket: { remoteAddress: '127.0.0.1' },
-          });
-          const resHeaders: Record<string, string> = {};
-          const chunks: Buffer[] = [];
-          const emitter = new EventEmitter();
-          const res = Object.assign(emitter, {
-            statusCode: 200,
-            setHeader(k: string, v: string | number | string[]) {
-              resHeaders[k.toLowerCase()] = Array.isArray(v) ? v.join(',') : String(v);
-            },
-            getHeader(k: string) {
-              return resHeaders[k.toLowerCase()];
-            },
-            removeHeader(k: string) {
-              delete resHeaders[k.toLowerCase()];
-            },
-            writeHead(code: number) {
-              res.statusCode = code;
-              return res;
-            },
-            write(chunk: Buffer | string) {
-              chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-              return true;
-            },
-            end(chunk?: Buffer | string) {
-              if (chunk) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-              const body = Buffer.concat(chunks).toString('utf8');
-              resolve({ statusCode: res.statusCode, body, headers: resHeaders });
-              emitter.emit('finish');
-              return res;
-            },
-          });
-          app(req as never, res as never);
-        }
-      );
-
-    const healthRes = await invokeMock('/healthz');
+    const healthRes = await invokeHandler(app, { url: '/healthz' });
     expect(healthRes.statusCode).toBe(200);
     expect(JSON.parse(healthRes.body).service).toBe('skilliq-api');
 
-    const rootRes = await invokeMock('/');
+    const rootRes = await invokeHandler(app, { url: '/' });
     expect(rootRes.statusCode).toBe(200);
     expect(JSON.parse(rootRes.body).mode).toBe('vercel-serverless');
 
-    const ytRes = await invokeMock('/api/youtube/status', {
-      origin: 'https://skilliq-1337.vercel.app',
+    const ytRes = await invokeHandler(app, {
+      url: '/api/youtube/status',
+      headers: { origin: 'https://skilliq-1337.vercel.app' },
     });
     expect(ytRes.statusCode).toBe(200);
     expect(ytRes.headers['access-control-allow-origin']).toBe('https://skilliq-1337.vercel.app');
 
-    const desktopCorsRes = await invokeMock('/api/youtube/status', {
-      origin: 'http://127.0.0.1:41234',
+    const desktopCorsRes = await invokeHandler(app, {
+      url: '/api/youtube/status',
+      headers: { origin: 'http://127.0.0.1:41234' },
     });
     expect(desktopCorsRes.statusCode).toBe(200);
     expect(desktopCorsRes.headers['access-control-allow-origin']).toBe('http://127.0.0.1:41234');
 
-    const blockedCorsRes = await invokeMock('/api/youtube/status', {
-      origin: 'https://untrusted-site.example',
+    const blockedCorsRes = await invokeHandler(app, {
+      url: '/api/youtube/status',
+      headers: { origin: 'https://untrusted-site.example' },
     });
     expect(blockedCorsRes.statusCode).toBe(403);
   });
@@ -475,67 +589,6 @@ describe('Express Backend Production Readiness', () => {
     });
 
     const app = await createBackendApp({ serverless: true });
-    const { EventEmitter } = await import('node:events');
-    const { Readable } = await import('node:stream');
-
-    const callEndpoint = (
-      method: 'GET' | 'POST',
-      url: string,
-      body?: Record<string, unknown>
-    ) =>
-      new Promise<{ statusCode: number; body: string }>((resolve) => {
-        const payloadBuf = body ? Buffer.from(JSON.stringify(body), 'utf8') : null;
-        const stream = payloadBuf ? Readable.from([payloadBuf]) : new Readable({ read() { this.push(null); } });
-        const req = Object.assign(stream, {
-          url,
-          originalUrl: url,
-          method,
-          headers: {
-            host: 'skilliq-1337.vercel.app',
-            ...(payloadBuf
-              ? {
-                  'content-type': 'application/json',
-                  'content-length': String(payloadBuf.length),
-                }
-              : {}),
-          },
-          socket: { remoteAddress: '127.0.0.1' },
-        });
-        const resHeaders: Record<string, string> = {};
-        const chunks: Buffer[] = [];
-        const emitter = new EventEmitter();
-        const res = Object.assign(emitter, {
-          statusCode: 200,
-          setHeader(k: string, v: string | number | string[]) {
-            resHeaders[k.toLowerCase()] = Array.isArray(v) ? v.join(',') : String(v);
-          },
-          getHeader(k: string) {
-            return resHeaders[k.toLowerCase()];
-          },
-          removeHeader(k: string) {
-            delete resHeaders[k.toLowerCase()];
-          },
-          writeHead(code: number) {
-            res.statusCode = code;
-            return res;
-          },
-          write(chunk: Buffer | string) {
-            chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-            return true;
-          },
-          end(chunk?: Buffer | string) {
-            if (chunk) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-            resolve({
-              statusCode: res.statusCode,
-              body: Buffer.concat(chunks).toString('utf8'),
-            });
-            emitter.emit('finish');
-            return res;
-          },
-        });
-
-        app(req as never, res as never);
-      });
 
     const envKeys = [
       'GOOGLE_OAUTH_CLIENT_ID',
@@ -554,17 +607,22 @@ describe('Express Backend Production Readiness', () => {
       delete process.env.DESKTOP_GOOGLE_OAUTH_CLIENT_ID;
       delete process.env.DESKTOP_GOOGLE_OAUTH_CLIENT_SECRET;
 
-      const healthWebOnly = await callEndpoint('GET', '/api/health');
+      const healthWebOnly = await invokeHandler(app, { method: 'GET', url: '/api/health' });
       expect(healthWebOnly.statusCode).toBe(200);
       expect(JSON.parse(healthWebOnly.body).googleDesktopOAuthConfigured).toBe(false);
 
-      const readyWebOnly = await callEndpoint('GET', '/api/health/ready');
+      const readyWebOnly = await invokeHandler(app, { method: 'GET', url: '/api/health/ready' });
+      expect(readyWebOnly.statusCode).toBe(200);
       expect(JSON.parse(readyWebOnly.body).googleDesktopOAuthConfigured).toBe(false);
 
-      const exchangeBlocked = await callEndpoint('POST', '/api/auth/google/desktop-exchange', {
-        code: '4/0AValidAuthCodeValue',
-        codeVerifier: 'verifier_0123456789abcdefghijklmnopqrstuvwxyz',
-        redirectUri: 'http://127.0.0.1:52123/oauth/google/callback',
+      const exchangeBlocked = await invokeHandler(app, {
+        method: 'POST',
+        url: '/api/auth/google/desktop-exchange',
+        body: {
+          code: '4/0AValidAuthCodeValue',
+          codeVerifier: 'verifier_0123456789abcdefghijklmnopqrstuvwxyz',
+          redirectUri: 'http://127.0.0.1:52123/oauth/google/callback',
+        },
       });
       expect(exchangeBlocked.statusCode).toBe(503);
       const blockedJson = JSON.parse(exchangeBlocked.body) as { code?: string; error?: string };
@@ -576,10 +634,12 @@ describe('Express Backend Production Readiness', () => {
       process.env.DESKTOP_GOOGLE_OAUTH_CLIENT_ID = '122781032523-desktopclient.apps.googleusercontent.com';
       process.env.DESKTOP_GOOGLE_OAUTH_CLIENT_SECRET = 'desktop-secret-value';
 
-      const healthDesktopReady = await callEndpoint('GET', '/api/health');
+      const healthDesktopReady = await invokeHandler(app, { method: 'GET', url: '/api/health' });
+      expect(healthDesktopReady.statusCode).toBe(200);
       expect(JSON.parse(healthDesktopReady.body).googleDesktopOAuthConfigured).toBe(true);
 
-      const readyDesktopReady = await callEndpoint('GET', '/api/health/ready');
+      const readyDesktopReady = await invokeHandler(app, { method: 'GET', url: '/api/health/ready' });
+      expect(readyDesktopReady.statusCode).toBe(200);
       expect(JSON.parse(readyDesktopReady.body).googleDesktopOAuthConfigured).toBe(true);
     } finally {
       for (const key of envKeys) {
