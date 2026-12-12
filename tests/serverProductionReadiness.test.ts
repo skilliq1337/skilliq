@@ -217,17 +217,20 @@ describe('Express Backend Production Readiness', () => {
     const vercelJsonRaw = readRepoFile('vercel.json');
     const vercelConfig = JSON.parse(vercelJsonRaw) as {
       framework?: string;
+      installCommand?: string;
       buildCommand?: string;
       outputDirectory?: string;
-      functions?: Record<string, { maxDuration?: number }>;
+      functions?: Record<string, { maxDuration?: number; includeFiles?: string | string[] }>;
       rewrites?: Array<{ source: string; destination: string }>;
       headers?: Array<{ source: string; headers: Array<{ key: string; value: string }> }>;
     };
 
     expect(vercelConfig.framework).toBe('vite');
+    expect(vercelConfig.installCommand).toBe('bun install --linker=hoisted');
     expect(vercelConfig.buildCommand).toBe('npm run build:vercel');
     expect(vercelConfig.outputDirectory).toBe('dist');
     expect(vercelConfig.functions?.['api/index.mjs']?.maxDuration).toBeGreaterThanOrEqual(10);
+    expect(vercelConfig.functions?.['api/index.mjs']?.includeFiles).toBe('dist-server/**');
 
     const rewrites = vercelConfig.rewrites || [];
     expect(rewrites).toContainEqual({ source: '/api', destination: '/api/index' });
@@ -237,7 +240,8 @@ describe('Express Backend Production Readiness', () => {
     expect(rewrites.some((rule) => rule.destination === '/index.html')).toBe(true);
 
     const apiIndexSource = readRepoFile('api/index.mjs');
-    expect(apiIndexSource).toContain("from '../dist-server/server.mjs'");
+    expect(apiIndexSource).toContain("import('../dist-server/server.mjs')");
+    expect(apiIndexSource).not.toMatch(/^import\s+/m);
     expect(apiIndexSource).not.toContain('.ts');
     expect(apiIndexSource).toContain('createBackendApp({ serverless: true })');
     expect(apiIndexSource).toContain("res.once('finish'");

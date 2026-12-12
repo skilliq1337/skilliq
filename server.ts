@@ -154,12 +154,26 @@ function initFirebaseAdminApp() {
 }
 
 // Initialize Firebase Admin once (uses explicit Service Account when set, or GCP ADC / GOOGLE_APPLICATION_CREDENTIALS)
-const adminApp = initFirebaseAdminApp();
-const adminAuth = getAuth(adminApp);
-const adminDb =
-  FIREBASE_DATABASE_ID && FIREBASE_DATABASE_ID !== '(default)'
-    ? getFirestore(adminApp, FIREBASE_DATABASE_ID)
-    : getFirestore(adminApp);
+let adminApp: ReturnType<typeof initializeApp> | null = null;
+let adminAuth: ReturnType<typeof getAuth> | null = null;
+let adminDb: ReturnType<typeof getFirestore> | null = null;
+let adminInitErrorMessage: string | null = null;
+
+try {
+  adminApp = initFirebaseAdminApp();
+  adminAuth = getAuth(adminApp);
+  adminDb =
+    FIREBASE_DATABASE_ID && FIREBASE_DATABASE_ID !== '(default)'
+      ? getFirestore(adminApp, FIREBASE_DATABASE_ID)
+      : getFirestore(adminApp);
+} catch (err) {
+  adminInitErrorMessage =
+    err instanceof Error ? err.message : 'Firebase Admin initialization failed';
+  console.error(
+    '[firebase-admin] Non-fatal startup initialization error:',
+    adminInitErrorMessage
+  );
+}
 
 type FirestoreHealthState =
   | 'ready'
@@ -183,6 +197,15 @@ async function probeFirestoreHealth(forceRefresh = false): Promise<FirestoreHeal
     firestoreHealthCache &&
     now - firestoreHealthCache.checkedAtMs < FIRESTORE_HEALTH_CACHE_MS
   ) {
+    return firestoreHealthCache;
+  }
+
+  if (!adminDb) {
+    firestoreHealthCache = {
+      connected: false,
+      state: adminInitErrorMessage ? 'unavailable' : 'credentials_missing',
+      checkedAtMs: now,
+    };
     return firestoreHealthCache;
   }
 
@@ -291,6 +314,9 @@ async function resolveCallerRole(decoded: DecodedIdToken): Promise<'admin' | 'pa
   if (decoded.role === 'partner') {
     return 'partner';
   }
+  if (!adminDb) {
+    return 'student';
+  }
   try {
     const roleSnap = await adminDb.collection('roles').doc(decoded.uid).get();
     const roleVal = roleSnap.data()?.role;
@@ -310,6 +336,10 @@ async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction
   const idToken = authHeader.slice('Bearer '.length).trim();
   if (!idToken) {
     res.status(401).json({ error: 'Empty ID token' });
+    return;
+  }
+  if (!adminAuth) {
+    res.status(503).json({ error: 'Authentication verification service temporarily unavailable' });
     return;
   }
   try {
@@ -575,7 +605,16 @@ export async function createBackendApp(
   app.get('/api/health', async (req, res) => {
     const forceRefresh = req.query.refresh === 'true';
     const strict = req.query.strict === 'true';
-    const firestoreHealth = await probeFirestoreHealth(forceRefresh);
+    let firestoreHealth: FirestoreHealthSnapshot = {
+      connected: false,
+      state: 'unavailable',
+      checkedAtMs: Date.now(),
+    };
+    try {
+      firestoreHealth = await probeFirestoreHealth(forceRefresh);
+    } catch {
+      firestoreHealth = { connected: false, state: 'unavailable', checkedAtMs: Date.now() };
+    }
     const payload = {
       status: firestoreHealth.connected ? 'ok' : 'degraded',
       service: 'skilliq-api',
@@ -601,7 +640,16 @@ export async function createBackendApp(
   });
 
   app.get('/api/health/ready', async (_req, res) => {
-    const firestoreHealth = await probeFirestoreHealth(true);
+    let firestoreHealth: FirestoreHealthSnapshot = {
+      connected: false,
+      state: 'unavailable',
+      checkedAtMs: Date.now(),
+    };
+    try {
+      firestoreHealth = await probeFirestoreHealth(true);
+    } catch {
+      firestoreHealth = { connected: false, state: 'unavailable', checkedAtMs: Date.now() };
+    }
     const payload = {
       ready: firestoreHealth.connected,
       status: firestoreHealth.connected ? 'ready' : 'not_ready',
@@ -1252,6 +1300,9 @@ export async function createBackendApp(
 
       let persistedByServer = false;
       try {
+        if (!adminDb) {
+          throw new Error('FIRESTORE_UNAVAILABLE');
+        }
         await adminDb.collection('videoReports').doc(reportId).set(report);
         persistedByServer = true;
       } catch {
@@ -1300,6 +1351,9 @@ export async function createBackendApp(
 
       let persistedByServer = false;
       try {
+        if (!adminDb) {
+          throw new Error('FIRESTORE_UNAVAILABLE');
+        }
         await adminDb.collection('contactMessages').doc(id).set(contactMessage);
         persistedByServer = true;
       } catch {
@@ -1434,6 +1488,9 @@ export async function createBackendApp(
       // Attempt authoritative Admin SDK persistence (requires Firestore Admin / roles/datastore.user)
       let persistedByServer = false;
       try {
+        if (!adminDb) {
+          throw new Error('FIRESTORE_UNAVAILABLE');
+        }
         const progressRef = adminDb.collection('lessonProgress').doc(`${uid}_${lessonId}`);
         await progressRef.set(
           {
@@ -1636,8 +1693,12 @@ export async function createBackendApp(
 
       let persistedByServer = false;
       try {
-        const ref = adminDb.collection('lessonProgress').doc(docId);
-        await adminDb.runTransaction(async (tx) => {
+        if (!adminDb) {
+          throw new Error('FIRESTORE_UNAVAILABLE');
+        }
+        const db = adminDb;
+        const ref = db.collection('lessonProgress').doc(docId);
+        await db.runTransaction(async (tx) => {
           const snap = await tx.get(ref);
           if (!snap.exists) {
             tx.set(ref, normalizedProgress);
@@ -1746,6 +1807,9 @@ export async function createBackendApp(
 
       let persistedByServer = false;
       try {
+        if (!adminDb) {
+          throw new Error('FIRESTORE_UNAVAILABLE');
+        }
         await adminDb.collection('certificates').doc(certificateId).set(certificate, { merge: true });
         persistedByServer = true;
       } catch (err) {
@@ -1779,6 +1843,9 @@ export async function createBackendApp(
         return;
       }
       try {
+        if (!adminAuth || !adminDb) {
+          throw new Error('Firebase Admin SDK is unavailable');
+        }
         const targetRecord = await adminAuth.getUser(targetUid);
         if (targetRecord.email?.toLowerCase() === INITIAL_ADMIN_EMAIL) {
           res.status(403).json({ error: 'Primary Admin role cannot be modified.' });
@@ -1819,6 +1886,9 @@ export async function createBackendApp(
       return;
     }
     try {
+      if (!adminDb) {
+        throw new Error('FIRESTORE_UNAVAILABLE');
+      }
       const snap = await adminDb.collection('certificates').doc(certificateId).get();
       if (!snap.exists) {
         res.status(404).json({ valid: false, error: 'Certificate not found' });
