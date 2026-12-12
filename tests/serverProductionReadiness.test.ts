@@ -17,6 +17,7 @@ describe('Express Backend Production Readiness', () => {
       scripts?: Record<string, string>;
       dependencies?: Record<string, string>;
       devDependencies?: Record<string, string>;
+      overrides?: Record<string, string>;
     };
 
     expect(pkg.type).toBe('module');
@@ -29,6 +30,10 @@ describe('Express Backend Production Readiness', () => {
     expect(pkg.dependencies?.express).toBeTruthy();
     expect(pkg.dependencies?.['firebase-admin']).toBeTruthy();
     expect(pkg.dependencies?.dotenv).toBeTruthy();
+
+    // Prevent firebase-admin transitive jwks-rsa/jose from triggering ERR_REQUIRE_ESM on Vercel Node runtimes
+    expect(pkg.overrides?.['jwks-rsa']).toBe('3.2.2');
+    expect(pkg.overrides?.jose).toBe('4.15.9');
 
     // Heavy desktop/build tools must not be required at backend production runtime
     expect(pkg.dependencies?.electron).toBeUndefined();
@@ -266,6 +271,22 @@ describe('Express Backend Production Readiness', () => {
     const compiledServer = readRepoFile('dist-server/server.mjs');
     expect(compiledServer).not.toMatch(/\bfrom\s+["'][^"']+\.ts["']/);
     expect(compiledServer).not.toMatch(/\bimport\s*\(\s*["'][^"']+\.ts["']\s*\)/);
+
+    // Guard against ERR_REQUIRE_ESM (e.g. firebase-admin -> jwks-rsa -> jose) in Node serverless loaders
+    const strictEsmOutput = execFileSync(
+      'node',
+      [
+        '--no-experimental-require-module',
+        '-e',
+        'import("./dist-server/server.mjs").then(m => m.createBackendApp({ serverless: true })).then(app => { if (typeof app !== "function") process.exit(1); process.stdout.write("OK"); })',
+      ],
+      {
+        cwd: ROOT_DIR,
+        env: { ...process.env, VERCEL: '1', NODE_ENV: 'production' },
+        encoding: 'utf8',
+      }
+    );
+    expect(strictEsmOutput).toBe('OK');
 
     const vercelHandlerMod = (await import('../api/index.mjs')) as {
       default: (req: unknown, res: unknown) => Promise<void>;

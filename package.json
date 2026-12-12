@@ -68,6 +68,10 @@
     "tsx": "^4.21.0",
     "typescript": "^7.0.2"
   },
+  "overrides": {
+    "jwks-rsa": "3.2.2",
+    "jose": "4.15.9"
+  },
   "trustedDependencies": [
     "electron",
     "esbuild"
