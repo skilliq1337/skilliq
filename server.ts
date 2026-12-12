@@ -42,9 +42,14 @@ import type {
   YouTubeVideoImportResult,
 } from './src/shared/types.ts';
 
-dotenv.config();
+if (!process.env.VERCEL) {
+  dotenv.config();
+}
 
-const __filename = fileURLToPath(import.meta.url);
+const __filename =
+  typeof import.meta !== 'undefined' && typeof import.meta.url === 'string' && import.meta.url.length > 0
+    ? fileURLToPath(import.meta.url)
+    : path.resolve(process.cwd(), 'server.ts');
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3000);
@@ -126,19 +131,30 @@ function parseServiceAccountFromEnv(): {
 const { serviceAccount: envServiceAccount, source: adminCredentialSource } =
   parseServiceAccountFromEnv();
 
+function initFirebaseAdminApp() {
+  if (getApps().length > 0) {
+    return getApp();
+  }
+  if (envServiceAccount) {
+    try {
+      return initializeApp({
+        credential: cert(envServiceAccount),
+        projectId: FIREBASE_PROJECT_ID,
+      });
+    } catch (err) {
+      console.error(
+        '[firebase-admin] Invalid service account certificate; falling back to project-scoped initialization:',
+        err instanceof Error ? err.message : 'invalid certificate'
+      );
+    }
+  }
+  return initializeApp({
+    projectId: FIREBASE_PROJECT_ID,
+  });
+}
+
 // Initialize Firebase Admin once (uses explicit Service Account when set, or GCP ADC / GOOGLE_APPLICATION_CREDENTIALS)
-const adminApp = getApps().length
-  ? getApp()
-  : initializeApp(
-      envServiceAccount
-        ? {
-            credential: cert(envServiceAccount),
-            projectId: FIREBASE_PROJECT_ID,
-          }
-        : {
-            projectId: FIREBASE_PROJECT_ID,
-          }
-    );
+const adminApp = initFirebaseAdminApp();
 const adminAuth = getAuth(adminApp);
 const adminDb =
   FIREBASE_DATABASE_ID && FIREBASE_DATABASE_ID !== '(default)'

@@ -208,7 +208,12 @@ describe('Express Backend Production Readiness', () => {
     expect(envExample).not.toContain('VITE_SESSION_SECRET');
   });
 
-  it('configures Vercel unified Web + Express serverless backend safely in vercel.json and api/index.ts', async () => {
+  it('configures Vercel unified Web + Express serverless backend safely in vercel.json and api/index.mjs', async () => {
+    const pkg = JSON.parse(readRepoFile('package.json')) as {
+      scripts?: Record<string, string>;
+    };
+    expect(pkg.scripts?.['build:vercel']).toBe('npm run build && npm run build:server');
+
     const vercelJsonRaw = readRepoFile('vercel.json');
     const vercelConfig = JSON.parse(vercelJsonRaw) as {
       framework?: string;
@@ -220,9 +225,9 @@ describe('Express Backend Production Readiness', () => {
     };
 
     expect(vercelConfig.framework).toBe('vite');
-    expect(vercelConfig.buildCommand).toBe('npm run build');
+    expect(vercelConfig.buildCommand).toBe('npm run build:vercel');
     expect(vercelConfig.outputDirectory).toBe('dist');
-    expect(vercelConfig.functions?.['api/index.ts']?.maxDuration).toBeGreaterThanOrEqual(10);
+    expect(vercelConfig.functions?.['api/index.mjs']?.maxDuration).toBeGreaterThanOrEqual(10);
 
     const rewrites = vercelConfig.rewrites || [];
     expect(rewrites).toContainEqual({ source: '/api', destination: '/api/index' });
@@ -231,11 +236,96 @@ describe('Express Backend Production Readiness', () => {
     expect(rewrites).toContainEqual({ source: '/downloads/(.*)', destination: '/api/index' });
     expect(rewrites.some((rule) => rule.destination === '/index.html')).toBe(true);
 
-    const apiIndexSource = readRepoFile('api/index.ts');
-    expect(apiIndexSource).toContain("from '../server.ts'");
+    const apiIndexSource = readRepoFile('api/index.mjs');
+    expect(apiIndexSource).toContain("from '../dist-server/server.mjs'");
+    expect(apiIndexSource).not.toContain('.ts');
     expect(apiIndexSource).toContain('createBackendApp({ serverless: true })');
     expect(apiIndexSource).toContain("res.once('finish'");
     expect(apiIndexSource).not.toContain('.listen(');
+    expect(fs.existsSync(path.join(ROOT_DIR, 'api/index.ts'))).toBe(false);
+
+    // Build dist-server/server.mjs with esbuild and invoke api/index.mjs end-to-end
+    const { execFileSync } = await import('node:child_process');
+    execFileSync(
+      'npx',
+      [
+        'esbuild',
+        'server.ts',
+        '--bundle',
+        '--platform=node',
+        '--format=esm',
+        '--packages=external',
+        '--outfile=dist-server/server.mjs',
+      ],
+      { cwd: ROOT_DIR, stdio: 'pipe' }
+    );
+    const compiledServer = readRepoFile('dist-server/server.mjs');
+    expect(compiledServer).not.toMatch(/\bfrom\s+["'][^"']+\.ts["']/);
+    expect(compiledServer).not.toMatch(/\bimport\s*\(\s*["'][^"']+\.ts["']\s*\)/);
+
+    const vercelHandlerMod = (await import('../api/index.mjs')) as {
+      default: (req: unknown, res: unknown) => Promise<void>;
+    };
+    expect(typeof vercelHandlerMod.default).toBe('function');
+
+    const { EventEmitter: VercelEventEmitter } = await import('node:events');
+    const { Readable: VercelReadable } = await import('node:stream');
+    const readyResponse = await new Promise<{ statusCode: number; body: string }>((resolve) => {
+      const req = Object.assign(
+        new VercelReadable({
+          read() {
+            this.push(null);
+          },
+        }),
+        {
+          url: '/api/health/ready',
+          originalUrl: '/api/health/ready',
+          method: 'GET',
+          headers: { host: 'skilliq-1337.vercel.app' },
+          socket: { remoteAddress: '127.0.0.1' },
+        }
+      );
+      const resHeaders: Record<string, string> = {};
+      const chunks: Buffer[] = [];
+      const emitter = new VercelEventEmitter();
+      const res = Object.assign(emitter, {
+        statusCode: 200,
+        setHeader(k: string, v: string | number | string[]) {
+          resHeaders[k.toLowerCase()] = Array.isArray(v) ? v.join(',') : String(v);
+        },
+        getHeader(k: string) {
+          return resHeaders[k.toLowerCase()];
+        },
+        removeHeader(k: string) {
+          delete resHeaders[k.toLowerCase()];
+        },
+        writeHead(code: number) {
+          res.statusCode = code;
+          return res;
+        },
+        write(chunk: Buffer | string) {
+          chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+          return true;
+        },
+        end(chunk?: Buffer | string) {
+          if (chunk) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+          resolve({
+            statusCode: res.statusCode,
+            body: Buffer.concat(chunks).toString('utf8'),
+          });
+          emitter.emit('finish');
+          return res;
+        },
+      });
+      void vercelHandlerMod.default(req, res);
+    });
+    expect([200, 503]).toContain(readyResponse.statusCode);
+    const readyJson = JSON.parse(readyResponse.body) as {
+      projectId?: string;
+      firestore?: { state?: string };
+    };
+    expect(readyJson.projectId).toBe('skilliq1337school');
+    expect(typeof readyJson.firestore?.state).toBe('string');
 
     const vercelProductionCors = evaluateApiCors({
       originHeader: 'https://skilliq-1337.vercel.app',
