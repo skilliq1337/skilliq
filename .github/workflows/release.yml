@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       allow_unsigned:
-        description: 'Build unsigned internal test artifacts only (never published to GitHub Releases)'
+        description: 'Force unsigned manual test build even if signing secrets exist (tag releases sign automatically when secrets are set, or build unsigned otherwise)'
         required: true
         type: boolean
         default: true
@@ -55,6 +55,9 @@ jobs:
       is_prerelease: ${{ steps.version.outputs.is_prerelease }}
       build_matrix: ${{ steps.matrix.outputs.matrix }}
       platforms: ${{ steps.matrix.outputs.platforms }}
+      win_signed: ${{ steps.signing_check.outputs.win_signed }}
+      mac_signed: ${{ steps.signing_check.outputs.mac_signed }}
+      mac_notarized: ${{ steps.signing_check.outputs.mac_notarized }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -103,9 +106,11 @@ jobs:
           echo "alias_channel=$ALIAS_CHANNEL" >> "$GITHUB_OUTPUT"
           echo "is_prerelease=$IS_PRE" >> "$GITHUB_OUTPUT"
 
-      - name: Validate public desktop runtime build variables & signing secrets
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Validate desktop runtime variables & optional signing credentials
+        id: signing_check
+        shell: bash
         env:
+          IS_TAG_RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') }}
           VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL || secrets.VITE_API_BASE_URL }}
           VITE_PUBLIC_APP_URL: ${{ vars.VITE_PUBLIC_APP_URL || secrets.VITE_PUBLIC_APP_URL }}
           VITE_GOOGLE_OAUTH_CLIENT_ID: ${{ vars.VITE_GOOGLE_OAUTH_CLIENT_ID || secrets.VITE_GOOGLE_OAUTH_CLIENT_ID }}
@@ -123,62 +128,110 @@ jobs:
           HAS_APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER != '' }}
         run: |
           FAILED=0
-          if [ -z "$VITE_API_BASE_URL" ]; then
-            echo "::error::Missing repository variable VITE_API_BASE_URL (must be HTTPS production backend URL)."
+
+          if [ "$IS_TAG_RELEASE" = "true" ]; then
+            if [ -z "$VITE_API_BASE_URL" ]; then
+              echo "::error::Missing repository variable VITE_API_BASE_URL (must be the public HTTPS URL of the deployed Express API backend; lesson completion, XP, certificates, progress sync, and YouTube API v3 require it)."
+              FAILED=1
+            else
+              case "$VITE_API_BASE_URL" in
+                https://localhost*|https://127.*|https://0.0.0.0*|https://10.*|https://192.168.*|https://*.local*|https://*.internal*)
+                  echo "::error::VITE_API_BASE_URL cannot point to loopback, private, or internal hosts."
+                  FAILED=1
+                  ;;
+                https://*) ;;
+                *)
+                  echo "::error::VITE_API_BASE_URL must use https:// in production desktop releases."
+                  FAILED=1
+                  ;;
+              esac
+            fi
+
+            if [ -z "$VITE_PUBLIC_APP_URL" ]; then
+              echo "::notice::VITE_PUBLIC_APP_URL is unset (Web App not publicly deployed yet). External certificate verification URL sharing will be disabled in this desktop build."
+            else
+              case "$VITE_PUBLIC_APP_URL" in
+                https://localhost*|https://127.*|https://0.0.0.0*|https://10.*|https://192.168.*|https://*.local*|https://*.internal*)
+                  echo "::error::VITE_PUBLIC_APP_URL cannot point to loopback, private, or internal hosts."
+                  FAILED=1
+                  ;;
+                https://*) ;;
+                *)
+                  echo "::error::VITE_PUBLIC_APP_URL must use https:// when configured."
+                  FAILED=1
+                  ;;
+              esac
+            fi
+
+            if [ -z "$VITE_GOOGLE_OAUTH_CLIENT_ID" ]; then
+              echo "::notice::VITE_GOOGLE_OAUTH_CLIENT_ID is unset. Desktop Google Sign-In will be disabled while Firebase Email/Password sign-in remains active."
+            elif ! printf '%s' "$VITE_GOOGLE_OAUTH_CLIENT_ID" | grep -Eq '^[0-9]+-[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com$'; then
+              echo "::error::Repository variable VITE_GOOGLE_OAUTH_CLIENT_ID must be a valid Google OAuth Client ID (*.apps.googleusercontent.com) when configured."
+              FAILED=1
+            fi
+          fi
+
+          WIN_SIGNED="false"
+          if [ "$HAS_WIN_CSC_LINK" != "$HAS_WIN_CSC_PASSWORD" ]; then
+            echo "::error::Incomplete Windows code-signing secrets: provide both WIN_CSC_LINK and WIN_CSC_KEY_PASSWORD, or remove both for an unsigned release."
             FAILED=1
+          elif [ "$HAS_CSC_LINK" != "$HAS_CSC_PASSWORD" ]; then
+            echo "::error::Incomplete shared code-signing secrets: provide both CSC_LINK and CSC_KEY_PASSWORD, or remove both for an unsigned release."
+            FAILED=1
+          elif { [ "$HAS_WIN_CSC_LINK" = "true" ] && [ "$HAS_WIN_CSC_PASSWORD" = "true" ]; } || { [ "$HAS_CSC_LINK" = "true" ] && [ "$HAS_CSC_PASSWORD" = "true" ]; }; then
+            WIN_SIGNED="true"
           else
-            case "$VITE_API_BASE_URL" in
-              https://localhost*|https://127.*|https://0.0.0.0*|https://10.*|https://192.168.*|https://*.local*|https://*.internal*)
-                echo "::error::VITE_API_BASE_URL cannot point to loopback, private, or internal hosts."
-                FAILED=1
-                ;;
-              https://*) ;;
-              *)
-                echo "::error::VITE_API_BASE_URL must use https:// in production desktop releases."
-                FAILED=1
-                ;;
-            esac
+            echo "::notice::Windows code-signing secrets not configured; packaging unsigned Windows NSIS installers (SmartScreen prompt applies and in-app auto-updater requires manual updates)."
           fi
 
-          if [ -z "$VITE_PUBLIC_APP_URL" ]; then
-            echo "::error::Missing repository variable VITE_PUBLIC_APP_URL (must be public HTTPS web origin)."
+          MAC_SIGNED="false"
+          if [ "$HAS_MAC_CSC_LINK" != "$HAS_MAC_CSC_PASSWORD" ]; then
+            echo "::error::Incomplete macOS code-signing secrets: provide both MAC_CSC_LINK and MAC_CSC_KEY_PASSWORD, or remove both for an unsigned release."
             FAILED=1
+          elif { [ "$HAS_MAC_CSC_LINK" = "true" ] && [ "$HAS_MAC_CSC_PASSWORD" = "true" ]; } || { [ "$HAS_CSC_LINK" = "true" ] && [ "$HAS_CSC_PASSWORD" = "true" ]; }; then
+            MAC_SIGNED="true"
           else
-            case "$VITE_PUBLIC_APP_URL" in
-              https://localhost*|https://127.*|https://0.0.0.0*|https://10.*|https://192.168.*|https://*.local*|https://*.internal*)
-                echo "::error::VITE_PUBLIC_APP_URL cannot point to loopback, private, or internal hosts."
-                FAILED=1
-                ;;
-              https://*) ;;
-              *)
-                echo "::error::VITE_PUBLIC_APP_URL must use https:// in production desktop releases."
-                FAILED=1
-                ;;
-            esac
+            echo "::notice::macOS Developer ID signing secrets not configured; packaging unsigned macOS DMG/ZIP installers (Gatekeeper bypass required and Squirrel.Mac auto-updates are unsupported)."
           fi
 
-          if [ -z "$VITE_GOOGLE_OAUTH_CLIENT_ID" ]; then
-            echo "::error::Missing repository variable VITE_GOOGLE_OAUTH_CLIENT_ID for Desktop Google Sign-In."
-            FAILED=1
-          elif ! printf '%s' "$VITE_GOOGLE_OAUTH_CLIENT_ID" | grep -Eq '^[0-9]+-[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com$'; then
-            echo "::error::Repository variable VITE_GOOGLE_OAUTH_CLIENT_ID must be a valid Google OAuth Client ID (*.apps.googleusercontent.com)."
-            FAILED=1
+          MAC_NOTARIZED="false"
+          ANY_APPLE_API="false"
+          if [ "$HAS_APPLE_API_KEY" = "true" ] || [ "$HAS_APPLE_API_KEY_ID" = "true" ] || [ "$HAS_APPLE_API_ISSUER" = "true" ]; then
+            ANY_APPLE_API="true"
+          fi
+          ALL_APPLE_API="false"
+          if [ "$HAS_APPLE_API_KEY" = "true" ] && [ "$HAS_APPLE_API_KEY_ID" = "true" ] && [ "$HAS_APPLE_API_ISSUER" = "true" ]; then
+            ALL_APPLE_API="true"
           fi
 
-          if ! { [ "$HAS_WIN_CSC_LINK" = "true" ] && [ "$HAS_WIN_CSC_PASSWORD" = "true" ]; } && ! { [ "$HAS_CSC_LINK" = "true" ] && [ "$HAS_CSC_PASSWORD" = "true" ]; }; then
-            echo "::error::Missing Windows code-signing secrets: configure WIN_CSC_LINK + WIN_CSC_KEY_PASSWORD (or CSC_LINK + CSC_KEY_PASSWORD)."
-            FAILED=1
+          ANY_APPLE_ID="false"
+          if [ "$HAS_APPLE_ID" = "true" ] || [ "$HAS_APPLE_PASSWORD" = "true" ] || [ "$HAS_APPLE_TEAM" = "true" ]; then
+            ANY_APPLE_ID="true"
+          fi
+          ALL_APPLE_ID="false"
+          if [ "$HAS_APPLE_ID" = "true" ] && [ "$HAS_APPLE_PASSWORD" = "true" ] && [ "$HAS_APPLE_TEAM" = "true" ]; then
+            ALL_APPLE_ID="true"
           fi
 
-          if ! { [ "$HAS_MAC_CSC_LINK" = "true" ] && [ "$HAS_MAC_CSC_PASSWORD" = "true" ]; } && ! { [ "$HAS_CSC_LINK" = "true" ] && [ "$HAS_CSC_PASSWORD" = "true" ]; }; then
-            echo "::error::Missing macOS code-signing secrets: configure MAC_CSC_LINK + MAC_CSC_KEY_PASSWORD (or CSC_LINK + CSC_KEY_PASSWORD)."
+          if [ "$ANY_APPLE_API" = "true" ] && [ "$ALL_APPLE_API" != "true" ]; then
+            echo "::error::Incomplete Apple Notary API secrets: configure APPLE_API_KEY, APPLE_API_KEY_ID, and APPLE_API_ISSUER together, or remove all three."
             FAILED=1
+          elif [ "$ANY_APPLE_ID" = "true" ] && [ "$ALL_APPLE_ID" != "true" ]; then
+            echo "::error::Incomplete Apple ID notarization secrets: configure APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, and APPLE_TEAM_ID together, or remove all three."
+            FAILED=1
+          elif [ "$ALL_APPLE_API" = "true" ] || [ "$ALL_APPLE_ID" = "true" ]; then
+            if [ "$MAC_SIGNED" = "true" ]; then
+              MAC_NOTARIZED="true"
+            else
+              echo "::notice::Apple notarization secrets detected without macOS Developer ID signing certificate; notarization skipped for unsigned build."
+            fi
+          elif [ "$MAC_SIGNED" = "true" ]; then
+            echo "::notice::macOS certificate is configured without Apple notarization secrets; Gatekeeper notarization will be skipped."
           fi
 
-          if ! { [ "$HAS_APPLE_API_KEY" = "true" ] && [ "$HAS_APPLE_API_KEY_ID" = "true" ] && [ "$HAS_APPLE_API_ISSUER" = "true" ]; } && ! { [ "$HAS_APPLE_ID" = "true" ] && [ "$HAS_APPLE_PASSWORD" = "true" ] && [ "$HAS_APPLE_TEAM" = "true" ]; }; then
-            echo "::error::Missing macOS notarization secrets: configure APPLE_API_KEY + APPLE_API_KEY_ID + APPLE_API_ISSUER (or APPLE_ID + APPLE_APP_SPECIFIC_PASSWORD + APPLE_TEAM_ID)."
-            FAILED=1
-          fi
+          echo "win_signed=$WIN_SIGNED" >> "$GITHUB_OUTPUT"
+          echo "mac_signed=$MAC_SIGNED" >> "$GITHUB_OUTPUT"
+          echo "mac_notarized=$MAC_NOTARIZED" >> "$GITHUB_OUTPUT"
 
           if [ "$FAILED" -ne 0 ]; then
             exit 1
@@ -256,61 +309,31 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
 
-      - name: Enforce production code-signing & notarization credentials
+      - name: Resolve platform signing & notarization mode
+        id: signing
         shell: bash
         env:
           IS_PROD_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
           ALLOW_UNSIGNED: ${{ inputs.allow_unsigned || 'false' }}
-          HAS_WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK != '' }}
-          HAS_WIN_CSC_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD != '' }}
-          HAS_MAC_CSC_LINK: ${{ secrets.MAC_CSC_LINK != '' }}
-          HAS_MAC_CSC_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD != '' }}
-          HAS_CSC_LINK: ${{ secrets.CSC_LINK != '' }}
-          HAS_CSC_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD != '' }}
-          HAS_APPLE_ID: ${{ secrets.APPLE_ID != '' }}
-          HAS_APPLE_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD != '' }}
-          HAS_APPLE_TEAM: ${{ secrets.APPLE_TEAM_ID != '' }}
-          HAS_APPLE_API_KEY: ${{ secrets.APPLE_API_KEY != '' }}
-          HAS_APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID != '' }}
-          HAS_APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER != '' }}
+          WIN_SIGNED: ${{ needs.verify.outputs.win_signed }}
+          MAC_SIGNED: ${{ needs.verify.outputs.mac_signed }}
+          MAC_NOTARIZED: ${{ needs.verify.outputs.mac_notarized }}
+          TARGET_PLATFORM: ${{ matrix.platform }}
         run: |
-          if [ "$IS_PROD_TAG" = "true" ] || [ "$ALLOW_UNSIGNED" != "true" ]; then
-            if [ "${{ matrix.platform }}" = "win" ]; then
-              HAS_WIN_PAIR="false"
-              if [ "$HAS_WIN_CSC_LINK" = "true" ] && [ "$HAS_WIN_CSC_PASSWORD" = "true" ]; then
-                HAS_WIN_PAIR="true"
-              elif [ "$HAS_CSC_LINK" = "true" ] && [ "$HAS_CSC_PASSWORD" = "true" ]; then
-                HAS_WIN_PAIR="true"
-              fi
-              if [ "$HAS_WIN_PAIR" != "true" ]; then
-                echo "::error::Production Windows signing requires WIN_CSC_LINK + WIN_CSC_KEY_PASSWORD (or CSC_LINK + CSC_KEY_PASSWORD) secrets."
-                exit 1
-              fi
-            elif [ "${{ matrix.platform }}" = "mac" ]; then
-              HAS_MAC_PAIR="false"
-              if [ "$HAS_MAC_CSC_LINK" = "true" ] && [ "$HAS_MAC_CSC_PASSWORD" = "true" ]; then
-                HAS_MAC_PAIR="true"
-              elif [ "$HAS_CSC_LINK" = "true" ] && [ "$HAS_CSC_PASSWORD" = "true" ]; then
-                HAS_MAC_PAIR="true"
-              fi
-              if [ "$HAS_MAC_PAIR" != "true" ]; then
-                echo "::error::Production macOS signing requires MAC_CSC_LINK + MAC_CSC_KEY_PASSWORD (or CSC_LINK + CSC_KEY_PASSWORD) secrets."
-                exit 1
-              fi
-              HAS_NOTARY_APPLE_ID="false"
-              if [ "$HAS_APPLE_ID" = "true" ] && [ "$HAS_APPLE_PASSWORD" = "true" ] && [ "$HAS_APPLE_TEAM" = "true" ]; then
-                HAS_NOTARY_APPLE_ID="true"
-              fi
-              HAS_NOTARY_API_KEY="false"
-              if [ "$HAS_APPLE_API_KEY" = "true" ] && [ "$HAS_APPLE_API_KEY_ID" = "true" ] && [ "$HAS_APPLE_API_ISSUER" = "true" ]; then
-                HAS_NOTARY_API_KEY="true"
-              fi
-              if [ "$HAS_NOTARY_APPLE_ID" != "true" ] && [ "$HAS_NOTARY_API_KEY" != "true" ]; then
-                echo "::error::Production macOS notarization requires either APPLE_API_KEY/APPLE_API_KEY_ID/APPLE_API_ISSUER or APPLE_ID/APPLE_APP_SPECIFIC_PASSWORD/APPLE_TEAM_ID."
-                exit 1
-              fi
-            fi
+          SIGN_ACTIVE="false"
+          NOTARIZE_ACTIVE="false"
+          if [ "$IS_PROD_TAG" != "true" ] && [ "$ALLOW_UNSIGNED" = "true" ]; then
+            SIGN_ACTIVE="false"
+            NOTARIZE_ACTIVE="false"
+          elif [ "$TARGET_PLATFORM" = "win" ]; then
+            SIGN_ACTIVE="$WIN_SIGNED"
+          elif [ "$TARGET_PLATFORM" = "mac" ]; then
+            SIGN_ACTIVE="$MAC_SIGNED"
+            NOTARIZE_ACTIVE="$MAC_NOTARIZED"
           fi
+          echo "Packaging ${TARGET_PLATFORM}: sign_active=${SIGN_ACTIVE}, notarize_active=${NOTARIZE_ACTIVE}"
+          echo "sign_active=$SIGN_ACTIVE" >> "$GITHUB_OUTPUT"
+          echo "notarize_active=$NOTARIZE_ACTIVE" >> "$GITHUB_OUTPUT"
 
       - name: Install Linux packaging dependencies
         if: matrix.os == 'ubuntu-latest'
@@ -343,7 +366,7 @@ jobs:
         run: node scripts/release-tools.mjs audit-secrets --dirs dist,dist-electron
 
       - name: Prepare Apple Notary API key file if provided as raw PEM or base64
-        if: matrix.platform == 'mac' && (startsWith(github.ref, 'refs/tags/v') || inputs.allow_unsigned != true)
+        if: matrix.platform == 'mac' && steps.signing.outputs.notarize_active == 'true'
         shell: bash
         env:
           RAW_APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
@@ -364,8 +387,8 @@ jobs:
             fi
           fi
 
-      - name: Package signed production installers
-        if: startsWith(github.ref, 'refs/tags/v') || inputs.allow_unsigned != true
+      - name: Package signed installers
+        if: steps.signing.outputs.sign_active == 'true'
         shell: bash
         env:
           WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
@@ -396,14 +419,17 @@ jobs:
         run: |
           rm -f "${RUNNER_TEMP}"/AuthKey_*.p8
 
-      - name: Package unsigned internal test installers
-        if: (!startsWith(github.ref, 'refs/tags/v')) && inputs.allow_unsigned == true
+      - name: Package unsigned installers
+        if: steps.signing.outputs.sign_active != 'true'
+        shell: bash
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: npx electron-builder --${{ matrix.platform }} --publish never
+        run: |
+          echo "::notice::Packaging unsigned ${{ matrix.platform }} installers (commercial signing credentials disabled or absent)."
+          npx electron-builder --${{ matrix.platform }} --publish never
 
       - name: Verify signed Windows Authenticode signature & updater trust config
-        if: matrix.platform == 'win' && (startsWith(github.ref, 'refs/tags/v') || inputs.allow_unsigned != true)
+        if: matrix.platform == 'win' && steps.signing.outputs.sign_active == 'true'
         shell: pwsh
         run: |
           $exes = Get-ChildItem -Path release -Filter *.exe
@@ -426,16 +452,20 @@ jobs:
           }
 
       - name: Verify signed and stapled macOS app bundles
-        if: matrix.platform == 'mac' && (startsWith(github.ref, 'refs/tags/v') || inputs.allow_unsigned != true)
+        if: matrix.platform == 'mac' && steps.signing.outputs.sign_active == 'true'
         shell: bash
+        env:
+          NOTARIZE_ACTIVE: ${{ steps.signing.outputs.notarize_active }}
         run: |
           FOUND_APP=0
           for app_bundle in release/mac*/*.app; do
             if [ -d "$app_bundle" ]; then
               FOUND_APP=1
               codesign --verify --deep --strict --verbose=2 "$app_bundle"
-              spctl --assess --type execute --verbose=4 "$app_bundle"
-              xcrun stapler validate "$app_bundle"
+              if [ "$NOTARIZE_ACTIVE" = "true" ]; then
+                spctl --assess --type execute --verbose=4 "$app_bundle"
+                xcrun stapler validate "$app_bundle"
+              fi
             fi
           done
           if [ "$FOUND_APP" -ne 1 ]; then
@@ -587,6 +617,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG_NAME: ${{ github.ref_name }}
           IS_PRERELEASE: ${{ needs.verify.outputs.is_prerelease }}
+          WIN_SIGNED: ${{ needs.verify.outputs.win_signed }}
+          MAC_SIGNED: ${{ needs.verify.outputs.mac_signed }}
+          MAC_NOTARIZED: ${{ needs.verify.outputs.mac_notarized }}
         run: |
           PRERELEASE_FLAG=""
           LATEST_FLAG="--latest"
@@ -598,6 +631,31 @@ jobs:
             gh release create "$TAG_NAME" --draft $PRERELEASE_FLAG --verify-tag --title "SKILLIQ Desktop $TAG_NAME" --generate-notes
           fi
           gh release upload "$TAG_NAME" collected-installers/* --clobber
+          if [ "$WIN_SIGNED" != "true" ] || [ "$MAC_SIGNED" != "true" ]; then
+            NOTES_HEADER_FILE="${RUNNER_TEMP}/release-notes.md"
+            EXISTING_BODY="$(gh release view "$TAG_NAME" --json body -q .body || true)"
+            MARKER="### Installation & Integrity Notes"
+            if ! printf '%s' "$EXISTING_BODY" | grep -qF "$MARKER"; then
+              {
+                echo "$MARKER"
+                echo ""
+                echo "- Verify installer integrity before running by checking \`SHA256SUMS.txt\`."
+                if [ "$WIN_SIGNED" != "true" ]; then
+                  echo "- **Windows (unsigned release)**: Microsoft Defender SmartScreen may show *Windows protected your PC*. Choose **More info -> Run anyway** after verifying SHA-256. In-app automatic updates are disabled on unsigned Windows builds; download newer versions directly from GitHub Releases."
+                fi
+                if [ "$MAC_SIGNED" != "true" ]; then
+                  echo "- **macOS (unsigned / un-notarized release)**: Drag \`SKILLIQ Desktop.app\` to \`/Applications\`, then bypass Gatekeeper via **Right-click -> Open** (or **System Settings -> Privacy & Security -> Open Anyway**). Automatic updates via Squirrel.Mac are unsupported on unsigned macOS builds; install updates manually from GitHub Releases."
+                elif [ "$MAC_NOTARIZED" != "true" ]; then
+                  echo "- **macOS (signed, un-notarized release)**: Gatekeeper may require **Right-click -> Open** on first launch."
+                fi
+                if [ -n "$EXISTING_BODY" ]; then
+                  echo ""
+                  printf '%s\n' "$EXISTING_BODY"
+                fi
+              } > "$NOTES_HEADER_FILE"
+              gh release edit "$TAG_NAME" --notes-file "$NOTES_HEADER_FILE"
+            fi
+          fi
           gh release edit "$TAG_NAME" --draft=false $LATEST_FLAG
 
       - name: Atomically update rolling channel alias pointer (preserving historical releases)

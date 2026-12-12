@@ -62,10 +62,11 @@ export function collectAllowedCorsOrigins(input: {
     .map((h) => h.split(',')[0].trim())
     .filter((h) => /^[a-zA-Z0-9.-]+(:\d+)?$/.test(h));
 
-  const proto =
-    input.forwardedProtoHeader === 'http' || input.forwardedProtoHeader === 'https'
-      ? input.forwardedProtoHeader
-      : 'https';
+  const rawForwardedProto =
+    typeof input.forwardedProtoHeader === 'string'
+      ? input.forwardedProtoHeader.split(',')[0].trim().toLowerCase()
+      : '';
+  const proto = rawForwardedProto === 'http' || rawForwardedProto === 'https' ? rawForwardedProto : 'https';
 
   for (const host of hostCandidates) {
     allowed.add(`https://${host}`);

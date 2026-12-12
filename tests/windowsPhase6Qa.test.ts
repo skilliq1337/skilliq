@@ -218,6 +218,10 @@ describe('Phase 6 — Windows Runtime QA & Packaging Verification', () => {
     expect(releaseYml).toContain('publisherName');
     expect(releaseYml).toContain('CSC_LINK');
     expect(releaseYml).toContain('CSC_KEY_PASSWORD');
+    expect(releaseYml).toContain("CSC_IDENTITY_AUTO_DISCOVERY: 'false'");
+    expect(releaseYml).not.toContain('Missing Windows code-signing secrets');
+    expect(releaseYml).not.toContain('Missing repository variable VITE_PUBLIC_APP_URL');
+    expect(releaseYml).not.toContain('Missing repository variable VITE_GOOGLE_OAUTH_CLIENT_ID');
 
     const winQaYml = fs.readFileSync(
       path.join(root, '.github/workflows/windows-internal-qa.yml'),

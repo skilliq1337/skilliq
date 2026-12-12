@@ -1,10 +1,11 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import express, { type NextFunction, type Request, type Response } from 'express';
-import { getApp, getApps, initializeApp } from 'firebase-admin/app';
+import { cert, getApp, getApps, initializeApp, type ServiceAccount } from 'firebase-admin/app';
 import { getAuth, type DecodedIdToken } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
 import {
@@ -47,18 +48,164 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3000);
-const FIREBASE_PROJECT_ID = process.env.VITE_FIREBASE_PROJECT_ID || 'skilliq1337school';
+const FIREBASE_PROJECT_ID = (
+  process.env.FIREBASE_PROJECT_ID ||
+  process.env.VITE_FIREBASE_PROJECT_ID ||
+  'skilliq1337school'
+).trim();
+const FIREBASE_DATABASE_ID = (
+  process.env.FIREBASE_DATABASE_ID ||
+  process.env.VITE_FIREBASE_DATABASE_ID ||
+  '(default)'
+).trim();
 const INITIAL_ADMIN_EMAIL = (process.env.ADMIN_EMAIL || 'skilliq1337@gmail.com').toLowerCase();
-const RECEIPT_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+const RAW_SESSION_SECRET = process.env.SESSION_SECRET?.trim() || '';
+const HAS_PERSISTENT_SESSION_SECRET = RAW_SESSION_SECRET.length >= 32;
+const RECEIPT_SECRET = RAW_SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 
-// Initialize Firebase Admin once (verifyIdToken works without IAM; Firestore/setCustomUserClaims require IAM)
+function parseServiceAccountFromEnv(): {
+  serviceAccount: ServiceAccount | null;
+  source: 'service-account-json' | 'service-account-base64' | 'google-application-credentials' | 'adc-default';
+} {
+  const rawJson = process.env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim();
+  const rawBase64 = process.env.FIREBASE_SERVICE_ACCOUNT_BASE64?.trim();
+
+  let decodedJson = '';
+  let source: 'service-account-json' | 'service-account-base64' | 'google-application-credentials' | 'adc-default' =
+    process.env.GOOGLE_APPLICATION_CREDENTIALS?.trim()
+      ? 'google-application-credentials'
+      : 'adc-default';
+
+  if (rawJson) {
+    decodedJson = rawJson;
+    source = 'service-account-json';
+  } else if (rawBase64) {
+    decodedJson = Buffer.from(rawBase64, 'base64').toString('utf8');
+    source = 'service-account-base64';
+  }
+
+  if (!decodedJson) {
+    return { serviceAccount: null, source };
+  }
+
+  try {
+    let parsedRaw: unknown = JSON.parse(decodedJson);
+    if (typeof parsedRaw === 'string') {
+      parsedRaw = JSON.parse(parsedRaw);
+    }
+    const parsed = parsedRaw as {
+      project_id?: string;
+      client_email?: string;
+      private_key?: string;
+    };
+    if (!parsed || typeof parsed !== 'object' || !parsed.client_email || !parsed.private_key) {
+      throw new Error('Service account JSON missing client_email or private_key');
+    }
+    if (parsed.project_id && parsed.project_id !== FIREBASE_PROJECT_ID) {
+      console.warn(
+        `[firebase-admin] Service account project_id "${parsed.project_id}" differs from configured FIREBASE_PROJECT_ID "${FIREBASE_PROJECT_ID}".`
+      );
+    }
+    return {
+      source,
+      serviceAccount: {
+        projectId: parsed.project_id || FIREBASE_PROJECT_ID,
+        clientEmail: parsed.client_email,
+        privateKey: parsed.private_key.replace(/\\n/g, '\n'),
+      },
+    };
+  } catch (err) {
+    console.error(
+      '[firebase-admin] Failed to parse service account env credentials; falling back to Application Default Credentials:',
+      err instanceof Error ? err.message : 'invalid JSON'
+    );
+    return { serviceAccount: null, source: 'adc-default' };
+  }
+}
+
+const { serviceAccount: envServiceAccount, source: adminCredentialSource } =
+  parseServiceAccountFromEnv();
+
+// Initialize Firebase Admin once (uses explicit Service Account when set, or GCP ADC / GOOGLE_APPLICATION_CREDENTIALS)
 const adminApp = getApps().length
   ? getApp()
-  : initializeApp({
-      projectId: FIREBASE_PROJECT_ID,
-    });
+  : initializeApp(
+      envServiceAccount
+        ? {
+            credential: cert(envServiceAccount),
+            projectId: FIREBASE_PROJECT_ID,
+          }
+        : {
+            projectId: FIREBASE_PROJECT_ID,
+          }
+    );
 const adminAuth = getAuth(adminApp);
-const adminDb = getFirestore(adminApp);
+const adminDb =
+  FIREBASE_DATABASE_ID && FIREBASE_DATABASE_ID !== '(default)'
+    ? getFirestore(adminApp, FIREBASE_DATABASE_ID)
+    : getFirestore(adminApp);
+
+type FirestoreHealthState =
+  | 'ready'
+  | 'credentials_missing'
+  | 'permission_denied'
+  | 'unavailable';
+
+interface FirestoreHealthSnapshot {
+  connected: boolean;
+  state: FirestoreHealthState;
+  checkedAtMs: number;
+}
+
+let firestoreHealthCache: FirestoreHealthSnapshot | null = null;
+const FIRESTORE_HEALTH_CACHE_MS = 30_000;
+
+async function probeFirestoreHealth(forceRefresh = false): Promise<FirestoreHealthSnapshot> {
+  const now = Date.now();
+  if (
+    !forceRefresh &&
+    firestoreHealthCache &&
+    now - firestoreHealthCache.checkedAtMs < FIRESTORE_HEALTH_CACHE_MS
+  ) {
+    return firestoreHealthCache;
+  }
+
+  let timeoutId: NodeJS.Timeout | undefined;
+  try {
+    await Promise.race([
+      adminDb.collection('platformSettings').doc('global').get(),
+      new Promise<never>((_, reject) => {
+        timeoutId = setTimeout(() => reject(new Error('FIRESTORE_HEALTH_TIMEOUT')), 4000);
+      }),
+    ]);
+    firestoreHealthCache = {
+      connected: true,
+      state: 'ready',
+      checkedAtMs: now,
+    };
+  } catch (err) {
+    const rawMsg = (err instanceof Error ? err.message : String(err || '')).toLowerCase();
+    let state: FirestoreHealthState = 'unavailable';
+    if (
+      rawMsg.includes('default credentials') ||
+      rawMsg.includes('could not load') ||
+      rawMsg.includes('unable to detect')
+    ) {
+      state = 'credentials_missing';
+    } else if (rawMsg.includes('permission_denied') || rawMsg.includes('missing or insufficient permissions')) {
+      state = 'permission_denied';
+    }
+    firestoreHealthCache = {
+      connected: false,
+      state,
+      checkedAtMs: now,
+    };
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+  }
+
+  return firestoreHealthCache;
+}
 
 // In-memory YouTube metadata TTL cache (15 minutes) to conserve API quota
 interface CacheEntry<T> {
@@ -86,12 +233,19 @@ function setCached<T>(key: string, value: T): void {
   ytCache.set(key, { value, expiresAt: Date.now() + CACHE_TTL_MS });
 }
 
-// Sliding-window rate limiter per IP
+// Sliding-window rate limiter per IP (with bounded map cleanup)
 const rateBuckets = new Map<string, number[]>();
 function rateLimit(maxRequests: number, windowMs: number) {
   return (req: Request, res: Response, next: NextFunction): void => {
     const key = `${req.ip || 'unknown'}:${req.path}`;
     const now = Date.now();
+    if (rateBuckets.size > 5000) {
+      for (const [bucketKey, timestamps] of rateBuckets.entries()) {
+        if (timestamps.length === 0 || now - timestamps[timestamps.length - 1] >= windowMs) {
+          rateBuckets.delete(bucketKey);
+        }
+      }
+    }
     const recent = (rateBuckets.get(key) || []).filter((ts) => now - ts < windowMs);
     if (recent.length >= maxRequests) {
       res.status(429).json({ error: 'Rate limit exceeded. Please wait before retrying.' });
@@ -286,8 +440,36 @@ async function fetchVideosMetadata(videoIds: string[]) {
   return map;
 }
 
-async function createApp(): Promise<express.Express> {
+function isGoogleDesktopOAuthConfigured(): boolean {
+  const clientId = (
+    process.env.GOOGLE_OAUTH_CLIENT_ID ||
+    process.env.VITE_GOOGLE_OAUTH_CLIENT_ID ||
+    ''
+  ).trim();
+  const clientSecret = (process.env.GOOGLE_OAUTH_CLIENT_SECRET || '').trim();
+  return isValidGoogleClientId(clientId) && Boolean(clientSecret);
+}
+
+export interface CreateBackendAppOptions {
+  serverless?: boolean;
+  httpServer?: http.Server;
+}
+
+export async function createBackendApp(
+  options: CreateBackendAppOptions = {}
+): Promise<express.Express> {
+  const isServerless = Boolean(options.serverless || process.env.VERCEL);
   const app = express();
+  app.set('trust proxy', 1);
+  app.disable('x-powered-by');
+
+  const distPath = path.resolve(__dirname, 'dist');
+  const serveWebApp =
+    isServerless
+      ? false
+      : process.env.NODE_ENV === 'production'
+        ? process.env.SERVE_WEB_APP !== 'false' && fs.existsSync(path.join(distPath, 'index.html'))
+        : true;
 
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -297,6 +479,17 @@ async function createApp(): Promise<express.Express> {
   });
 
   app.use('/api', (req, res, next) => {
+    const dynamicCorsOrigins = [
+      process.env.CORS_ALLOWED_ORIGINS,
+      process.env.VERCEL_PROJECT_PRODUCTION_URL
+        ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+        : undefined,
+      process.env.VERCEL_BRANCH_URL ? `https://${process.env.VERCEL_BRANCH_URL}` : undefined,
+      process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : undefined,
+    ]
+      .filter((entry): entry is string => Boolean(entry && entry.trim()))
+      .join(',');
+
     const decision = evaluateApiCors({
       originHeader: typeof req.headers.origin === 'string' ? req.headers.origin : undefined,
       hostHeader: typeof req.headers.host === 'string' ? req.headers.host : undefined,
@@ -317,9 +510,9 @@ async function createApp(): Promise<express.Express> {
           ? req.headers['access-control-request-headers']
           : undefined,
       method: req.method,
-      isDev: process.env.NODE_ENV !== 'production',
+      isDev: !isServerless && process.env.NODE_ENV !== 'production',
       appUrl: process.env.APP_URL,
-      extraAllowedOrigins: process.env.CORS_ALLOWED_ORIGINS,
+      extraAllowedOrigins: dynamicCorsOrigins,
     });
 
     res.setHeader('Vary', 'Origin');
@@ -349,13 +542,55 @@ async function createApp(): Promise<express.Express> {
 
   app.use(express.json({ limit: '100kb' }));
 
-  app.get('/api/health', (_req, res) => {
-    res.json({
-      status: 'ok',
+  app.get('/healthz', (_req, res) => {
+    res.json({ status: 'ok', service: 'skilliq-api', timestamp: new Date().toISOString() });
+  });
+
+  app.get('/api/health', async (req, res) => {
+    const forceRefresh = req.query.refresh === 'true';
+    const strict = req.query.strict === 'true';
+    const firestoreHealth = await probeFirestoreHealth(forceRefresh);
+    const payload = {
+      status: firestoreHealth.connected ? 'ok' : 'degraded',
+      service: 'skilliq-api',
+      environment: process.env.NODE_ENV || 'development',
       projectId: FIREBASE_PROJECT_ID,
+      databaseId: FIREBASE_DATABASE_ID,
+      firestore: {
+        connected: firestoreHealth.connected,
+        state: firestoreHealth.state,
+      },
       youtubeConfigured: Boolean(getYouTubeApiKey()),
+      googleDesktopOAuthConfigured: isGoogleDesktopOAuthConfigured(),
+      sessionSecretConfigured: HAS_PERSISTENT_SESSION_SECRET,
+      webAppServed: serveWebApp,
+      uptimeSeconds: Math.floor(process.uptime()),
       timestamp: new Date().toISOString(),
-    });
+    };
+    if (strict && !firestoreHealth.connected) {
+      res.status(503).json(payload);
+      return;
+    }
+    res.json(payload);
+  });
+
+  app.get('/api/health/ready', async (_req, res) => {
+    const firestoreHealth = await probeFirestoreHealth(true);
+    const payload = {
+      ready: firestoreHealth.connected,
+      status: firestoreHealth.connected ? 'ready' : 'not_ready',
+      projectId: FIREBASE_PROJECT_ID,
+      databaseId: FIREBASE_DATABASE_ID,
+      firestore: {
+        connected: firestoreHealth.connected,
+        state: firestoreHealth.state,
+      },
+      youtubeConfigured: Boolean(getYouTubeApiKey()),
+      googleDesktopOAuthConfigured: isGoogleDesktopOAuthConfigured(),
+      sessionSecretConfigured: HAS_PERSISTENT_SESSION_SECRET,
+      timestamp: new Date().toISOString(),
+    };
+    res.status(firestoreHealth.connected ? 200 : 503).json(payload);
   });
 
   app.get('/api/youtube/status', (_req, res) => {
@@ -1166,7 +1401,12 @@ async function createApp(): Promise<express.Express> {
         .update(`${uid}:${courseId}:${lessonId}:${watchedPercent}:${totalAwardedXp}`)
         .digest('hex');
 
-      // Attempt authoritative Admin SDK persistence (succeeds when IAM roles are granted)
+      if (!courseId.trim() || !lessonId.trim() || courseId.includes('/') || lessonId.includes('/')) {
+        res.status(400).json({ error: 'Invalid courseId or lessonId format' });
+        return;
+      }
+
+      // Attempt authoritative Admin SDK persistence (requires Firestore Admin / roles/datastore.user)
       let persistedByServer = false;
       try {
         const progressRef = adminDb.collection('lessonProgress').doc(`${uid}_${lessonId}`);
@@ -1189,36 +1429,51 @@ async function createApp(): Promise<express.Express> {
         if (totalAwardedXp > 0) {
           const txId = `${uid}_${courseId}_${lessonId}_xp`;
           const txRef = adminDb.collection('xpTransactions').doc(txId);
+          const profileRef = adminDb.collection('userProfiles').doc(uid);
+          const courseProgressRef = adminDb.collection('courseProgress').doc(`${uid}_${courseId}`);
+          const certRef = certificateId
+            ? adminDb.collection('certificates').doc(certificateId)
+            : null;
           await adminDb.runTransaction(async (tx) => {
+            // Firestore requires every transaction read to execute before any transaction write.
             const existingTx = await tx.get(txRef);
-            if (!existingTx.exists) {
-              tx.set(txRef, {
-                id: txId,
-                userId: uid,
-                amount: lessonXp,
-                reason: 'lesson_completed',
-                sourceId: `${courseId}:${lessonId}`,
-                createdAt: issuedAt,
-              });
-              const profileRef = adminDb.collection('userProfiles').doc(uid);
-              const profileSnap = await tx.get(profileRef);
-              const currentXp = Number(profileSnap.data()?.totalXp || 0);
-              const nextXp = currentXp + totalAwardedXp;
-              const levelInfo = calculateLevelFromXp(nextXp);
-              tx.set(
-                profileRef,
-                {
-                  totalXp: nextXp,
-                  level: levelInfo.level,
-                  completedCoursesCount:
-                    Number(profileSnap.data()?.completedCoursesCount || 0) + (courseCompleted ? 1 : 0),
-                  certificatesCount:
-                    Number(profileSnap.data()?.certificatesCount || 0) + (certificateId ? 1 : 0),
-                  updatedAt: issuedAt,
-                },
-                { merge: true }
-              );
+            if (existingTx.exists) {
+              return;
             }
+            const [profileSnap, existingCourseSnap, existingCertSnap] = await Promise.all([
+              tx.get(profileRef),
+              tx.get(courseProgressRef),
+              certRef ? tx.get(certRef) : Promise.resolve(null),
+            ]);
+            const wasCourseAlreadyCompleted = Boolean(existingCourseSnap.data()?.completed);
+            const didCertAlreadyExist = Boolean(existingCertSnap?.exists);
+
+            tx.set(txRef, {
+              id: txId,
+              userId: uid,
+              amount: totalAwardedXp,
+              reason: courseCompleted ? 'course_completed' : 'lesson_completed',
+              sourceId: `${courseId}:${lessonId}`,
+              createdAt: issuedAt,
+            });
+            const currentXp = Number(profileSnap.data()?.totalXp || 0);
+            const nextXp = currentXp + totalAwardedXp;
+            const levelInfo = calculateLevelFromXp(nextXp);
+            tx.set(
+              profileRef,
+              {
+                totalXp: nextXp,
+                level: levelInfo.level,
+                completedCoursesCount:
+                  Number(profileSnap.data()?.completedCoursesCount || 0) +
+                  (courseCompleted && !wasCourseAlreadyCompleted ? 1 : 0),
+                certificatesCount:
+                  Number(profileSnap.data()?.certificatesCount || 0) +
+                  (certificateId && !didCertAlreadyExist ? 1 : 0),
+                updatedAt: issuedAt,
+              },
+              { merge: true }
+            );
           });
         }
 
@@ -1261,8 +1516,11 @@ async function createApp(): Promise<express.Express> {
           );
         }
         persistedByServer = true;
-      } catch {
-        // IAM may not be granted on preview container; return verified receipt to caller
+      } catch (err) {
+        console.error(
+          '[complete-lesson] Firestore Admin persistence failed:',
+          err instanceof Error ? err.message : 'unknown error'
+        );
         persistedByServer = false;
       }
 
@@ -1417,6 +1675,9 @@ async function createApp(): Promise<express.Express> {
 
       if (
         typeof courseId !== 'string' ||
+        !courseId.trim() ||
+        courseId.length > 128 ||
+        courseId.includes('/') ||
         !Array.isArray(orderedLessons) ||
         !Array.isArray(completedLessonIds)
       ) {
@@ -1462,7 +1723,11 @@ async function createApp(): Promise<express.Express> {
       try {
         await adminDb.collection('certificates').doc(certificateId).set(certificate, { merge: true });
         persistedByServer = true;
-      } catch {
+      } catch (err) {
+        console.error(
+          '[ensure-course-certificate] Firestore Admin persistence failed:',
+          err instanceof Error ? err.message : 'unknown error'
+        );
         persistedByServer = false;
       }
 
@@ -1596,25 +1861,37 @@ async function createApp(): Promise<express.Express> {
     res.redirect(302, resolution.entry.downloadUrl);
   });
 
-  const httpServer = http.createServer(app);
-
-  // Mount Vite middleware in development or static dist in production
-  if (process.env.NODE_ENV === 'production') {
-    const distPath = path.resolve(__dirname, 'dist');
-    app.use(express.static(distPath));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
-    });
+  // Mount Vite middleware in local dev only, static Web App if enabled+built, or clean API-only/serverless fallback
+  if (isServerless || process.env.NODE_ENV === 'production') {
+    if (serveWebApp) {
+      app.use(express.static(distPath));
+      app.get('*', (_req, res) => {
+        res.sendFile(path.join(distPath, 'index.html'));
+      });
+    } else {
+      app.get('/', (_req, res) => {
+        res.json({
+          service: 'SKILLIQ API',
+          status: 'ok',
+          mode: isServerless ? 'vercel-serverless' : 'api-only',
+          health: '/api/health',
+        });
+      });
+      app.use((_req, res) => {
+        res.status(404).json({ error: 'Not found' });
+      });
+    }
   } else {
     const disableHmr =
       process.env.DISABLE_HMR === 'true' ||
       Boolean(process.env.APP_URL) ||
       Boolean(process.env.K_SERVICE);
-    const { createServer: createViteServer } = await import('vite');
+    const viteModuleName = 'vite';
+    const { createServer: createViteServer } = (await import(viteModuleName)) as typeof import('vite');
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
-        hmr: disableHmr ? false : { server: httpServer },
+        hmr: disableHmr ? false : options.httpServer ? { server: options.httpServer } : true,
         watch: disableHmr ? null : {},
       },
       appType: 'spa',
@@ -1642,11 +1919,84 @@ async function createApp(): Promise<express.Express> {
     app.use(vite.middlewares);
   }
 
-  httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`SKILLIQ Desktop server listening on http://localhost:${PORT}`);
+  // Global production JSON error handler so malformed payloads or unexpected exceptions never leak stack traces
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    const typedErr = err as { type?: string; status?: number; message?: string } | null;
+    if (typedErr?.type === 'entity.too.large' || typedErr?.status === 413) {
+      res.status(413).json({ error: 'Request payload too large' });
+      return;
+    }
+    if (err instanceof SyntaxError && typedErr?.status === 400) {
+      res.status(400).json({ error: 'Invalid JSON request body' });
+      return;
+    }
+    console.error(
+      '[server] Unhandled request error:',
+      err instanceof Error ? err.message : 'unknown error'
+    );
+    if (!res.headersSent) {
+      res.status(500).json({ error: 'Internal server error' });
+    }
   });
 
   return app;
 }
 
-void createApp();
+export async function startStandaloneServer(): Promise<{
+  app: express.Express;
+  httpServer: http.Server;
+}> {
+  const httpServer = http.createServer();
+  const app = await createBackendApp({ serverless: false, httpServer });
+  httpServer.on('request', app);
+
+  // Tune HTTP keep-alive above load-balancer idle timeouts to avoid 502 connection reset races
+  httpServer.keepAliveTimeout = 65_000;
+  httpServer.headersTimeout = 66_000;
+
+  const shutdown = (signal: string) => {
+    console.log(`Received ${signal}; shutting down SKILLIQ server gracefully...`);
+    httpServer.close(() => {
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(1), 8000).unref();
+  };
+  process.once('SIGTERM', () => shutdown('SIGTERM'));
+  process.once('SIGINT', () => shutdown('SIGINT'));
+
+  const distPath = path.resolve(__dirname, 'dist');
+  const serveWebApp =
+    process.env.NODE_ENV === 'production'
+      ? process.env.SERVE_WEB_APP !== 'false' && fs.existsSync(path.join(distPath, 'index.html'))
+      : true;
+
+  httpServer.listen(PORT, '0.0.0.0', () => {
+    if (process.env.NODE_ENV === 'production' && !HAS_PERSISTENT_SESSION_SECRET) {
+      console.warn(
+        '[server] SESSION_SECRET is unset or shorter than 32 characters; using an ephemeral per-instance receipt key.'
+      );
+    }
+    console.log(
+      `SKILLIQ API server listening on port ${PORT} (env=${process.env.NODE_ENV || 'development'}, mode=${serveWebApp ? 'web+api' : 'api-only'}, project=${FIREBASE_PROJECT_ID}, credentials=${adminCredentialSource}, youtube=${Boolean(getYouTubeApiKey())}, desktopOAuth=${isGoogleDesktopOAuthConfigured()}, sessionSecret=${HAS_PERSISTENT_SESSION_SECRET})`
+    );
+  });
+
+  return { app, httpServer };
+}
+
+const invokedPath = process.argv[1] ? path.resolve(process.argv[1]) : '';
+const isDirectServerRun =
+  !process.env.VERCEL &&
+  !process.env.VITEST &&
+  Boolean(invokedPath) &&
+  (path.resolve(__filename) === invokedPath ||
+    path.basename(invokedPath) === 'server.ts' ||
+    path.basename(invokedPath) === 'server.mjs' ||
+    path.basename(invokedPath) === 'server.js');
+
+if (isDirectServerRun) {
+  void startStandaloneServer().catch((err) => {
+    console.error('Fatal server startup error:', err);
+    process.exit(1);
+  });
+}
