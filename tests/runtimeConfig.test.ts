@@ -134,7 +134,10 @@ describe('Phase 5 — Certificate Verification URLs, Config Validation & Storage
     expect(envExample).toContain('VITE_API_BASE_URL');
     expect(envExample).toContain('VITE_PUBLIC_APP_URL');
     expect(envExample).toContain('VITE_GOOGLE_OAUTH_CLIENT_ID');
+    expect(envExample).toContain('DESKTOP_GOOGLE_OAUTH_CLIENT_ID');
+    expect(envExample).toContain('DESKTOP_GOOGLE_OAUTH_CLIENT_SECRET');
     expect(envExample).not.toContain('VITE_GOOGLE_OAUTH_CLIENT_SECRET');
+    expect(envExample).not.toContain('VITE_DESKTOP_GOOGLE_OAUTH_CLIENT_SECRET');
     expect(envExample).not.toContain('VITE_YOUTUBE_API_KEY');
   });
 });

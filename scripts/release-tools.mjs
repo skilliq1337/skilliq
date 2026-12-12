@@ -587,6 +587,7 @@ const FORBIDDEN_BUNDLE_EXTENSIONS = new Set([
 const FORBIDDEN_SECRET_PATTERNS = [
   /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/,
   /-----BEGIN CERTIFICATE-----/,
+  /\bDESKTOP_GOOGLE_OAUTH_CLIENT_SECRET\s*=\s*["']?[A-Za-z0-9._-]{8,}/,
   /\bGOOGLE_OAUTH_CLIENT_SECRET\s*=\s*["']?[A-Za-z0-9._-]{8,}/,
   /\bYOUTUBE_API_KEY\s*=\s*["']?[A-Za-z0-9._-]{12,}/,
   /\bCSC_KEY_PASSWORD\s*=\s*["']?[^\s"']{4,}/,
@@ -646,6 +647,7 @@ export function runAuditSecrets({ rootDir = process.cwd(), dirs = ['dist', 'dist
         }
         // Also check against live process.env backend/signing secret values if set in CI runner
         for (const envName of [
+          'DESKTOP_GOOGLE_OAUTH_CLIENT_SECRET',
           'GOOGLE_OAUTH_CLIENT_SECRET',
           'YOUTUBE_API_KEY',
           'CSC_KEY_PASSWORD',

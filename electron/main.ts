@@ -192,7 +192,7 @@ function readDesktopRuntimeConfig(): DesktopRuntimeConfig {
     (typeof fileConfig.apiBaseUrl === 'string' ? fileConfig.apiBaseUrl : '');
 
   const rawClientId =
-    process.env.GOOGLE_OAUTH_CLIENT_ID ||
+    process.env.DESKTOP_GOOGLE_OAUTH_CLIENT_ID ||
     process.env.VITE_GOOGLE_OAUTH_CLIENT_ID ||
     (typeof fileConfig.googleOAuthClientId === 'string' ? fileConfig.googleOAuthClientId : '');
 
@@ -245,7 +245,7 @@ async function performDesktopGoogleOAuth(): Promise<{ idToken: string; accessTok
   const runtimeConfig = readDesktopRuntimeConfig();
   if (!isValidGoogleClientId(runtimeConfig.googleOAuthClientId)) {
     throw new Error(
-      'GOOGLE_OAUTH_NOT_CONFIGURED: Configure GOOGLE_OAUTH_CLIENT_ID / VITE_GOOGLE_OAUTH_CLIENT_ID and register the Desktop OAuth Client ID in Firebase Console.'
+      'GOOGLE_OAUTH_NOT_CONFIGURED: Configure VITE_GOOGLE_OAUTH_CLIENT_ID (or DESKTOP_GOOGLE_OAUTH_CLIENT_ID) and register the Desktop OAuth Client ID in Firebase Console.'
     );
   }
 

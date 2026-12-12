@@ -133,6 +133,39 @@ describe('Release Infrastructure, Versioning & Integrity', () => {
       );
       expect(runAuditSecrets({ rootDir: tmpRoot, dirs: ['dist'] }).ok).toBe(true);
 
+      // Literal DESKTOP_GOOGLE_OAUTH_CLIENT_SECRET assignment in client JS triggers failure
+      const leakJsPath = path.join(distDir, 'leak.js');
+      fs.writeFileSync(
+        leakJsPath,
+        'const x = "DESKTOP_GOOGLE_OAUTH_CLIENT_SECRET=GOCSPX-fake_desktop_secret_value";'
+      );
+      expect(() => runAuditSecrets({ rootDir: tmpRoot, dirs: ['dist'] })).toThrow(
+        /Secret hygiene audit failed/
+      );
+      fs.rmSync(leakJsPath);
+
+      // Live process.env.DESKTOP_GOOGLE_OAUTH_CLIENT_SECRET leaked into dist-electron triggers failure
+      const distElectronDir = path.join(tmpRoot, 'dist-electron');
+      fs.mkdirSync(distElectronDir, { recursive: true });
+      const prevSecret = process.env.DESKTOP_GOOGLE_OAUTH_CLIENT_SECRET;
+      process.env.DESKTOP_GOOGLE_OAUTH_CLIENT_SECRET = 'super_unique_desktop_oauth_secret_987';
+      try {
+        fs.writeFileSync(
+          path.join(distElectronDir, 'main.js'),
+          'console.log("super_unique_desktop_oauth_secret_987");'
+        );
+        expect(() =>
+          runAuditSecrets({ rootDir: tmpRoot, dirs: ['dist', 'dist-electron'] })
+        ).toThrow(/DESKTOP_GOOGLE_OAUTH_CLIENT_SECRET/);
+      } finally {
+        if (prevSecret === undefined) {
+          delete process.env.DESKTOP_GOOGLE_OAUTH_CLIENT_SECRET;
+        } else {
+          process.env.DESKTOP_GOOGLE_OAUTH_CLIENT_SECRET = prevSecret;
+        }
+        fs.rmSync(distElectronDir, { recursive: true, force: true });
+      }
+
       // Adding unexpected key or certificate file triggers failure
       fs.writeFileSync(path.join(distDir, 'signing-cert.p12'), 'binary');
       expect(() => runAuditSecrets({ rootDir: tmpRoot, dirs: ['dist'] })).toThrow(

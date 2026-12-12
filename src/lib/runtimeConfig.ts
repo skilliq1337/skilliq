@@ -239,7 +239,7 @@ export function resolvePublicCertificateVerificationUrl(
 
 /**
  * Validates desktop build/runtime public configuration (`VITE_*`) before learning sessions or OAuth start.
- * Server-side secrets (`YOUTUBE_API_KEY`, `GOOGLE_OAUTH_CLIENT_SECRET`) remain strictly on the backend.
+ * Server-side secrets (`YOUTUBE_API_KEY`, `DESKTOP_GOOGLE_OAUTH_CLIENT_SECRET`, `GOOGLE_OAUTH_CLIENT_SECRET`) remain strictly on the backend.
  */
 export function validateDesktopRuntimeConfig(
   contextOverrides?: RuntimeConfigContext

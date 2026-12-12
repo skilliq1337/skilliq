@@ -440,14 +440,24 @@ async function fetchVideosMetadata(videoIds: string[]) {
   return map;
 }
 
+export function resolveDesktopGoogleOAuthCredentials(
+  env: Record<string, string | undefined> = process.env
+): {
+  clientId: string;
+  clientSecret: string;
+  configured: boolean;
+} {
+  const clientId = (env.DESKTOP_GOOGLE_OAUTH_CLIENT_ID || '').trim();
+  const clientSecret = (env.DESKTOP_GOOGLE_OAUTH_CLIENT_SECRET || '').trim();
+  return {
+    clientId,
+    clientSecret,
+    configured: isValidGoogleClientId(clientId) && Boolean(clientSecret),
+  };
+}
+
 function isGoogleDesktopOAuthConfigured(): boolean {
-  const clientId = (
-    process.env.GOOGLE_OAUTH_CLIENT_ID ||
-    process.env.VITE_GOOGLE_OAUTH_CLIENT_ID ||
-    ''
-  ).trim();
-  const clientSecret = (process.env.GOOGLE_OAUTH_CLIENT_SECRET || '').trim();
-  return isValidGoogleClientId(clientId) && Boolean(clientSecret);
+  return resolveDesktopGoogleOAuthCredentials().configured;
 }
 
 export interface CreateBackendAppOptions {
@@ -604,17 +614,16 @@ export async function createBackendApp(
     '/api/auth/google/desktop-exchange',
     rateLimit(15, 60_000),
     async (req: Request, res: Response) => {
-      const clientId = (
-        process.env.GOOGLE_OAUTH_CLIENT_ID ||
-        process.env.VITE_GOOGLE_OAUTH_CLIENT_ID ||
-        ''
-      ).trim();
-      const clientSecret = (process.env.GOOGLE_OAUTH_CLIENT_SECRET || '').trim();
+      const {
+        clientId,
+        clientSecret,
+        configured: desktopOAuthConfigured,
+      } = resolveDesktopGoogleOAuthCredentials();
 
-      if (!isValidGoogleClientId(clientId) || !clientSecret) {
+      if (!desktopOAuthConfigured) {
         res.status(503).json({
           error:
-            'Google Desktop OAuth is not configured on the server (set GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET).',
+            'Google Desktop OAuth is not configured on the server (set DESKTOP_GOOGLE_OAUTH_CLIENT_ID and DESKTOP_GOOGLE_OAUTH_CLIENT_SECRET).',
           code: 'GOOGLE_OAUTH_NOT_CONFIGURED',
         });
         return;

@@ -177,7 +177,10 @@ describe('Express Backend Production Readiness', () => {
     expect(renderYaml).toContain('healthCheckPath: /api/health');
     expect(renderYaml).toContain('key: FIREBASE_SERVICE_ACCOUNT_JSON');
     expect(renderYaml).toContain('key: YOUTUBE_API_KEY');
+    expect(renderYaml).toContain('key: GOOGLE_OAUTH_CLIENT_ID');
     expect(renderYaml).toContain('key: GOOGLE_OAUTH_CLIENT_SECRET');
+    expect(renderYaml).toContain('key: DESKTOP_GOOGLE_OAUTH_CLIENT_ID');
+    expect(renderYaml).toContain('key: DESKTOP_GOOGLE_OAUTH_CLIENT_SECRET');
     expect(renderYaml).toContain('sync: false');
     expect(renderYaml).not.toMatch(/AIza[0-9A-Za-z_-]{20,}/);
     expect(renderYaml).not.toContain('BEGIN PRIVATE KEY');
@@ -191,12 +194,16 @@ describe('Express Backend Production Readiness', () => {
     expect(envExample).toContain('FIREBASE_SERVICE_ACCOUNT_BASE64=""');
     expect(envExample).toContain('GOOGLE_APPLICATION_CREDENTIALS=""');
     expect(envExample).toContain('YOUTUBE_API_KEY=""');
+    expect(envExample).toContain('GOOGLE_OAUTH_CLIENT_ID=""');
     expect(envExample).toContain('GOOGLE_OAUTH_CLIENT_SECRET=""');
+    expect(envExample).toContain('DESKTOP_GOOGLE_OAUTH_CLIENT_ID=""');
+    expect(envExample).toContain('DESKTOP_GOOGLE_OAUTH_CLIENT_SECRET=""');
     expect(envExample).toContain('SESSION_SECRET=""');
     expect(envExample).toContain('ADMIN_EMAIL="skilliq1337@gmail.com"');
 
     expect(envExample).not.toContain('VITE_YOUTUBE_API_KEY');
     expect(envExample).not.toContain('VITE_GOOGLE_OAUTH_CLIENT_SECRET');
+    expect(envExample).not.toContain('VITE_DESKTOP_GOOGLE_OAUTH_CLIENT_SECRET');
     expect(envExample).not.toContain('VITE_FIREBASE_SERVICE_ACCOUNT');
     expect(envExample).not.toContain('VITE_SESSION_SECRET');
   });
@@ -317,5 +324,169 @@ describe('Express Backend Production Readiness', () => {
       origin: 'https://untrusted-site.example',
     });
     expect(blockedCorsRes.statusCode).toBe(403);
+  });
+
+  it('isolates Web and Desktop Google OAuth credentials across health checks, desktop exchange, Electron, and CI', async () => {
+    const { createBackendApp, resolveDesktopGoogleOAuthCredentials } = await import('../server.ts');
+
+    // Web-only credentials must NOT configure Desktop OAuth
+    expect(
+      resolveDesktopGoogleOAuthCredentials({
+        GOOGLE_OAUTH_CLIENT_ID: '122781032523-webonly.apps.googleusercontent.com',
+        GOOGLE_OAUTH_CLIENT_SECRET: 'web-secret-value',
+        VITE_GOOGLE_OAUTH_CLIENT_ID: '122781032523-desktop.apps.googleusercontent.com',
+      }).configured
+    ).toBe(false);
+
+    // Mixed Web Client ID + Desktop Client Secret must NOT configure Desktop OAuth
+    expect(
+      resolveDesktopGoogleOAuthCredentials({
+        GOOGLE_OAUTH_CLIENT_ID: '122781032523-webonly.apps.googleusercontent.com',
+        DESKTOP_GOOGLE_OAUTH_CLIENT_SECRET: 'desktop-secret-value',
+      }).configured
+    ).toBe(false);
+
+    // Dedicated Desktop credentials configure Desktop OAuth independently
+    const desktopOnly = resolveDesktopGoogleOAuthCredentials({
+      GOOGLE_OAUTH_CLIENT_ID: '122781032523-webonly.apps.googleusercontent.com',
+      GOOGLE_OAUTH_CLIENT_SECRET: 'web-secret-value',
+      DESKTOP_GOOGLE_OAUTH_CLIENT_ID: '122781032523-desktopclient.apps.googleusercontent.com',
+      DESKTOP_GOOGLE_OAUTH_CLIENT_SECRET: 'desktop-secret-value',
+    });
+    expect(desktopOnly).toEqual({
+      clientId: '122781032523-desktopclient.apps.googleusercontent.com',
+      clientSecret: 'desktop-secret-value',
+      configured: true,
+    });
+
+    const app = await createBackendApp({ serverless: true });
+    const { EventEmitter } = await import('node:events');
+    const { Readable } = await import('node:stream');
+
+    const callEndpoint = (
+      method: 'GET' | 'POST',
+      url: string,
+      body?: Record<string, unknown>
+    ) =>
+      new Promise<{ statusCode: number; body: string }>((resolve) => {
+        const payloadBuf = body ? Buffer.from(JSON.stringify(body), 'utf8') : null;
+        const stream = payloadBuf ? Readable.from([payloadBuf]) : new Readable({ read() { this.push(null); } });
+        const req = Object.assign(stream, {
+          url,
+          originalUrl: url,
+          method,
+          headers: {
+            host: 'skilliq-1337.vercel.app',
+            ...(payloadBuf
+              ? {
+                  'content-type': 'application/json',
+                  'content-length': String(payloadBuf.length),
+                }
+              : {}),
+          },
+          socket: { remoteAddress: '127.0.0.1' },
+        });
+        const resHeaders: Record<string, string> = {};
+        const chunks: Buffer[] = [];
+        const emitter = new EventEmitter();
+        const res = Object.assign(emitter, {
+          statusCode: 200,
+          setHeader(k: string, v: string | number | string[]) {
+            resHeaders[k.toLowerCase()] = Array.isArray(v) ? v.join(',') : String(v);
+          },
+          getHeader(k: string) {
+            return resHeaders[k.toLowerCase()];
+          },
+          removeHeader(k: string) {
+            delete resHeaders[k.toLowerCase()];
+          },
+          writeHead(code: number) {
+            res.statusCode = code;
+            return res;
+          },
+          write(chunk: Buffer | string) {
+            chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+            return true;
+          },
+          end(chunk?: Buffer | string) {
+            if (chunk) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+            resolve({
+              statusCode: res.statusCode,
+              body: Buffer.concat(chunks).toString('utf8'),
+            });
+            emitter.emit('finish');
+            return res;
+          },
+        });
+
+        app(req as never, res as never);
+      });
+
+    const envKeys = [
+      'GOOGLE_OAUTH_CLIENT_ID',
+      'GOOGLE_OAUTH_CLIENT_SECRET',
+      'DESKTOP_GOOGLE_OAUTH_CLIENT_ID',
+      'DESKTOP_GOOGLE_OAUTH_CLIENT_SECRET',
+      'VITE_GOOGLE_OAUTH_CLIENT_ID',
+    ] as const;
+    const savedEnv = Object.fromEntries(envKeys.map((k) => [k, process.env[k]]));
+
+    try {
+      // Scenario A: Only Web credentials set -> Desktop OAuth status false and exchange returns 503
+      process.env.GOOGLE_OAUTH_CLIENT_ID = '122781032523-webonly.apps.googleusercontent.com';
+      process.env.GOOGLE_OAUTH_CLIENT_SECRET = 'web-only-secret';
+      process.env.VITE_GOOGLE_OAUTH_CLIENT_ID = '122781032523-desktopclient.apps.googleusercontent.com';
+      delete process.env.DESKTOP_GOOGLE_OAUTH_CLIENT_ID;
+      delete process.env.DESKTOP_GOOGLE_OAUTH_CLIENT_SECRET;
+
+      const healthWebOnly = await callEndpoint('GET', '/api/health');
+      expect(healthWebOnly.statusCode).toBe(200);
+      expect(JSON.parse(healthWebOnly.body).googleDesktopOAuthConfigured).toBe(false);
+
+      const readyWebOnly = await callEndpoint('GET', '/api/health/ready');
+      expect(JSON.parse(readyWebOnly.body).googleDesktopOAuthConfigured).toBe(false);
+
+      const exchangeBlocked = await callEndpoint('POST', '/api/auth/google/desktop-exchange', {
+        code: '4/0AValidAuthCodeValue',
+        codeVerifier: 'verifier_0123456789abcdefghijklmnopqrstuvwxyz',
+        redirectUri: 'http://127.0.0.1:52123/oauth/google/callback',
+      });
+      expect(exchangeBlocked.statusCode).toBe(503);
+      const blockedJson = JSON.parse(exchangeBlocked.body) as { code?: string; error?: string };
+      expect(blockedJson.code).toBe('GOOGLE_OAUTH_NOT_CONFIGURED');
+      expect(blockedJson.error).toContain('DESKTOP_GOOGLE_OAUTH_CLIENT_ID');
+      expect(blockedJson.error).toContain('DESKTOP_GOOGLE_OAUTH_CLIENT_SECRET');
+
+      // Scenario B: Desktop credentials set -> googleDesktopOAuthConfigured becomes true
+      process.env.DESKTOP_GOOGLE_OAUTH_CLIENT_ID = '122781032523-desktopclient.apps.googleusercontent.com';
+      process.env.DESKTOP_GOOGLE_OAUTH_CLIENT_SECRET = 'desktop-secret-value';
+
+      const healthDesktopReady = await callEndpoint('GET', '/api/health');
+      expect(JSON.parse(healthDesktopReady.body).googleDesktopOAuthConfigured).toBe(true);
+
+      const readyDesktopReady = await callEndpoint('GET', '/api/health/ready');
+      expect(JSON.parse(readyDesktopReady.body).googleDesktopOAuthConfigured).toBe(true);
+    } finally {
+      for (const key of envKeys) {
+        if (savedEnv[key] === undefined) {
+          delete process.env[key];
+        } else {
+          process.env[key] = savedEnv[key];
+        }
+      }
+    }
+
+    // Electron main.ts never reads Web GOOGLE_OAUTH_CLIENT_ID; workflows never expose client secrets
+    const mainTs = readRepoFile('electron/main.ts');
+    expect(mainTs).toContain('DESKTOP_GOOGLE_OAUTH_CLIENT_ID');
+    expect(mainTs).not.toContain('process.env.GOOGLE_OAUTH_CLIENT_ID');
+    expect(mainTs).not.toContain('GOOGLE_OAUTH_CLIENT_SECRET');
+
+    const releaseYml = readRepoFile('.github/workflows/release.yml');
+    const winQaYml = readRepoFile('.github/workflows/windows-internal-qa.yml');
+    for (const wf of [releaseYml, winQaYml]) {
+      expect(wf).not.toContain('GOOGLE_OAUTH_CLIENT_SECRET');
+      expect(wf).not.toContain('DESKTOP_GOOGLE_OAUTH_CLIENT_SECRET');
+    }
   });
 });
