@@ -37,6 +37,7 @@ import { usePlatform } from '../../contexts/PlatformContext.tsx';
 import { verifyCertificateById } from '../../lib/firestoreService.ts';
 import { apiRequestJson } from '../../lib/apiClient.ts';
 import { resolveAssetUrl } from '../../lib/assetUrl.ts';
+import { isElectronEnvironment } from '../../lib/desktopBridge.ts';
 import { validateDesktopRuntimeConfig } from '../../lib/runtimeConfig.ts';
 import {
   countPublishedActiveCreators,
@@ -296,17 +297,8 @@ export function AuthViews({
   );
 
   const totalResourcesCount = useMemo(
-    () =>
-      publishedCourses.length +
-      publishedProjects.length +
-      publishedMasterclasses.length +
-      activeCreatorsCount,
-    [
-      publishedCourses.length,
-      publishedProjects.length,
-      publishedMasterclasses.length,
-      activeCreatorsCount,
-    ]
+    () => activeCreatorsCount,
+    [activeCreatorsCount]
   );
 
   useEffect(() => {
@@ -524,6 +516,7 @@ export function AuthViews({
           onNavigate={onNavigate}
           onOpenCourse={onOpenCourse}
           onSelectTaxonomyCategory={onSelectTaxonomyCategory}
+          showDesktopControls={isElectronEnvironment()}
         />
 
         {route === 'verify-certificate' ? (
@@ -1275,9 +1268,9 @@ export function AuthViews({
                               {!logoBroken ? (
                                 <img
                                   alt={community.name}
-                                  loading="lazy"
+                                  decoding="async"
                                   referrerPolicy="no-referrer"
-                                  src={community.logoUrl}
+                                  src={resolveAssetUrl(community.logoUrl)}
                                   onError={() =>
                                     setFailedThumbIds((prev) => ({
                                       ...prev,

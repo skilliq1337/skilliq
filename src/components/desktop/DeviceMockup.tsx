@@ -26,20 +26,29 @@ export function DeviceMockup() {
   const [focusedDevice, setFocusedDevice] = useState<ShowcaseDevice>('desktop');
   const [tilt, setTilt] = useState({ x: 0, y: 0 });
 
-  const publishedCourses = courses.filter((c) => c.status === 'published');
+  const publishedCourses = [...courses]
+    .filter((c) => c.status === 'published')
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  const publishedMasterclasses = [...masterclasses]
+    .filter((m) => m.status === 'published')
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
   const primaryCourse = publishedCourses[0];
   const secondaryCourse = publishedCourses[1];
-  const primaryMasterclass = masterclasses.find((m) => m.status === 'published');
+  const primaryMasterclass = publishedMasterclasses[0];
 
   const desktopCoverUrl = resolveAssetUrl(
     primaryCourse?.thumbnailUrl || '/src/assets/images/course_cover_systems_1796138655640.jpg'
   );
-  const webCoverOne = resolveAssetUrl(
-    secondaryCourse?.thumbnailUrl || '/src/assets/images/masterclass_cover_architecture_1796138655318.jpg'
-  );
+  const webCoverOne = desktopCoverUrl;
+  const webTitleOne = primaryCourse?.title || t.nav.courses;
   const webCoverTwo = resolveAssetUrl(
-    primaryMasterclass?.thumbnailUrl || '/src/assets/images/hero_academy_studio_1796138655690.jpg'
+    primaryMasterclass?.thumbnailUrl ||
+      secondaryCourse?.thumbnailUrl ||
+      '/src/assets/images/hero_academy_studio_1796138655690.jpg'
   );
+  const webTitleTwo =
+    primaryMasterclass?.title || secondaryCourse?.title || t.nav.masterclasses;
   const desktopCourseTitle =
     primaryCourse?.title || t.desktopLanding.deviceLessonLabel;
 
@@ -288,14 +297,14 @@ export function DeviceMockup() {
                   <div className="aspect-[16/10] bg-slate-800 overflow-hidden">
                     <img
                       src={webCoverOne}
-                      alt={t.nav.courses}
+                      alt={webTitleOne}
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"
                     />
                   </div>
                   <div className="p-2 space-y-1">
                     <p className="text-[10px] font-semibold text-slate-900 dark:text-slate-100 truncate">
-                      {t.nav.courses}
+                      {webTitleOne}
                     </p>
                     <div className="h-1 rounded-full bg-blue-600/20 overflow-hidden">
                       <div className="h-full w-2/3 bg-blue-600 rounded-full" />
@@ -307,14 +316,14 @@ export function DeviceMockup() {
                   <div className="aspect-[16/10] bg-slate-800 overflow-hidden">
                     <img
                       src={webCoverTwo}
-                      alt={t.nav.masterclasses}
+                      alt={webTitleTwo}
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"
                     />
                   </div>
                   <div className="p-2 space-y-1">
                     <p className="text-[10px] font-semibold text-slate-900 dark:text-slate-100 truncate">
-                      {t.nav.masterclasses}
+                      {webTitleTwo}
                     </p>
                     <div className="h-1 rounded-full bg-indigo-500/20 overflow-hidden">
                       <div className="h-full w-1/2 bg-indigo-500 rounded-full" />

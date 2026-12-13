@@ -607,6 +607,8 @@ export interface TranslationDictionary {
     viewPeerProfile: string;
     directChatBadge: string;
     groupChatBadge: string;
+    newChatButton: string;
+    selectPeerForChat: string;
     newGroupButton: string;
     groupNameLabel: string;
     groupDescLabel: string;
@@ -839,7 +841,11 @@ export interface TranslationDictionary {
     statusComingSoon: string;
     statusNotApplicable: string;
     ctaLaunchWeb: string;
+    ctaDownloadDesktop: string;
     ctaComingSoon: string;
+    stableLinksNote: string;
+    verifyChecksumsLabel: string;
+    allReleasesLabel: string;
     comingSoonNoticeTitle: string;
     comingSoonNoticeBody: string;
     requirementsLabel: string;
@@ -905,6 +911,7 @@ export interface TranslationDictionary {
     finalCtaTitle: string;
     finalCtaSubtitle: string;
     finalCtaWebBtn: string;
+    finalCtaDownloadBtn: string;
     finalCtaBackBtn: string;
   };
 }

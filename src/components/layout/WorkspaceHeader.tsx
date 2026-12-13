@@ -24,8 +24,10 @@ import { BrandLogo } from '../common/BrandLogo.tsx';
 import { CountryFlag, LANGUAGE_OPTIONS } from '../common/LanguageFlag.tsx';
 import {
   closeDesktopWindow,
+  getDesktopInfo,
   isElectronEnvironment,
   minimizeDesktopWindow,
+  onDesktopFullscreenChange,
   toggleDesktopFullscreen,
   toggleMaximizeDesktopWindow,
 } from '../../lib/desktopBridge.ts';
@@ -86,6 +88,7 @@ export function WorkspaceHeader({
   );
 
   useEffect(() => {
+    let active = true;
     const onDocClick = (e: MouseEvent) => {
       if (headerRef.current && !headerRef.current.contains(e.target as Node)) {
         setOpenMenu(null);
@@ -94,16 +97,23 @@ export function WorkspaceHeader({
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setOpenMenu(null);
     };
-    const onFs = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    if (inElectron) {
+      void getDesktopInfo().then((info) => {
+        if (active) setIsFullscreen(info.isFullScreen);
+      });
+    } else {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    }
+    const unsubFs = onDesktopFullscreenChange((fs) => setIsFullscreen(fs));
     document.addEventListener('mousedown', onDocClick);
     window.addEventListener('keydown', onKey);
-    document.addEventListener('fullscreenchange', onFs);
     return () => {
+      active = false;
       document.removeEventListener('mousedown', onDocClick);
       window.removeEventListener('keydown', onKey);
-      document.removeEventListener('fullscreenchange', onFs);
+      unsubFs();
     };
-  }, []);
+  }, [inElectron]);
 
   const routeTitle = useMemo(() => {
     switch (activeRoute) {
@@ -400,9 +410,9 @@ export function WorkspaceHeader({
           )}
         </div>
 
-        {/* Electron Desktop Window Controls (Desktop only) */}
-        {inElectron && !viewport.isMobile && (
-          <div className="hidden lg:flex items-center gap-0.5 ps-1.5 border-s border-slate-200 dark:border-slate-800">
+        {/* Electron Desktop Fullscreen & Window Controls (Desktop only) */}
+        {inElectron && (
+          <div className="flex items-center gap-0.5 ps-1.5 border-s border-slate-200 dark:border-slate-800">
             <button
               type="button"
               onClick={() => void toggleDesktopFullscreen().then(setIsFullscreen)}
@@ -416,30 +426,34 @@ export function WorkspaceHeader({
                 <Maximize2 className="w-3.5 h-3.5" />
               )}
             </button>
-            <button
-              type="button"
-              onClick={() => void minimizeDesktopWindow()}
-              aria-label="Minimize window"
-              className="w-8 h-8 inline-flex items-center justify-center rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
-            >
-              <Minus className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => void toggleMaximizeDesktopWindow()}
-              aria-label="Maximize window"
-              className="w-8 h-8 inline-flex items-center justify-center rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
-            >
-              <Square className="w-3 h-3" />
-            </button>
-            <button
-              type="button"
-              onClick={() => void closeDesktopWindow()}
-              aria-label="Close window"
-              className="w-8 h-8 inline-flex items-center justify-center rounded-lg text-slate-500 dark:text-slate-400 hover:bg-red-600 hover:text-white transition-colors"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
+            {!viewport.isMobile && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => void minimizeDesktopWindow()}
+                  aria-label="Minimize window"
+                  className="hidden md:inline-flex w-8 h-8 items-center justify-center rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <Minus className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void toggleMaximizeDesktopWindow()}
+                  aria-label="Maximize window"
+                  className="hidden md:inline-flex w-8 h-8 items-center justify-center rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <Square className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void closeDesktopWindow()}
+                  aria-label="Close window"
+                  className="hidden md:inline-flex w-8 h-8 items-center justify-center rounded-lg text-slate-500 dark:text-slate-400 hover:bg-red-600 hover:text-white transition-colors"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </>
+            )}
           </div>
         )}
       </div>

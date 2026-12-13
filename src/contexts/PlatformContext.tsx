@@ -1007,8 +1007,10 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
         }
       }
       setLessonProgress((prev) => [...prev.filter((p) => p.id !== id), updated]);
-      await upsertLessonPosition(updated);
-      await updateEnrollmentAccess(firebaseUser.uid, courseId, lessonId);
+      await Promise.all([
+        upsertLessonPosition(updated),
+        updateEnrollmentAccess(firebaseUser.uid, courseId, lessonId),
+      ]);
     },
     [courses, firebaseUser, lessonProgress, scheduleTelemetryFlush]
   );
@@ -1152,35 +1154,45 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
         );
       }
 
-      // If Admin user is testing locally before server IAM is configured, sync Firestore via admin privileges
-      if (!data.persistedByServer && isAdmin) {
-        try {
-          await setDoc(doc(db, 'lessonProgress', progressId), completedProgress, { merge: true });
-          await setDoc(doc(db, 'courseProgress', nextCourseProgress.id), nextCourseProgress, { merge: true });
-          if (data.certificate) {
-            await setDoc(doc(db, 'certificates', data.certificate.certificateId), data.certificate, { merge: true });
+      // Sync fallback writes (for admin testing without server IAM) & profile refresh in background
+      // so the next lesson unlocks immediately without blocking the UI.
+      const syncFallbackWrites = async () => {
+        if (!data.persistedByServer && isAdmin) {
+          try {
+            const writes: Array<Promise<unknown>> = [
+              setDoc(doc(db, 'lessonProgress', progressId), completedProgress, { merge: true }),
+              setDoc(doc(db, 'courseProgress', nextCourseProgress.id), nextCourseProgress, { merge: true }),
+            ];
+            if (data.certificate) {
+              writes.push(
+                setDoc(doc(db, 'certificates', data.certificate.certificateId), data.certificate, { merge: true })
+              );
+            }
+            if ((data.awardedXp || 0) > 0 && profile) {
+              const nextXp = (profile.totalXp || 0) + (data.awardedXp || 0);
+              const lvl = calculateLevelFromXp(nextXp);
+              writes.push(
+                setDoc(
+                  doc(db, 'userProfiles', firebaseUser.uid),
+                  {
+                    totalXp: nextXp,
+                    level: lvl.level,
+                    completedCoursesCount: (profile.completedCoursesCount || 0) + (data.courseCompleted ? 1 : 0),
+                    certificatesCount: (profile.certificatesCount || 0) + (data.certificate ? 1 : 0),
+                    updatedAt: now,
+                  },
+                  { merge: true }
+                )
+              );
+            }
+            await Promise.all(writes);
+          } catch {
+            // ignore fallback failure
           }
-          if ((data.awardedXp || 0) > 0 && profile) {
-            const nextXp = (profile.totalXp || 0) + (data.awardedXp || 0);
-            const lvl = calculateLevelFromXp(nextXp);
-            await setDoc(
-              doc(db, 'userProfiles', firebaseUser.uid),
-              {
-                totalXp: nextXp,
-                level: lvl.level,
-                completedCoursesCount: (profile.completedCoursesCount || 0) + (data.courseCompleted ? 1 : 0),
-                certificatesCount: (profile.certificatesCount || 0) + (data.certificate ? 1 : 0),
-                updatedAt: now,
-              },
-              { merge: true }
-            );
-          }
-        } catch {
-          // ignore fallback failure
         }
-      }
-
-      await refreshProfileFromDb();
+        await refreshProfileFromDb();
+      };
+      void syncFallbackWrites();
 
       return {
         awardedXp: data.awardedXp || 0,

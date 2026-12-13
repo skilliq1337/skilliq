@@ -1,6 +1,6 @@
 import React from 'react';
 import { motion, useReducedMotion } from 'motion/react';
-import { ArrowRight, Check, Clock, ExternalLink } from 'lucide-react';
+import { ArrowRight, Check, Clock, Download, ExternalLink } from 'lucide-react';
 import type { PlatformAvailabilityEntry, PlatformId } from '../../shared/platforms.ts';
 import { PlatformBrandIcon } from './PlatformBrandIcon.tsx';
 import { AvailabilityBadge } from './AvailabilityBadge.tsx';
@@ -17,6 +17,7 @@ interface PlatformCardProps {
   availableLabel: string;
   comingSoonLabel: string;
   ctaLaunchWeb: string;
+  ctaDownloadDesktop: string;
   ctaComingSoon: string;
   requirementsLabel: string;
   index: number;
@@ -31,6 +32,7 @@ export function PlatformCard({
   availableLabel,
   comingSoonLabel,
   ctaLaunchWeb,
+  ctaDownloadDesktop,
   ctaComingSoon,
   requirementsLabel,
   index,
@@ -40,11 +42,18 @@ export function PlatformCard({
 }: PlatformCardProps) {
   const prefersReducedMotion = useReducedMotion();
   const isAvailable = entry.status === 'available' && Boolean(entry.routeTarget || entry.downloadUrl);
+  const isWebTarget = Boolean(entry.routeTarget);
+  const primaryOption =
+    entry.downloadOptions?.find((opt) => opt.primary) || entry.downloadOptions?.[0];
+  const secondaryOptions = (entry.downloadOptions || []).filter(
+    (opt) => opt.id !== primaryOption?.id
+  );
+  const primaryDownloadUrl = primaryOption?.url || entry.downloadUrl;
 
   const handleActivate = () => {
-    if (isAvailable) {
+    if (isAvailable && isWebTarget) {
       onLaunchWeb();
-    } else {
+    } else if (!isAvailable) {
       onSelectComingSoon(entry.platformId);
     }
   };
@@ -127,7 +136,7 @@ export function PlatformCard({
           <span className="font-mono truncate">{entry.minimumRequirements}</span>
         </div>
 
-        {isAvailable ? (
+        {isAvailable && isWebTarget ? (
           <button
             type="button"
             onClick={handleActivate}
@@ -137,6 +146,49 @@ export function PlatformCard({
             <ExternalLink aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
             <ArrowRight aria-hidden="true" className="w-3.5 h-3.5 shrink-0 rtl:rotate-180" />
           </button>
+        ) : isAvailable && primaryDownloadUrl ? (
+          <div className="space-y-2">
+            <a
+              href={primaryDownloadUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              download
+              className="w-full min-h-[42px] px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-between gap-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-[#0B1120]"
+            >
+              <span className="inline-flex items-center gap-2 truncate">
+                <Download aria-hidden="true" className="w-4 h-4 shrink-0" />
+                <span className="truncate">
+                  {primaryOption?.label || ctaDownloadDesktop}
+                </span>
+              </span>
+              <span className="font-mono text-[10px] px-2 py-0.5 rounded-md bg-white/15 text-white shrink-0">
+                {primaryOption?.format || entry.packageFormat}
+              </span>
+            </a>
+
+            {secondaryOptions.length > 0 && (
+              <div className="flex flex-col gap-1.5">
+                {secondaryOptions.map((opt) => (
+                  <a
+                    key={opt.id}
+                    href={opt.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    download
+                    className="w-full min-h-[34px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50/90 dark:bg-white/[0.03] hover:border-blue-400 dark:hover:border-blue-400/50 hover:bg-blue-50/60 dark:hover:bg-blue-500/10 text-slate-700 dark:text-slate-200 text-xs font-medium inline-flex items-center justify-between gap-2 transition-colors"
+                  >
+                    <span className="inline-flex items-center gap-1.5 truncate">
+                      <Download aria-hidden="true" className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                      <span className="truncate">{opt.label}</span>
+                    </span>
+                    <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400 shrink-0">
+                      {opt.format}
+                    </span>
+                  </a>
+                ))}
+              </div>
+            )}
+          </div>
         ) : (
           <button
             type="button"

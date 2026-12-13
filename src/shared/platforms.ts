@@ -5,6 +5,14 @@ export type PlatformCategory = 'desktop' | 'web' | 'mobile';
 export type PlatformAvailabilityStatus = 'available' | 'coming_soon';
 export type CapabilitySupportState = 'supported' | 'coming_soon' | 'not_applicable';
 
+export interface PlatformDownloadOption {
+  id: string;
+  label: string;
+  format: string;
+  url: string;
+  primary?: boolean;
+}
+
 export interface PlatformAvailabilityEntry {
   platformId: PlatformId;
   category: PlatformCategory;
@@ -15,6 +23,10 @@ export interface PlatformAvailabilityEntry {
    */
   downloadUrl: string | null;
   /**
+   * Stable, version-free architecture/installer download options for released desktop platforms.
+   */
+  downloadOptions?: readonly PlatformDownloadOption[];
+  /**
    * Verified in-app destination route for live Web access.
    */
   routeTarget: AppRoute | null;
@@ -22,10 +34,22 @@ export interface PlatformAvailabilityEntry {
   minimumRequirements: string;
 }
 
+export const DESKTOP_RELEASE_REPOSITORY = 'skilliq1337/skilliq';
+
+export function buildStableLatestReleaseAssetUrl(
+  filename: string,
+  repository: string = DESKTOP_RELEASE_REPOSITORY
+): string {
+  return `https://github.com/${repository}/releases/latest/download/${encodeURIComponent(filename)}`;
+}
+
+export const STABLE_LATEST_RELEASES_PAGE_URL = `https://github.com/${DESKTOP_RELEASE_REPOSITORY}/releases/latest`;
+export const STABLE_LATEST_SHA256_URL = buildStableLatestReleaseAssetUrl('SHA256SUMS.txt');
+
 /**
  * Centralized single source of truth for SKILLIQ cross-platform availability.
- * Native desktop & mobile installers are marked coming_soon with downloadUrl: null
- * until verified release artifacts are published.
+ * Desktop installers point to permanent version-free GitHub `/releases/latest/download/...`
+ * assets so links remain valid across version updates.
  */
 export const PLATFORM_AVAILABILITY: readonly PlatformAvailabilityEntry[] = [
   {
@@ -40,26 +64,77 @@ export const PLATFORM_AVAILABILITY: readonly PlatformAvailabilityEntry[] = [
   {
     platformId: 'windows',
     category: 'desktop',
-    status: 'coming_soon',
-    downloadUrl: null,
+    status: 'available',
+    downloadUrl: buildStableLatestReleaseAssetUrl('SKILLIQ-Desktop-Windows-Setup.exe'),
+    downloadOptions: [
+      {
+        id: 'windows-setup',
+        label: 'Windows Installer (.exe)',
+        format: 'x64 / ARM64',
+        url: buildStableLatestReleaseAssetUrl('SKILLIQ-Desktop-Windows-Setup.exe'),
+        primary: true,
+      },
+    ],
     routeTarget: null,
-    packageFormat: 'Windows 10 / 11 (x64)',
+    packageFormat: 'Windows Setup (.exe)',
     minimumRequirements: 'Windows 10+ · 64-bit',
   },
   {
     platformId: 'macos',
     category: 'desktop',
-    status: 'coming_soon',
-    downloadUrl: null,
+    status: 'available',
+    downloadUrl: buildStableLatestReleaseAssetUrl('SKILLIQ-Desktop-macOS-arm64.dmg'),
+    downloadOptions: [
+      {
+        id: 'macos-arm64',
+        label: 'Apple Silicon (M1–M4)',
+        format: '.dmg · arm64',
+        url: buildStableLatestReleaseAssetUrl('SKILLIQ-Desktop-macOS-arm64.dmg'),
+        primary: true,
+      },
+      {
+        id: 'macos-x64',
+        label: 'Intel Mac',
+        format: '.dmg · x64',
+        url: buildStableLatestReleaseAssetUrl('SKILLIQ-Desktop-macOS-x64.dmg'),
+      },
+    ],
     routeTarget: null,
-    packageFormat: 'Apple Silicon & Intel',
+    packageFormat: 'macOS (.dmg)',
     minimumRequirements: 'macOS 12 Monterey+',
   },
   {
     platformId: 'linux',
     category: 'desktop',
-    status: 'coming_soon',
-    downloadUrl: null,
+    status: 'available',
+    downloadUrl: buildStableLatestReleaseAssetUrl('SKILLIQ-Desktop-Linux-x86_64.AppImage'),
+    downloadOptions: [
+      {
+        id: 'linux-appimage-x64',
+        label: 'AppImage (x86_64)',
+        format: '.AppImage',
+        url: buildStableLatestReleaseAssetUrl('SKILLIQ-Desktop-Linux-x86_64.AppImage'),
+        primary: true,
+      },
+      {
+        id: 'linux-appimage-arm64',
+        label: 'AppImage (ARM64)',
+        format: '.AppImage',
+        url: buildStableLatestReleaseAssetUrl('SKILLIQ-Desktop-Linux-arm64.AppImage'),
+      },
+      {
+        id: 'linux-deb-amd64',
+        label: 'Debian / Ubuntu (amd64)',
+        format: '.deb',
+        url: buildStableLatestReleaseAssetUrl('SKILLIQ-Desktop-Linux-amd64.deb'),
+      },
+      {
+        id: 'linux-deb-arm64',
+        label: 'Debian / Ubuntu (arm64)',
+        format: '.deb',
+        url: buildStableLatestReleaseAssetUrl('SKILLIQ-Desktop-Linux-arm64.deb'),
+      },
+    ],
     routeTarget: null,
     packageFormat: 'AppImage / .deb',
     minimumRequirements: 'Ubuntu 22.04+, Fedora, Arch',
@@ -103,8 +178,6 @@ export {
   type DownloadPlatformTarget,
   type ReleaseAliasChannel,
 };
-
-export const DESKTOP_RELEASE_REPOSITORY = 'skilliq1337/skilliq';
 
 export const PERMANENT_DESKTOP_DOWNLOAD_ENDPOINTS: Record<
   ReleaseAliasChannel,
@@ -195,9 +268,9 @@ export const PLATFORM_CAPABILITY_ROWS: readonly PlatformCapabilityRow[] = [
     id: 'courses',
     supportByPlatform: {
       web: 'supported',
-      windows: 'coming_soon',
-      macos: 'coming_soon',
-      linux: 'coming_soon',
+      windows: 'supported',
+      macos: 'supported',
+      linux: 'supported',
       android: 'coming_soon',
       ios: 'coming_soon',
     },
@@ -206,9 +279,9 @@ export const PLATFORM_CAPABILITY_ROWS: readonly PlatformCapabilityRow[] = [
     id: 'progressSync',
     supportByPlatform: {
       web: 'supported',
-      windows: 'coming_soon',
-      macos: 'coming_soon',
-      linux: 'coming_soon',
+      windows: 'supported',
+      macos: 'supported',
+      linux: 'supported',
       android: 'coming_soon',
       ios: 'coming_soon',
     },
@@ -217,9 +290,9 @@ export const PLATFORM_CAPABILITY_ROWS: readonly PlatformCapabilityRow[] = [
     id: 'userAccount',
     supportByPlatform: {
       web: 'supported',
-      windows: 'coming_soon',
-      macos: 'coming_soon',
-      linux: 'coming_soon',
+      windows: 'supported',
+      macos: 'supported',
+      linux: 'supported',
       android: 'coming_soon',
       ios: 'coming_soon',
     },
@@ -228,9 +301,9 @@ export const PLATFORM_CAPABILITY_ROWS: readonly PlatformCapabilityRow[] = [
     id: 'certificates',
     supportByPlatform: {
       web: 'supported',
-      windows: 'coming_soon',
-      macos: 'coming_soon',
-      linux: 'coming_soon',
+      windows: 'supported',
+      macos: 'supported',
+      linux: 'supported',
       android: 'coming_soon',
       ios: 'coming_soon',
     },
@@ -239,9 +312,9 @@ export const PLATFORM_CAPABILITY_ROWS: readonly PlatformCapabilityRow[] = [
     id: 'xpAchievements',
     supportByPlatform: {
       web: 'supported',
-      windows: 'coming_soon',
-      macos: 'coming_soon',
-      linux: 'coming_soon',
+      windows: 'supported',
+      macos: 'supported',
+      linux: 'supported',
       android: 'coming_soon',
       ios: 'coming_soon',
     },
@@ -250,9 +323,9 @@ export const PLATFORM_CAPABILITY_ROWS: readonly PlatformCapabilityRow[] = [
     id: 'creatorProfiles',
     supportByPlatform: {
       web: 'supported',
-      windows: 'coming_soon',
-      macos: 'coming_soon',
-      linux: 'coming_soon',
+      windows: 'supported',
+      macos: 'supported',
+      linux: 'supported',
       android: 'coming_soon',
       ios: 'coming_soon',
     },
@@ -261,9 +334,9 @@ export const PLATFORM_CAPABILITY_ROWS: readonly PlatformCapabilityRow[] = [
     id: 'adminConsole',
     supportByPlatform: {
       web: 'supported',
-      windows: 'coming_soon',
-      macos: 'coming_soon',
-      linux: 'coming_soon',
+      windows: 'supported',
+      macos: 'supported',
+      linux: 'supported',
       android: 'not_applicable',
       ios: 'not_applicable',
     },
@@ -272,9 +345,9 @@ export const PLATFORM_CAPABILITY_ROWS: readonly PlatformCapabilityRow[] = [
     id: 'onlineAccess',
     supportByPlatform: {
       web: 'supported',
-      windows: 'coming_soon',
-      macos: 'coming_soon',
-      linux: 'coming_soon',
+      windows: 'supported',
+      macos: 'supported',
+      linux: 'supported',
       android: 'coming_soon',
       ios: 'coming_soon',
     },
@@ -294,9 +367,9 @@ export const PLATFORM_CAPABILITY_ROWS: readonly PlatformCapabilityRow[] = [
     id: 'desktopExperience',
     supportByPlatform: {
       web: 'supported',
-      windows: 'coming_soon',
-      macos: 'coming_soon',
-      linux: 'coming_soon',
+      windows: 'supported',
+      macos: 'supported',
+      linux: 'supported',
       android: 'not_applicable',
       ios: 'not_applicable',
     },

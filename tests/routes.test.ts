@@ -46,8 +46,8 @@ describe('Public Info Routes & URL Path Mapping', () => {
   });
 });
 
-describe('Cross-Platform Availability & Web-Only Exposure', () => {
-  it('exposes Web as available with a verified destination and keeps native builds strictly Coming Soon without fake URLs', () => {
+describe('Cross-Platform Availability & Permanent Desktop Release Links', () => {
+  it('exposes Web and Desktop (Windows, macOS, Linux) as available with stable URLs while keeping mobile Coming Soon', () => {
     expect(PLATFORM_AVAILABILITY.map((p) => p.platformId).sort()).toEqual([
       'android',
       'ios',
@@ -62,8 +62,18 @@ describe('Cross-Platform Availability & Web-Only Exposure', () => {
     expect(web?.routeTarget).toBe('explore');
     expect(web?.downloadUrl).toBe('/courses');
 
-    for (const nativeId of ['windows', 'macos', 'linux', 'android', 'ios'] as const) {
-      const entry = getPlatformAvailabilityById(nativeId);
+    for (const desktopId of ['windows', 'macos', 'linux'] as const) {
+      const entry = getPlatformAvailabilityById(desktopId);
+      expect(entry?.status).toBe('available');
+      expect(entry?.routeTarget).toBeNull();
+      expect(entry?.downloadUrl).toMatch(
+        /^https:\/\/github\.com\/skilliq1337\/skilliq\/releases\/latest\/download\/SKILLIQ-Desktop-/
+      );
+      expect(entry?.downloadOptions?.length).toBeGreaterThanOrEqual(1);
+    }
+
+    for (const mobileId of ['android', 'ios'] as const) {
+      const entry = getPlatformAvailabilityById(mobileId);
       expect(entry?.status).toBe('coming_soon');
       expect(entry?.downloadUrl).toBeNull();
       expect(entry?.routeTarget).toBeNull();

@@ -613,6 +613,8 @@ export const fr: TranslationDictionary = {
     viewPeerProfile: 'Voir infos',
     directChatBadge: 'Direct',
     groupChatBadge: 'Groupe',
+    newChatButton: 'Nouvelle discussion',
+    selectPeerForChat: 'Sélectionnez un apprenant pour démarrer une conversation directe',
     newGroupButton: 'Nouveau groupe',
     groupNameLabel: 'Nom du groupe',
     groupDescLabel: 'Sujet / Objectif (optionnel)',
@@ -880,8 +882,13 @@ export const fr: TranslationDictionary = {
     statusComingSoon: 'Bientôt disponible',
     statusNotApplicable: '—',
     ctaLaunchWeb: 'Ouvrir l’app Web',
+    ctaDownloadDesktop: 'Télécharger',
     ctaComingSoon: 'Bientôt disponible',
-    comingSoonNoticeTitle: 'Applications natives en préparation',
+    stableLinksNote:
+      'Ces liens permanents pointent automatiquement vers la dernière version vérifiée lors de chaque mise à jour.',
+    verifyChecksumsLabel: 'SHA256SUMS.txt',
+    allReleasesLabel: 'GitHub Releases',
+    comingSoonNoticeTitle: 'Applications mobiles en préparation',
     comingSoonNoticeBody:
       'Les installateurs dédiés pour cette plateforme sont en cours de finalisation. Vous pouvez apprendre dès maintenant sur SKILLIQ Web.',
     requirementsLabel: 'Environnement cible',
@@ -953,10 +960,11 @@ export const fr: TranslationDictionary = {
     whyEcosystemTitle: 'Rejoignez un écosystème vivant',
     whyEcosystemBody:
       'Accédez à des formateurs YouTube vérifiés, discussions entre pairs et programmes guidés.',
-    finalCtaTitle: 'Commencez sur SKILLIQ Web dès maintenant.',
+    finalCtaTitle: 'Commencez sur SKILLIQ Web ou Bureau dès maintenant.',
     finalCtaSubtitle:
-      'Tous les cours, projets, notes, XP et certificats sont accessibles immédiatement dans votre navigateur.',
+      'Téléchargez l’application native Windows, macOS ou Linux via nos liens permanents, ou lancez directement dans votre navigateur.',
     finalCtaWebBtn: 'Ouvrir SKILLIQ Web',
+    finalCtaDownloadBtn: 'Télécharger l’app Bureau',
     finalCtaBackBtn: 'Retour à l’accueil',
   },
 };

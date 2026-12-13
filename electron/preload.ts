@@ -88,4 +88,5 @@ export interface DesktopBridgeAPI {
   onNavigate: (callback: (route: string) => void) => () => void;
   onCommand: (callback: (command: string) => void) => () => void;
   onUpdateStatus: (callback: (status: DesktopUpdateStatusPayload) => void) => () => void;
+  onFullscreenChange?: (callback: (isFullScreen: boolean) => void) => () => void;
 }

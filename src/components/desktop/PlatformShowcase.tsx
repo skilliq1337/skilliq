@@ -1,9 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
-import { ArrowRight, Clock, X } from 'lucide-react';
+import { ArrowRight, Clock, ExternalLink, ShieldCheck, X } from 'lucide-react';
 import { useI18n } from '../../i18n/index.tsx';
 import {
   PLATFORM_AVAILABILITY,
+  STABLE_LATEST_RELEASES_PAGE_URL,
+  STABLE_LATEST_SHA256_URL,
   type PlatformCategory,
   type PlatformId,
 } from '../../shared/platforms.ts';
@@ -223,6 +225,7 @@ export function PlatformShowcase({
             availableLabel={t.desktopLanding.statusAvailable}
             comingSoonLabel={t.desktopLanding.statusComingSoon}
             ctaLaunchWeb={t.desktopLanding.ctaLaunchWeb}
+            ctaDownloadDesktop={t.desktopLanding.ctaDownloadDesktop}
             ctaComingSoon={t.desktopLanding.ctaComingSoon}
             requirementsLabel={t.desktopLanding.requirementsLabel}
             index={idx}
@@ -231,6 +234,39 @@ export function PlatformShowcase({
             onSelectComingSoon={handleComingSoon}
           />
         ))}
+      </div>
+
+      {/* Stable Release Integrity & Direct Links Bar */}
+      <div className="rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0B1120] px-5 py-4 flex flex-col md:flex-row md:items-center justify-between gap-4 text-start">
+        <div className="flex items-start md:items-center gap-3">
+          <div className="w-9 h-9 rounded-xl border border-emerald-200 dark:border-emerald-500/30 bg-emerald-50 dark:bg-emerald-500/10 flex items-center justify-center text-emerald-600 dark:text-emerald-400 shrink-0">
+            <ShieldCheck aria-hidden="true" className="w-4 h-4" />
+          </div>
+          <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+            {t.desktopLanding.stableLinksNote}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <a
+            href={STABLE_LATEST_SHA256_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="min-h-[36px] px-3.5 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/[0.04] hover:border-blue-400 dark:hover:border-blue-400/50 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+          >
+            <span>{t.desktopLanding.verifyChecksumsLabel}</span>
+            <ExternalLink aria-hidden="true" className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+          </a>
+          <a
+            href={STABLE_LATEST_RELEASES_PAGE_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="min-h-[36px] px-3.5 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/[0.04] hover:border-blue-400 dark:hover:border-blue-400/50 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+          >
+            <span>{t.desktopLanding.allReleasesLabel}</span>
+            <ExternalLink aria-hidden="true" className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+          </a>
+        </div>
       </div>
     </section>
   );

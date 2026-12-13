@@ -37,7 +37,11 @@ import {
   getCategoryWithDescendantIds,
 } from '../../shared/telemetry.ts';
 import { formatDuration } from '../../shared/youtube.ts';
-import { openSafeExternalUrl, toggleDesktopFullscreen } from '../../lib/desktopBridge.ts';
+import {
+  enterDesktopFullscreen,
+  exitDesktopFullscreen,
+  openSafeExternalUrl,
+} from '../../lib/desktopBridge.ts';
 import { apiRequestJson } from '../../lib/apiClient.ts';
 import { resolveAssetUrl } from '../../lib/assetUrl.ts';
 import { validateDesktopRuntimeConfig } from '../../lib/runtimeConfig.ts';
@@ -373,21 +377,42 @@ export function LearningPlayerView({
     courseCompleted: boolean;
   } | null>(null);
 
+  const enteredFullscreenForFocusRef = useRef(false);
+  const fullscreenActiveByFocusRef = useRef(false);
+
   const course: Course | undefined = courses.find((c) => c.id === courseId);
 
-  const toggleCourseFocusMode = () => {
-    setFocusMode((prev) => {
-      const next = !prev;
-      if (profile?.studyPreferences?.autoFullscreenOnFocus) {
-        if (next && !document.fullscreenElement) {
-          void toggleDesktopFullscreen();
-        } else if (!next && document.fullscreenElement) {
-          void toggleDesktopFullscreen();
-        }
+  const setCourseFocusState = (next: boolean) => {
+    setFocusMode(next);
+    if (!next) {
+      setFocusNotesOpen(false);
+    }
+    if (next) {
+      if (!document.fullscreenElement) {
+        enteredFullscreenForFocusRef.current = true;
+        fullscreenActiveByFocusRef.current = false;
       }
-      return next;
-    });
+      void enterDesktopFullscreen();
+    } else if (enteredFullscreenForFocusRef.current) {
+      enteredFullscreenForFocusRef.current = false;
+      fullscreenActiveByFocusRef.current = false;
+      void exitDesktopFullscreen();
+    }
   };
+
+  const toggleCourseFocusMode = () => {
+    setCourseFocusState(!focusMode);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (enteredFullscreenForFocusRef.current) {
+        enteredFullscreenForFocusRef.current = false;
+        fullscreenActiveByFocusRef.current = false;
+        void exitDesktopFullscreen();
+      }
+    };
+  }, []);
 
   useEffect(() => {
     void ensureCourseLessons(courseId).then((loaded) => {
@@ -401,11 +426,31 @@ export function LearningPlayerView({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && focusMode) {
+        setCourseFocusState(false);
+      }
+    };
+    const onFullscreenChange = () => {
+      if (document.fullscreenElement) {
+        if (enteredFullscreenForFocusRef.current) {
+          fullscreenActiveByFocusRef.current = true;
+        }
+      } else if (
+        focusMode &&
+        enteredFullscreenForFocusRef.current &&
+        fullscreenActiveByFocusRef.current
+      ) {
+        enteredFullscreenForFocusRef.current = false;
+        fullscreenActiveByFocusRef.current = false;
         setFocusMode(false);
+        setFocusNotesOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('fullscreenchange', onFullscreenChange);
+    };
   }, [focusMode]);
 
   const progressMap = useMemo(() => {
@@ -466,9 +511,15 @@ export function LearningPlayerView({
   const activeIndex = activeEntry
     ? lessonStates.findIndex((s) => s.lesson.id === activeEntry.lesson.id)
     : -1;
-  const prevEntry = activeIndex > 0 ? lessonStates[activeIndex - 1] : null;
+  const prevEntry =
+    activeIndex > 0
+      ? [...lessonStates.slice(0, activeIndex)].reverse().find((s) => s.state !== 'unavailable') ||
+        null
+      : null;
   const nextEntry =
-    activeIndex >= 0 && activeIndex < lessonStates.length - 1 ? lessonStates[activeIndex + 1] : null;
+    activeIndex >= 0
+      ? lessonStates.slice(activeIndex + 1).find((s) => s.state !== 'unavailable') || null
+      : null;
 
   const completedCount = lessonStates.filter((s) => s.state === 'completed').length;
   const availableCount = lessonStates.filter((s) => s.state !== 'unavailable').length || 1;
@@ -524,13 +575,22 @@ export function LearningPlayerView({
   const isProject = isProjectCourse(course);
 
   return (
-    <div className="space-y-6">
+    <div
+      className={
+        focusMode
+          ? 'fixed inset-0 z-50 overflow-y-auto bg-slate-50 dark:bg-[#0B1120] px-3.5 sm:px-6 lg:px-10 py-4 sm:py-6 space-y-5'
+          : 'space-y-6'
+      }
+    >
       {/* Top Course Progress & Quick Action Header */}
       <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
         <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
           <button
             type="button"
-            onClick={() => onBackToCourse(course.id)}
+            onClick={() => {
+              if (focusMode) setCourseFocusState(false);
+              onBackToCourse(course.id);
+            }}
             className="h-9 px-2.5 sm:px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium inline-flex items-center gap-1.5 hover:bg-slate-50 dark:hover:bg-slate-800 shrink-0"
           >
             <ArrowLeft className="w-3.5 h-3.5 rtl:rotate-180" />
@@ -623,7 +683,7 @@ export function LearningPlayerView({
       )}
 
       {/* Main Learning Grid (switches cleanly into distraction-free Focus Mode) */}
-      <div className={focusMode ? 'max-w-6xl mx-auto grid lg:grid-cols-12 gap-6 items-start' : 'grid lg:grid-cols-12 gap-6 items-start'}>
+      <div className={focusMode ? 'max-w-7xl mx-auto grid lg:grid-cols-12 gap-6 items-start' : 'grid lg:grid-cols-12 gap-6 items-start'}>
         <div className={focusMode && !focusNotesOpen ? 'lg:col-span-12 min-w-0 space-y-5' : 'lg:col-span-8 min-w-0 space-y-5'}>
           {activeEntry.state === 'locked' ? (
             <div className="aspect-video w-full rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-900 text-white flex flex-col items-center justify-center p-8 text-center space-y-3">
@@ -661,13 +721,14 @@ export function LearningPlayerView({
             </div>
           ) : (
             <YouTubeLearningPlayer
+              key={activeEntry.lesson.id}
               videoId={activeEntry.lesson.videoId}
               durationSeconds={activeEntry.lesson.durationSeconds}
               initialPositionSeconds={activeEntry.progress?.lastPositionSeconds || 0}
+              initialWatchedSeconds={activeEntry.progress?.watchedSeconds || 0}
               requiredWatchPercent={course.requiredWatchPercent || platformSettings.requiredWatchPercent || 100}
               isCompleted={activeEntry.state === 'completed'}
               allowCompletion
-              maxPlaybackSpeed={platformSettings.maxPlaybackSpeed ?? 1}
               isFocusMode={focusMode}
               onToggleFocusMode={toggleCourseFocusMode}
               onReportIssue={() => setReportOpen(true)}
@@ -1117,6 +1178,62 @@ export function MasterclassesView({
   const [currentPage, setCurrentPage] = useState(1);
   const gridTopRef = useRef<HTMLDivElement | null>(null);
   const lastMcWatchedRef = useRef<{ id: string; seconds: number }>({ id: '', seconds: 0 });
+  const enteredMcFullscreenRef = useRef(false);
+  const mcFullscreenActiveRef = useRef(false);
+
+  const setMcFocusState = (next: boolean) => {
+    setMcFocusMode(next);
+    if (next) {
+      if (!document.fullscreenElement) {
+        enteredMcFullscreenRef.current = true;
+        mcFullscreenActiveRef.current = false;
+      }
+      void enterDesktopFullscreen();
+    } else if (enteredMcFullscreenRef.current) {
+      enteredMcFullscreenRef.current = false;
+      mcFullscreenActiveRef.current = false;
+      void exitDesktopFullscreen();
+    }
+  };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && mcFocusMode) {
+        setMcFocusState(false);
+      }
+    };
+    const onFullscreenChange = () => {
+      if (document.fullscreenElement) {
+        if (enteredMcFullscreenRef.current) {
+          mcFullscreenActiveRef.current = true;
+        }
+      } else if (
+        mcFocusMode &&
+        enteredMcFullscreenRef.current &&
+        mcFullscreenActiveRef.current
+      ) {
+        enteredMcFullscreenRef.current = false;
+        mcFullscreenActiveRef.current = false;
+        setMcFocusMode(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('fullscreenchange', onFullscreenChange);
+    };
+  }, [mcFocusMode]);
+
+  useEffect(() => {
+    return () => {
+      if (enteredMcFullscreenRef.current) {
+        enteredMcFullscreenRef.current = false;
+        mcFullscreenActiveRef.current = false;
+        void exitDesktopFullscreen();
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!initialMasterclassId) return;
@@ -1352,8 +1469,15 @@ export function MasterclassesView({
 
       {activeMasterclass && (
         <div
+          className={
+            mcFocusMode
+              ? 'fixed inset-0 z-50 overflow-y-auto bg-slate-50 dark:bg-[#0B1120] px-3.5 sm:px-6 lg:px-10 py-4 sm:py-6'
+              : ''
+          }
+        >
+        <div
           className={`bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4 ${
-            mcFocusMode ? 'max-w-5xl mx-auto' : ''
+            mcFocusMode ? 'max-w-7xl mx-auto' : ''
           }`}
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1381,20 +1505,12 @@ export function MasterclassesView({
               )}
               <button
                 type="button"
-                onClick={() => {
-                  setMcFocusMode((prev) => {
-                    const next = !prev;
-                    if (profile?.studyPreferences?.autoFullscreenOnFocus) {
-                      if (next && !document.fullscreenElement) {
-                        void toggleDesktopFullscreen();
-                      } else if (!next && document.fullscreenElement) {
-                        void toggleDesktopFullscreen();
-                      }
-                    }
-                    return next;
-                  });
-                }}
-                className="h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium inline-flex items-center gap-1.5"
+                onClick={() => setMcFocusState(!mcFocusMode)}
+                className={`h-8 px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors ${
+                  mcFocusMode
+                    ? 'border-blue-600 bg-blue-600 text-white'
+                    : 'border-slate-200 dark:border-slate-700'
+                }`}
               >
                 {mcFocusMode ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
                 <span>{mcFocusMode ? t.learning.exitFocusMode : t.learning.focusMode}</span>
@@ -1410,10 +1526,9 @@ export function MasterclassesView({
               <button
                 type="button"
                 onClick={() => {
-                  if (mcFocusMode && profile?.studyPreferences?.autoFullscreenOnFocus && document.fullscreenElement) {
-                    void toggleDesktopFullscreen();
+                  if (mcFocusMode) {
+                    setMcFocusState(false);
                   }
-                  setMcFocusMode(false);
                   setActiveMasterclass(null);
                 }}
                 className="h-8 px-3 rounded-lg text-xs font-medium text-slate-500 hover:text-slate-900 dark:hover:text-white"
@@ -1433,6 +1548,7 @@ export function MasterclassesView({
             </div>
           ) : (
             <YouTubeLearningPlayer
+              key={activeMasterclass.id}
               videoId={activeMasterclass.videoId}
             durationSeconds={activeMasterclass.durationSeconds}
             initialPositionSeconds={0}
@@ -1440,19 +1556,7 @@ export function MasterclassesView({
             isCompleted={false}
             allowCompletion={false}
             isFocusMode={mcFocusMode}
-            onToggleFocusMode={() => {
-              setMcFocusMode((prev) => {
-                const next = !prev;
-                if (profile?.studyPreferences?.autoFullscreenOnFocus) {
-                  if (next && !document.fullscreenElement) {
-                    void toggleDesktopFullscreen();
-                  } else if (!next && document.fullscreenElement) {
-                    void toggleDesktopFullscreen();
-                  }
-                }
-                return next;
-              });
-            }}
+            onToggleFocusMode={() => setMcFocusState(!mcFocusMode)}
             onReportIssue={() => setMcReportOpen(true)}
             onProgressTick={(_pos, watchedSeconds) => {
               const prev =
@@ -1546,6 +1650,7 @@ export function MasterclassesView({
             channelId={activeMasterclass.channelId}
             channelName={activeMcCreator?.channelName || activeMasterclass.channelName}
           />
+        </div>
         </div>
       )}
 

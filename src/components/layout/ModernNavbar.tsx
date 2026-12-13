@@ -60,9 +60,11 @@ import {
   APP_VERSION,
   checkDesktopUpdates,
   closeDesktopWindow,
+  getDesktopInfo,
   isElectronEnvironment,
   isWebBrowserEnvironment,
   minimizeDesktopWindow,
+  onDesktopFullscreenChange,
   toggleDesktopFullscreen,
   toggleMaximizeDesktopWindow,
 } from '../../lib/desktopBridge.ts';
@@ -203,10 +205,20 @@ export function ModernNavbar({
   }, []);
 
   useEffect(() => {
-    const handleFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
-    document.addEventListener('fullscreenchange', handleFsChange);
-    return () => document.removeEventListener('fullscreenchange', handleFsChange);
-  }, []);
+    let active = true;
+    if (inElectron) {
+      void getDesktopInfo().then((info) => {
+        if (active) setIsFullscreen(info.isFullScreen);
+      });
+    } else {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    }
+    const unsubFs = onDesktopFullscreenChange((fs) => setIsFullscreen(fs));
+    return () => {
+      active = false;
+      unsubFs();
+    };
+  }, [inElectron]);
 
   const publishedCourses = useMemo(
     () =>
@@ -1067,18 +1079,20 @@ export function ModernNavbar({
             )}
           </div>
 
-          {/* Optional Desktop App Controls (Electron only) */}
-          {showDesktopControls && inElectron && (
-            <div className="hidden 2xl:flex items-center gap-1 ps-1.5 border-s border-slate-200 dark:border-slate-800">
-              <button
-                type="button"
-                onClick={() => void handleCheckUpdates()}
-                title={t.desktop.checkUpdates}
-                aria-label={t.desktop.checkUpdates}
-                className="w-8 h-8 inline-flex items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-              >
-                <Download className="w-4 h-4" />
-              </button>
+          {/* Desktop App Fullscreen & Update Controls (Electron only) */}
+          {inElectron && (
+            <div className="flex items-center gap-0.5 ps-1.5 border-s border-slate-200 dark:border-slate-800">
+              {showDesktopControls && (
+                <button
+                  type="button"
+                  onClick={() => void handleCheckUpdates()}
+                  title={t.desktop.checkUpdates}
+                  aria-label={t.desktop.checkUpdates}
+                  className="hidden xl:inline-flex w-8 h-8 items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                >
+                  <Download className="w-4 h-4" />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {

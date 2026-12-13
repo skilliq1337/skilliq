@@ -187,6 +187,7 @@ export function DesktopLandingPage({ onNavigate, onBack }: DesktopLandingPagePro
       <DownloadCTA
         onLaunchWeb={handleLaunchWeb}
         onExploreHome={() => onNavigate('welcome')}
+        onScrollToDownloads={handleScrollToPlatforms}
       />
     </div>
   );

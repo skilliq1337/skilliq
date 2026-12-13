@@ -7,7 +7,9 @@ import {
   Flag,
   Lock,
   Maximize,
+  Maximize2,
   Minimize,
+  Minimize2,
   Pause,
   Play,
   SlidersHorizontal,
@@ -69,6 +71,7 @@ declare global {
             onStateChange?: (event: { data: number; target: YTPlayerInstance }) => void;
             onPlaybackRateChange?: (event: { data: number; target: YTPlayerInstance }) => void;
             onPlaybackQualityChange?: (event: { data: string; target: YTPlayerInstance }) => void;
+            onApiChange?: (event: { target: YTPlayerInstance }) => void;
             onError?: (event: { data: number; target: YTPlayerInstance }) => void;
           };
         }
@@ -89,10 +92,10 @@ interface YouTubeLearningPlayerProps {
   videoId: string;
   durationSeconds: number;
   initialPositionSeconds: number;
+  initialWatchedSeconds?: number;
   requiredWatchPercent: number;
   isCompleted: boolean;
   allowCompletion: boolean;
-  maxPlaybackSpeed?: number;
   isFocusMode?: boolean;
   onToggleFocusMode?: () => void;
   onReportIssue?: () => void;
@@ -115,6 +118,7 @@ const QUALITY_LABELS: Record<string, string> = {
 };
 
 const FALLBACK_QUALITIES = ['auto', 'hd1080', 'hd720', 'large', 'medium', 'small'];
+const CAPTION_MODULES = ['captions', 'cc'] as const;
 
 function formatQualityLabel(q: string): string {
   return QUALITY_LABELS[q] || q.toUpperCase();
@@ -141,10 +145,10 @@ export function YouTubeLearningPlayer({
   videoId,
   durationSeconds,
   initialPositionSeconds,
+  initialWatchedSeconds = 0,
   requiredWatchPercent,
   isCompleted,
   allowCompletion,
-  maxPlaybackSpeed = 1,
   isFocusMode = false,
   onToggleFocusMode,
   onReportIssue,
@@ -160,8 +164,10 @@ export function YouTubeLearningPlayer({
   const lastSampleTimeRef = useRef<number | null>(null);
   const authorizedPosRef = useRef<number>(Math.max(0, Math.floor(initialPositionSeconds)));
   const captionsEnabledRef = useRef<boolean>(false);
+  const lastCaptionApiSyncAtRef = useRef<number>(0);
   const lastSeekCorrectionAtRef = useRef<number>(0);
   const lastProgressSentAtRef = useRef<number>(0);
+  const autoCompleteAttemptedRef = useRef<boolean>(false);
 
   const [effectiveDuration, setEffectiveDuration] = useState<number>(Math.max(1, durationSeconds));
   const [currentTime, setCurrentTime] = useState<number>(Math.max(0, Math.floor(initialPositionSeconds)));
@@ -171,7 +177,6 @@ export function YouTubeLearningPlayer({
   const [availableQualities, setAvailableQualities] = useState<string[]>(FALLBACK_QUALITIES);
   const [selectedQuality, setSelectedQuality] = useState<string>('auto');
   const [qualityMenuOpen, setQualityMenuOpen] = useState(false);
-  const [playbackSpeed, setPlaybackSpeed] = useState<number>(1);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [videoErrorCode, setVideoErrorCode] = useState<number | null>(null);
   const [controlsVisible, setControlsVisible] = useState(true);
@@ -187,16 +192,20 @@ export function YouTubeLearningPlayer({
   onTimeUpdateRef.current = onTimeUpdate;
   const onProgressTickRef = useRef(onProgressTick);
   onProgressTickRef.current = onProgressTick;
+  const onCompleteLessonRef = useRef(onCompleteLesson);
+  onCompleteLessonRef.current = onCompleteLesson;
   const initialPosRef = useRef(initialPositionSeconds);
   initialPosRef.current = initialPositionSeconds;
+  const initialWatchedRef = useRef(initialWatchedSeconds);
+  initialWatchedRef.current = initialWatchedSeconds;
   const durationRef = useRef(durationSeconds);
   durationRef.current = durationSeconds;
+  const requiredWatchPercentRef = useRef(requiredWatchPercent);
+  requiredWatchPercentRef.current = requiredWatchPercent;
+  const allowCompletionRef = useRef(allowCompletion);
+  allowCompletionRef.current = allowCompletion;
   const isCompletedRef = useRef(isCompleted);
   isCompletedRef.current = isCompleted;
-  const maxPlaybackSpeedRef = useRef(Math.max(1, maxPlaybackSpeed));
-  maxPlaybackSpeedRef.current = Math.max(1, maxPlaybackSpeed);
-  const playbackSpeedRef = useRef(playbackSpeed);
-  playbackSpeedRef.current = playbackSpeed;
 
   useEffect(() => {
     if (isCompleted) {
@@ -207,7 +216,7 @@ export function YouTubeLearningPlayer({
 
   useEffect(() => {
     const onFsChange = () => {
-      setIsFullscreen(Boolean(document.fullscreenElement));
+      setIsFullscreen(Boolean(wrapperRef.current && document.fullscreenElement === wrapperRef.current));
     };
     document.addEventListener('fullscreenchange', onFsChange);
     return () => document.removeEventListener('fullscreenchange', onFsChange);
@@ -245,24 +254,69 @@ export function YouTubeLearningPlayer({
     return clearHideTimer;
   }, [clearHideTimer, isPlaying, qualityMenuOpen]);
 
-  const applyCaptionsState = useCallback((p: YTPlayerInstance | null, enabled: boolean) => {
-    if (!p) return;
-    try {
-      if (enabled) {
-        p.loadModule?.('captions');
-        const trackList = p.getOption?.('captions', 'tracklist') as YTTrackOption[] | undefined;
-        const firstTrack = Array.isArray(trackList) && trackList.length > 0 ? trackList[0] : null;
-        if (firstTrack?.languageCode) {
-          p.setOption?.('captions', 'track', { languageCode: firstTrack.languageCode });
+  const applyCaptionsState = useCallback(
+    (p: YTPlayerInstance | null, enabled: boolean, unloadModules = true) => {
+      if (!p) return;
+      try {
+        if (enabled) {
+          for (const mod of CAPTION_MODULES) {
+            try {
+              p.loadModule?.(mod);
+            } catch {
+              // ignore unsupported module
+            }
+          }
+          let trackApplied = false;
+          for (const mod of CAPTION_MODULES) {
+            try {
+              const trackList = p.getOption?.(mod, 'tracklist') as YTTrackOption[] | undefined;
+              const firstTrack =
+                Array.isArray(trackList) && trackList.length > 0 ? trackList[0] : null;
+              if (firstTrack?.languageCode) {
+                p.setOption?.(mod, 'track', { languageCode: firstTrack.languageCode });
+                trackApplied = true;
+              }
+            } catch {
+              // ignore
+            }
+          }
+          if (!trackApplied) {
+            try {
+              p.setOption?.('captions', 'track', { languageCode: 'en' });
+            } catch {
+              // ignore
+            }
+          }
         } else {
-          p.setOption?.('captions', 'track', { languageCode: 'en' });
+          for (const mod of CAPTION_MODULES) {
+            try {
+              p.setOption?.(mod, 'track', {});
+              p.setOption?.(mod, 'reload', true);
+              if (unloadModules) {
+                p.unloadModule?.(mod);
+              }
+            } catch {
+              // ignore unsupported module
+            }
+          }
         }
-      } else {
-        p.setOption?.('captions', 'track', {});
-        p.unloadModule?.('captions');
+      } catch {
+        // Ignore if stream does not publish caption tracks
       }
-    } catch {
-      // Ignore if stream does not publish caption tracks
+    },
+    []
+  );
+
+  const submitLessonCompletion = useCallback(async () => {
+    if (!onCompleteLessonRef.current || isCompletedRef.current) return;
+    setError(null);
+    setSubmitting(true);
+    try {
+      await onCompleteLessonRef.current(intervalsRef.current);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to validate lesson completion');
+    } finally {
+      setSubmitting(false);
     }
   }, []);
 
@@ -271,21 +325,37 @@ export function YouTubeLearningPlayer({
     const startSec = isCompletedRef.current
       ? 0
       : Math.max(0, Math.min(dur > 5 ? dur - 3 : 0, Math.floor(initialPosRef.current)));
+    const resumedWatchedSec =
+      !isCompletedRef.current && startSec > 0 && initialWatchedRef.current > 0
+        ? Math.min(startSec, Math.floor(initialWatchedRef.current))
+        : 0;
+
     intervalsRef.current = isCompletedRef.current
       ? [{ start: 0, end: dur }]
+      : resumedWatchedSec > 0
+      ? [{ start: 0, end: resumedWatchedSec }]
       : [];
     lastSampleTimeRef.current = null;
     authorizedPosRef.current = startSec;
+    lastCaptionApiSyncAtRef.current = 0;
     lastSeekCorrectionAtRef.current = 0;
     lastProgressSentAtRef.current = 0;
+    autoCompleteAttemptedRef.current = false;
+
+    const initialSec = isCompletedRef.current
+      ? dur
+      : calculateWatchedSeconds(intervalsRef.current, dur);
+    const initialPct = isCompletedRef.current
+      ? 100
+      : calculateWatchedPercentage(intervalsRef.current, dur);
 
     setEffectiveDuration(dur);
     setCurrentTime(startSec);
     setIsPlaying(false);
     setVideoErrorCode(null);
     setQualityMenuOpen(false);
-    setWatchedPercent(isCompletedRef.current ? 100 : 0);
-    setWatchedSeconds(isCompletedRef.current ? dur : 0);
+    setWatchedPercent(initialPct);
+    setWatchedSeconds(initialSec);
     setError(null);
 
     let active = true;
@@ -326,7 +396,7 @@ export function YouTubeLearningPlayer({
             const d = ev.target.getDuration();
             if (d > 0) setEffectiveDuration(Math.round(d));
 
-            // Lock speed to 1.0x
+            // Strictly lock playback speed to 1.0x
             try {
               if (ev.target.getPlaybackRate?.() !== 1) {
                 ev.target.setPlaybackRate?.(1);
@@ -350,9 +420,14 @@ export function YouTubeLearningPlayer({
               // ignore
             }
 
-            if (captionsEnabledRef.current) {
-              applyCaptionsState(ev.target, true);
-            }
+            applyCaptionsState(ev.target, captionsEnabledRef.current, true);
+          },
+          onApiChange: (ev) => {
+            if (!active) return;
+            const nowMs = Date.now();
+            if (nowMs - lastCaptionApiSyncAtRef.current < 350) return;
+            lastCaptionApiSyncAtRef.current = nowMs;
+            applyCaptionsState(ev.target, captionsEnabledRef.current, false);
           },
           onStateChange: (ev) => {
             if (!active) return;
@@ -370,10 +445,14 @@ export function YouTubeLearningPlayer({
                 }
                 lastSampleTimeRef.current = authorizedPosRef.current;
               } else {
+                if (cur > authorizedPosRef.current && cur - authorizedPosRef.current <= 4.5) {
+                  intervalsRef.current.push({ start: authorizedPosRef.current, end: cur });
+                  authorizedPosRef.current = cur;
+                }
                 lastSampleTimeRef.current = cur;
               }
 
-              // Refresh quality levels once playback actually begins
+              // Refresh quality levels & enforce 1.0x speed once playback actually begins
               try {
                 const levels = ev.target.getAvailableQualityLevels?.();
                 if (Array.isArray(levels) && levels.length > 0) {
@@ -381,39 +460,63 @@ export function YouTubeLearningPlayer({
                 }
                 const activeQ = ev.target.getPlaybackQuality?.();
                 if (activeQ) setSelectedQuality(activeQ);
-                const allowedRate = Math.min(playbackSpeedRef.current, maxPlaybackSpeedRef.current);
-                if (ev.target.getPlaybackRate?.() !== allowedRate) {
-                  ev.target.setPlaybackRate?.(allowedRate);
+                if (ev.target.getPlaybackRate?.() !== 1) {
+                  ev.target.setPlaybackRate?.(1);
                 }
               } catch {
                 // ignore
               }
 
-              if (captionsEnabledRef.current) {
-                applyCaptionsState(ev.target, true);
-              }
+              applyCaptionsState(ev.target, captionsEnabledRef.current, true);
             } else {
+              const prevSample = lastSampleTimeRef.current;
               setIsPlaying(false);
               lastSampleTimeRef.current = null;
+
               if (ev.data === endedState) {
-                const total = Math.max(1, Math.round(ev.target.getDuration() || durationRef.current || 1));
-                setCurrentTime(total);
-                onTimeUpdateRef.current?.(total);
+                const playerDur = Math.max(1, Math.round(ev.target.getDuration() || durationRef.current || 1));
+                const trackingDur = Math.max(1, durationRef.current || playerDur);
+                const completionEnd = Math.max(playerDur, trackingDur);
+                const nearEndThreshold = Math.max(0, Math.min(playerDur, trackingDur) - 6);
+                const segmentStart = prevSample ?? authorizedPosRef.current;
+
+                if (
+                  authorizedPosRef.current >= nearEndThreshold ||
+                  segmentStart >= nearEndThreshold
+                ) {
+                  if (completionEnd > segmentStart) {
+                    intervalsRef.current.push({ start: Math.max(0, segmentStart), end: completionEnd });
+                  }
+                  authorizedPosRef.current = completionEnd;
+                }
+
+                const sec = calculateWatchedSeconds(intervalsRef.current, trackingDur);
+                const pct = calculateWatchedPercentage(intervalsRef.current, trackingDur);
+                setWatchedSeconds(sec);
+                setWatchedPercent(pct);
+                setCurrentTime(playerDur);
+                onTimeUpdateRef.current?.(playerDur);
+                onProgressTickRef.current?.(trackingDur, sec, pct);
+
+                if (
+                  allowCompletionRef.current &&
+                  !isCompletedRef.current &&
+                  !autoCompleteAttemptedRef.current &&
+                  canCompleteLesson(pct, requiredWatchPercentRef.current)
+                ) {
+                  autoCompleteAttemptedRef.current = true;
+                  void submitLessonCompletion();
+                }
               }
             }
           },
           onPlaybackRateChange: (ev) => {
-            const maxAllowed = maxPlaybackSpeedRef.current;
-            if (ev.data > maxAllowed || ev.data < 1) {
-              const clamped = Math.max(1, Math.min(maxAllowed, ev.data));
-              setPlaybackSpeed(clamped);
+            if (ev.data !== 1) {
               try {
-                ev.target.setPlaybackRate?.(clamped);
+                ev.target.setPlaybackRate?.(1);
               } catch {
                 // ignore
               }
-            } else {
-              setPlaybackSpeed(ev.data);
             }
           },
           onPlaybackQualityChange: (ev) => {
@@ -442,6 +545,7 @@ export function YouTubeLearningPlayer({
 
         const state = p.getPlayerState();
         const total = Math.max(1, Math.round(p.getDuration() || durationRef.current || 1));
+        const trackingDur = Math.max(1, durationRef.current || total);
         setEffectiveDuration((prev) => (prev !== total ? total : prev));
 
         if (state === (window.YT?.PlayerState.PLAYING ?? 1)) {
@@ -464,8 +568,8 @@ export function YouTubeLearningPlayer({
           const prev = lastSampleTimeRef.current;
           if (prev !== null && current > prev && current - prev <= 2.5) {
             intervalsRef.current.push({ start: prev, end: current });
-            const sec = calculateWatchedSeconds(intervalsRef.current, total);
-            const pct = calculateWatchedPercentage(intervalsRef.current, total);
+            const sec = calculateWatchedSeconds(intervalsRef.current, trackingDur);
+            const pct = calculateWatchedPercentage(intervalsRef.current, trackingDur);
             setWatchedSeconds(sec);
             setWatchedPercent(pct);
 
@@ -490,7 +594,7 @@ export function YouTubeLearningPlayer({
       }
       playerRef.current = null;
     };
-  }, [applyCaptionsState, videoId]);
+  }, [applyCaptionsState, submitLessonCompletion, videoId]);
 
   const togglePlayPause = () => {
     const p = playerRef.current;
@@ -528,7 +632,14 @@ export function YouTubeLearningPlayer({
     const next = !captionsEnabled;
     captionsEnabledRef.current = next;
     setCaptionsEnabled(next);
-    applyCaptionsState(playerRef.current, next);
+    applyCaptionsState(playerRef.current, next, true);
+    if (!next) {
+      window.setTimeout(() => {
+        if (!captionsEnabledRef.current) {
+          applyCaptionsState(playerRef.current, false, true);
+        }
+      }, 150);
+    }
   };
 
   const handleSelectQuality = (q: string) => {
@@ -549,7 +660,7 @@ export function YouTubeLearningPlayer({
   const toggleFullscreen = () => {
     const target = wrapperRef.current;
     if (!target) return;
-    if (document.fullscreenElement) {
+    if (document.fullscreenElement === target) {
       void document.exitFullscreen?.();
     } else {
       void target.requestFullscreen?.();
@@ -559,19 +670,7 @@ export function YouTubeLearningPlayer({
   const thresholdMet = isCompleted || canCompleteLesson(watchedPercent, requiredWatchPercent);
   const timelinePct = Math.min(100, Math.max(0, (currentTime / Math.max(1, effectiveDuration)) * 100));
   const showControlsBar = !isPlaying || qualityMenuOpen || controlsVisible;
-
-  const handleCompleteClick = async () => {
-    if (!onCompleteLesson) return;
-    setError(null);
-    setSubmitting(true);
-    try {
-      await onCompleteLesson(intervalsRef.current);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to validate lesson completion');
-    } finally {
-      setSubmitting(false);
-    }
-  };
+  const displayDur = Math.max(1, durationSeconds || effectiveDuration);
 
   return (
     <div className="space-y-4">
@@ -703,35 +802,10 @@ export function YouTubeLearningPlayer({
                   {formatDuration(Math.floor(currentTime))} / {formatDuration(effectiveDuration)}
                 </span>
 
-                {maxPlaybackSpeed <= 1 ? (
-                  <span className="hidden md:inline-flex items-center gap-1 text-[11px] text-slate-300/90 whitespace-nowrap">
-                    <Lock className="w-3 h-3 text-slate-300" />
-                    <span>{t.learning.speedLockedNotice}</span>
-                  </span>
-                ) : (
-                  <select
-                    aria-label="Playback speed"
-                    value={playbackSpeed}
-                    onChange={(e) => {
-                      const nextSpeed = Math.min(maxPlaybackSpeed, Number(e.target.value));
-                      setPlaybackSpeed(nextSpeed);
-                      try {
-                        playerRef.current?.setPlaybackRate?.(nextSpeed);
-                      } catch {
-                        // ignore
-                      }
-                    }}
-                    className="h-7 px-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-mono text-white border border-white/15 focus:outline-none"
-                  >
-                    {[1, 1.25, 1.5, 2]
-                      .filter((spd) => spd <= maxPlaybackSpeed)
-                      .map((spd) => (
-                        <option key={spd} value={spd} className="bg-slate-900 text-white">
-                          {spd}x
-                        </option>
-                      ))}
-                  </select>
-                )}
+                <span className="hidden md:inline-flex items-center gap-1 text-[11px] text-slate-300/90 whitespace-nowrap">
+                  <Lock className="w-3 h-3 text-slate-300" />
+                  <span>{t.learning.speedLockedNotice}</span>
+                </span>
               </div>
 
               {/* Right: Subtitles Toggle + Quality Menu + Focus/Fullscreen */}
@@ -792,13 +866,21 @@ export function YouTubeLearningPlayer({
                     type="button"
                     onClick={onToggleFocusMode}
                     title={isFocusMode ? t.learning.exitFocusMode : t.learning.focusMode}
-                    className={`hidden sm:inline-flex h-8 px-2.5 rounded-lg text-xs font-semibold items-center gap-1 transition-colors whitespace-nowrap ${
+                    aria-pressed={isFocusMode}
+                    className={`inline-flex h-7 px-2 sm:h-8 sm:px-2.5 rounded-lg text-[11px] sm:text-xs font-semibold items-center gap-1 transition-colors whitespace-nowrap ${
                       isFocusMode
                         ? 'bg-blue-600 text-white'
                         : 'bg-white/10 hover:bg-white/20 text-slate-200'
                     }`}
                   >
-                    <span>{isFocusMode ? t.learning.exitFocusMode : t.learning.focusMode}</span>
+                    {isFocusMode ? (
+                      <Minimize2 className="w-3.5 h-3.5 shrink-0" />
+                    ) : (
+                      <Maximize2 className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    <span className="hidden sm:inline">
+                      {isFocusMode ? t.learning.exitFocusMode : t.learning.focusMode}
+                    </span>
                   </button>
                 )}
 
@@ -829,7 +911,7 @@ export function YouTubeLearningPlayer({
                 <span>{t.learning.watchProgressLabel}</span>
               </span>
               <span className="font-mono tabular-nums text-[11px] sm:text-xs text-slate-600 dark:text-slate-300">
-                {watchedPercent}% ({formatDuration(watchedSeconds)} / {formatDuration(effectiveDuration)}) ·{' '}
+                {watchedPercent}% ({formatDuration(watchedSeconds)} / {formatDuration(displayDur)}) ·{' '}
                 {t.learning.requiredToComplete}: {requiredWatchPercent}%
               </span>
             </div>
@@ -847,7 +929,7 @@ export function YouTubeLearningPlayer({
           <button
             type="button"
             disabled={!thresholdMet || isCompleted || submitting}
-            onClick={() => void handleCompleteClick()}
+            onClick={() => void submitLessonCompletion()}
             className={`w-full sm:w-auto h-10 px-4 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0 ${
               isCompleted
                 ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'

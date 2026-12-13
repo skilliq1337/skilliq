@@ -613,6 +613,8 @@ export const ar: TranslationDictionary = {
     viewPeerProfile: 'عرض المعلومات',
     directChatBadge: 'خاص',
     groupChatBadge: 'مجموعة',
+    newChatButton: 'محادثة جديدة',
+    selectPeerForChat: 'اختر طالبًا لبدء محادثة مباشرة معه',
     newGroupButton: 'إنشاء مجموعة',
     groupNameLabel: 'اسم المجموعة',
     groupDescLabel: 'الموضوع / هدف المجموعة (اختياري)',
@@ -880,8 +882,13 @@ export const ar: TranslationDictionary = {
     statusComingSoon: 'قريبًا',
     statusNotApplicable: '—',
     ctaLaunchWeb: 'فتح نسخة الويب',
+    ctaDownloadDesktop: 'تحميل الإصدار الأخير',
     ctaComingSoon: 'قريبًا',
-    comingSoonNoticeTitle: 'الإصدارات الأصلية قيد التجهيز',
+    stableLinksNote:
+      'روابط التحميل الدائمة تشير تلقائيًا إلى أحدث إصدار رسمي معتمد ولا تتغير مع صدور التحديثات الجديدة.',
+    verifyChecksumsLabel: 'SHA256SUMS.txt',
+    allReleasesLabel: 'صفحة الإصدارات',
+    comingSoonNoticeTitle: 'تطبيقات الهاتف قيد التجهيز',
     comingSoonNoticeBody:
       'حزم التثبيت المباشر لهذه المنصة غير متاحة للتحميل بعد. يمكنك البدء بالتعلم فورًا عبر متصفحك في SKILLIQ Web.',
     requirementsLabel: 'النظام المستهدف',
@@ -953,10 +960,11 @@ export const ar: TranslationDictionary = {
     whyEcosystemTitle: 'انضم إلى منظومة متنامية',
     whyEcosystemBody:
       'تواصل مع صناع المحتوى التعليمي على يوتيوب والطلاب ضمن مناهج واضحة.',
-    finalCtaTitle: 'ابدأ التعلّم على SKILLIQ Web الآن.',
+    finalCtaTitle: 'ابدأ التعلّم على SKILLIQ Web أو سطح المكتب الآن.',
     finalCtaSubtitle:
-      'جميع الدورات والمشاريع والملاحظات ونقاط XP والشهادات متاحة الآن عبر المتصفح ريثما تجهز حزم التثبيت الأصلية.',
+      'حمّل تطبيق سطح المكتب لـ Windows أو macOS أو Linux عبر روابط دائمة ومستقرة، أو ابدأ مباشرة عبر المتصفح.',
     finalCtaWebBtn: 'فتح SKILLIQ Web',
+    finalCtaDownloadBtn: 'تحميل تطبيق سطح المكتب',
     finalCtaBackBtn: 'العودة للصفحة الرئيسية',
   },
 };

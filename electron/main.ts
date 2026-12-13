@@ -1272,6 +1272,12 @@ function createMainWindow(): void {
   mainWindow.on('move', () => {
     if (mainWindow) scheduleSaveWindowBounds(mainWindow);
   });
+  mainWindow.on('enter-full-screen', () => {
+    sendToRenderer('desktop:fullscreen-changed', true);
+  });
+  mainWindow.on('leave-full-screen', () => {
+    sendToRenderer('desktop:fullscreen-changed', false);
+  });
   mainWindow.on('close', (event: unknown) => {
     if (mainWindow) flushWindowBounds(mainWindow);
     const action = resolveDesktopWindowCloseAction({

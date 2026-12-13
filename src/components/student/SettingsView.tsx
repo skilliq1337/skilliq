@@ -216,7 +216,7 @@ export function SettingsView({ onOpenProfile }: { onOpenProfile?: () => void }) 
   // Focus & App preferences
   const [studyPreferences, setStudyPreferences] = useState<UserStudyPreferences>({
     dailyGoalMinutes: profile?.studyPreferences?.dailyGoalMinutes ?? 30,
-    autoFullscreenOnFocus: profile?.studyPreferences?.autoFullscreenOnFocus ?? false,
+    autoFullscreenOnFocus: profile?.studyPreferences?.autoFullscreenOnFocus ?? true,
     defaultPlaybackSpeed: profile?.studyPreferences?.defaultPlaybackSpeed ?? 1,
     contentLanguages: normalizeContentLanguages(profile?.studyPreferences?.contentLanguages),
   });
@@ -364,7 +364,7 @@ export function SettingsView({ onOpenProfile }: { onOpenProfile?: () => void }) 
     };
     const initStudy: UserStudyPreferences = {
       dailyGoalMinutes: profile.studyPreferences?.dailyGoalMinutes ?? 30,
-      autoFullscreenOnFocus: profile.studyPreferences?.autoFullscreenOnFocus ?? false,
+      autoFullscreenOnFocus: profile.studyPreferences?.autoFullscreenOnFocus ?? true,
       defaultPlaybackSpeed: profile.studyPreferences?.defaultPlaybackSpeed ?? 1,
       contentLanguages: normalizeContentLanguages(profile.studyPreferences?.contentLanguages),
     };

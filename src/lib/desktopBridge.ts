@@ -110,6 +110,43 @@ export async function toggleDesktopFullscreen(): Promise<boolean> {
   return false;
 }
 
+export async function enterDesktopFullscreen(): Promise<boolean> {
+  if (window.skilliqDesktop) {
+    const info = await window.skilliqDesktop.getInfo();
+    if (!info.isFullScreen) {
+      return window.skilliqDesktop.toggleFullscreen();
+    }
+    return true;
+  }
+  if (!document.fullscreenElement) {
+    try {
+      await document.documentElement.requestFullscreen?.();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
+export async function exitDesktopFullscreen(): Promise<boolean> {
+  if (window.skilliqDesktop) {
+    const info = await window.skilliqDesktop.getInfo();
+    if (info.isFullScreen) {
+      await window.skilliqDesktop.toggleFullscreen();
+    }
+    return false;
+  }
+  if (document.fullscreenElement) {
+    try {
+      await document.exitFullscreen?.();
+    } catch {
+      // ignore fullscreen exit error
+    }
+  }
+  return false;
+}
+
 export async function closeDesktopWindow(): Promise<void> {
   if (window.skilliqDesktop) {
     await window.skilliqDesktop.close();
@@ -209,4 +246,20 @@ export function subscribeDesktopUpdateStatus(
     return window.skilliqDesktop.onUpdateStatus(callback);
   }
   return () => {};
+}
+
+export function onDesktopFullscreenChange(
+  callback: (isFullScreen: boolean) => void
+): () => void {
+  const unsubElectron = window.skilliqDesktop?.onFullscreenChange?.(callback);
+  const handleBrowserFs = () => {
+    if (!window.skilliqDesktop) {
+      callback(Boolean(document.fullscreenElement));
+    }
+  };
+  document.addEventListener('fullscreenchange', handleBrowserFs);
+  return () => {
+    unsubElectron?.();
+    document.removeEventListener('fullscreenchange', handleBrowserFs);
+  };
 }

@@ -335,6 +335,10 @@ async function resolveCallerRole(decoded: DecodedIdToken): Promise<'admin' | 'pa
   if (!adminDb) {
     return 'student';
   }
+  const fsHealth = await probeFirestoreHealth();
+  if (fsHealth.state !== 'ready') {
+    return 'student';
+  }
   try {
     const roleSnap = await adminDb.collection('roles').doc(decoded.uid).get();
     const roleVal = roleSnap.data()?.role;
@@ -1505,11 +1509,10 @@ export async function createBackendApp(
 
       // Attempt authoritative Admin SDK persistence (requires Firestore Admin / roles/datastore.user)
       let persistedByServer = false;
-      try {
-        if (!adminDb) {
-          throw new Error('FIRESTORE_UNAVAILABLE');
-        }
-        const progressRef = adminDb.collection('lessonProgress').doc(`${uid}_${lessonId}`);
+      const fsHealth = await probeFirestoreHealth();
+      if (adminDb && fsHealth.state === 'ready') {
+        try {
+          const progressRef = adminDb.collection('lessonProgress').doc(`${uid}_${lessonId}`);
         await progressRef.set(
           {
             id: `${uid}_${lessonId}`,
@@ -1615,13 +1618,14 @@ export async function createBackendApp(
             { merge: true }
           );
         }
-        persistedByServer = true;
-      } catch (err) {
-        console.error(
-          '[complete-lesson] Firestore Admin persistence failed:',
-          err instanceof Error ? err.message : 'unknown error'
-        );
-        persistedByServer = false;
+          persistedByServer = true;
+        } catch (err) {
+          console.error(
+            '[complete-lesson] Firestore Admin persistence failed:',
+            err instanceof Error ? err.message : 'unknown error'
+          );
+          persistedByServer = false;
+        }
       }
 
       res.json({
@@ -1710,38 +1714,38 @@ export async function createBackendApp(
       };
 
       let persistedByServer = false;
-      try {
-        if (!adminDb) {
-          throw new Error('FIRESTORE_UNAVAILABLE');
+      const fsHealth = await probeFirestoreHealth();
+      if (adminDb && fsHealth.state === 'ready') {
+        try {
+          const db = adminDb;
+          const ref = db.collection('lessonProgress').doc(docId);
+          await db.runTransaction(async (tx) => {
+            const snap = await tx.get(ref);
+            if (!snap.exists) {
+              tx.set(ref, normalizedProgress);
+            } else {
+              const prev = snap.data() as Record<string, unknown>;
+              tx.set(
+                ref,
+                {
+                  id: docId,
+                  userId: uid,
+                  courseId,
+                  lessonId,
+                  lastPositionSeconds,
+                  watchedSeconds: Math.max(Number(prev.watchedSeconds) || 0, watchedSeconds),
+                  watchedPercent: Math.max(Number(prev.watchedPercent) || 0, watchedPercent),
+                  completed: Boolean(prev.completed),
+                  updatedAt,
+                },
+                { merge: true }
+              );
+            }
+          });
+          persistedByServer = true;
+        } catch {
+          persistedByServer = false;
         }
-        const db = adminDb;
-        const ref = db.collection('lessonProgress').doc(docId);
-        await db.runTransaction(async (tx) => {
-          const snap = await tx.get(ref);
-          if (!snap.exists) {
-            tx.set(ref, normalizedProgress);
-          } else {
-            const prev = snap.data() as Record<string, unknown>;
-            tx.set(
-              ref,
-              {
-                id: docId,
-                userId: uid,
-                courseId,
-                lessonId,
-                lastPositionSeconds,
-                watchedSeconds: Math.max(Number(prev.watchedSeconds) || 0, watchedSeconds),
-                watchedPercent: Math.max(Number(prev.watchedPercent) || 0, watchedPercent),
-                completed: Boolean(prev.completed),
-                updatedAt,
-              },
-              { merge: true }
-            );
-          }
-        });
-        persistedByServer = true;
-      } catch {
-        persistedByServer = false;
       }
 
       res.json({
@@ -1824,18 +1828,18 @@ export async function createBackendApp(
       };
 
       let persistedByServer = false;
-      try {
-        if (!adminDb) {
-          throw new Error('FIRESTORE_UNAVAILABLE');
+      const fsHealth = await probeFirestoreHealth();
+      if (adminDb && fsHealth.state === 'ready') {
+        try {
+          await adminDb.collection('certificates').doc(certificateId).set(certificate, { merge: true });
+          persistedByServer = true;
+        } catch (err) {
+          console.error(
+            '[ensure-course-certificate] Firestore Admin persistence failed:',
+            err instanceof Error ? err.message : 'unknown error'
+          );
+          persistedByServer = false;
         }
-        await adminDb.collection('certificates').doc(certificateId).set(certificate, { merge: true });
-        persistedByServer = true;
-      } catch (err) {
-        console.error(
-          '[ensure-course-certificate] Firestore Admin persistence failed:',
-          err instanceof Error ? err.message : 'unknown error'
-        );
-        persistedByServer = false;
       }
 
       res.json({ verified: true, persistedByServer, certificate });

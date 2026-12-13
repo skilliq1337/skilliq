@@ -613,6 +613,8 @@ export const es: TranslationDictionary = {
     viewPeerProfile: 'Ver info',
     directChatBadge: 'Directo',
     groupChatBadge: 'Grupo',
+    newChatButton: 'Nuevo chat',
+    selectPeerForChat: 'Selecciona un estudiante para iniciar una conversación directa',
     newGroupButton: 'Nuevo grupo',
     groupNameLabel: 'Nombre del grupo',
     groupDescLabel: 'Tema u objetivo (opcional)',
@@ -880,8 +882,13 @@ export const es: TranslationDictionary = {
     statusComingSoon: 'Próximamente',
     statusNotApplicable: '—',
     ctaLaunchWeb: 'Abrir App Web',
+    ctaDownloadDesktop: 'Descargar',
     ctaComingSoon: 'Próximamente',
-    comingSoonNoticeTitle: 'Compilaciones nativas en preparación',
+    stableLinksNote:
+      'Estos enlaces permanentes apuntan automáticamente a la última versión verificada en cada actualización.',
+    verifyChecksumsLabel: 'SHA256SUMS.txt',
+    allReleasesLabel: 'GitHub Releases',
+    comingSoonNoticeTitle: 'Aplicaciones móviles en preparación',
     comingSoonNoticeBody:
       'Los instaladores nativos para esta plataforma aún están en preparación. Puedes estudiar ahora mismo en SKILLIQ Web.',
     requirementsLabel: 'Plataforma Objetivo',
@@ -953,10 +960,11 @@ export const es: TranslationDictionary = {
     whyEcosystemTitle: 'Accede a un ecosistema creciente',
     whyEcosystemBody:
       'Conecta con educadores de YouTube verificados, comunidad y planes de estudio guiados.',
-    finalCtaTitle: 'Empieza a aprender en SKILLIQ Web hoy mismo.',
+    finalCtaTitle: 'Empieza a aprender en SKILLIQ Web o Escritorio hoy mismo.',
     finalCtaSubtitle:
-      'Todos los cursos, proyectos, notas, XP y certificados funcionan ahora en tu navegador mientras preparamos los instaladores nativos.',
+      'Descarga la aplicación nativa para Windows, macOS o Linux mediante enlaces permanentes, o ábrela al instante en tu navegador.',
     finalCtaWebBtn: 'Abrir SKILLIQ Web',
+    finalCtaDownloadBtn: 'Descargar App de Escritorio',
     finalCtaBackBtn: 'Explorar Inicio',
   },
 };

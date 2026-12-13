@@ -79,6 +79,10 @@ export function CommunityView({
   const [sendingMsg, setSendingMsg] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
 
+  // New Direct Chat Modal state
+  const [newDirectChatOpen, setNewDirectChatOpen] = useState(false);
+  const [directChatQuery, setDirectChatQuery] = useState('');
+
   // New Group Modal state
   const [newGroupOpen, setNewGroupOpen] = useState(false);
   const [groupName, setGroupName] = useState('');
@@ -269,6 +273,19 @@ export function CommunityView({
           >
             <Sliders className="w-3.5 h-3.5" />
             <span>{t.settingsExt.tabPrivacy}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setChatError(null);
+              setDirectChatQuery('');
+              setNewDirectChatOpen(true);
+            }}
+            className="h-9 px-3.5 rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 hover:bg-blue-100 dark:hover:bg-blue-950/70 text-blue-700 dark:text-blue-300 text-xs font-semibold inline-flex items-center gap-1.5"
+          >
+            <MessageCircle className="w-3.5 h-3.5" />
+            <span>{t.community.newChatButton}</span>
           </button>
 
           <button
@@ -537,21 +554,48 @@ export function CommunityView({
           >
             <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
               <span className="font-display font-bold text-sm">{t.community.chatsTab}</span>
-              <button
-                type="button"
-                onClick={() => setNewGroupOpen(true)}
-                className="h-7 px-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold inline-flex items-center gap-1"
-              >
-                <Plus className="w-3 h-3" />
-                <span>{t.community.newGroupButton}</span>
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setChatError(null);
+                    setDirectChatQuery('');
+                    setNewDirectChatOpen(true);
+                  }}
+                  className="h-7 px-2.5 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 hover:bg-blue-100 dark:hover:bg-blue-950/70 text-blue-700 dark:text-blue-300 text-[11px] font-semibold inline-flex items-center gap-1"
+                >
+                  <MessageCircle className="w-3 h-3" />
+                  <span>{t.community.newChatButton}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNewGroupOpen(true)}
+                  className="h-7 px-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold inline-flex items-center gap-1"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>{t.community.newGroupButton}</span>
+                </button>
+              </div>
             </div>
 
             <div className="flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
               {chatRooms.length === 0 ? (
-                <div className="p-8 text-center space-y-2 text-xs text-slate-500">
+                <div className="p-8 text-center space-y-3 text-xs text-slate-500">
                   <MessageSquare className="w-7 h-7 mx-auto text-slate-300 dark:text-slate-600" />
                   <p>{t.community.noRoomsYet}</p>
+                  <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDirectChatQuery('');
+                        setNewDirectChatOpen(true);
+                      }}
+                      className="h-8 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold inline-flex items-center gap-1"
+                    >
+                      <MessageCircle className="w-3 h-3" />
+                      <span>{t.community.newChatButton}</span>
+                    </button>
+                  </div>
                 </div>
               ) : (
                 chatRooms.map((room) => {
@@ -613,6 +657,27 @@ export function CommunityView({
               <div className="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-3 text-slate-500">
                 <MessageSquare className="w-9 h-9 text-slate-300 dark:text-slate-700" />
                 <p className="text-sm">{t.community.selectConversationHint}</p>
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDirectChatQuery('');
+                      setNewDirectChatOpen(true);
+                    }}
+                    className="h-9 px-3.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5" />
+                    <span>{t.community.newChatButton}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setNewGroupOpen(true)}
+                    className="h-9 px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-200"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>{t.community.newGroupButton}</span>
+                  </button>
+                </div>
               </div>
             ) : (
               <>
@@ -790,6 +855,117 @@ export function CommunityView({
                 )
               }
             />
+          </div>
+        </div>
+      )}
+
+      {/* Start Direct Chat Modal */}
+      {newDirectChatOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
+          onClick={() => setNewDirectChatOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            onClick={(e) => e.stopPropagation()}
+            className="max-w-lg w-full max-h-[90dvh] overflow-y-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 sm:p-6 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h3 className="font-display font-bold text-base">{t.community.newChatButton}</h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {t.community.selectPeerForChat}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setNewDirectChatOpen(false)}
+                aria-label={t.common.close}
+                className="w-8 h-8 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center justify-center"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="relative">
+              <Search className="w-4 h-4 text-slate-400 absolute top-1/2 -translate-y-1/2 start-3" />
+              <input
+                type="text"
+                value={directChatQuery}
+                onChange={(e) => setDirectChatQuery(e.target.value)}
+                placeholder={t.community.searchLearnersPlaceholder}
+                className="w-full h-10 ps-9 pe-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs sm:text-sm"
+              />
+            </div>
+
+            <div className="max-h-64 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl">
+              {otherPeers
+                .filter((peer) => {
+                  const q = directChatQuery.trim().toLowerCase();
+                  if (!q) return true;
+                  const hay = [
+                    peer.fullName,
+                    peer.privacy?.username,
+                    formatPublicHandle(peer.privacy?.username, peer.fullName, peer.uid),
+                    peer.bio,
+                  ]
+                    .filter(Boolean)
+                    .join(' ')
+                    .toLowerCase();
+                  return hay.includes(q);
+                })
+                .map((peer) => {
+                  const canDm = peer.privacy.allowDirectMessages;
+                  const safeName = sanitizePublicDisplayName(peer.fullName);
+                  const handle = formatPublicHandle(peer.privacy?.username, safeName, peer.uid);
+                  return (
+                    <div
+                      key={peer.uid}
+                      className="flex items-center justify-between gap-3 px-3.5 py-2.5"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-xs font-bold overflow-hidden shrink-0">
+                          {peer.avatarUrl ? (
+                            <img
+                              src={peer.avatarUrl}
+                              alt={safeName}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <span>{safeName.charAt(0).toUpperCase()}</span>
+                          )}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold truncate">{safeName}</p>
+                          <p className="font-mono text-[11px] text-slate-400 truncate">{handle}</p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={!canDm}
+                        title={!canDm ? t.community.dmDisabledNotice : t.community.messagePeer}
+                        onClick={() => {
+                          setNewDirectChatOpen(false);
+                          void handleMessagePeer(peer);
+                        }}
+                        className={`h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors ${
+                          canDm
+                            ? 'bg-blue-600 hover:bg-blue-700 text-white'
+                            : 'bg-slate-100 dark:bg-slate-800 text-slate-400 cursor-not-allowed'
+                        }`}
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" />
+                        <span>{canDm ? t.community.messagePeer : t.community.hiddenByLearner}</span>
+                      </button>
+                    </div>
+                  );
+                })}
+              {otherPeers.length === 0 && (
+                <p className="p-4 text-xs text-slate-400 text-center">{t.common.noResults}</p>
+              )}
+            </div>
           </div>
         </div>
       )}

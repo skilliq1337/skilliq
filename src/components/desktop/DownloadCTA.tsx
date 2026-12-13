@@ -5,6 +5,7 @@ import {
   Award,
   BarChart3,
   Compass,
+  Download,
   Globe,
   Layers,
   Laptop,
@@ -20,9 +21,14 @@ import {
 interface DownloadCTAProps {
   onLaunchWeb: () => void;
   onExploreHome: () => void;
+  onScrollToDownloads?: () => void;
 }
 
-export function DownloadCTA({ onLaunchWeb, onExploreHome }: DownloadCTAProps) {
+export function DownloadCTA({
+  onLaunchWeb,
+  onExploreHome,
+  onScrollToDownloads,
+}: DownloadCTAProps) {
   const { t } = useI18n();
   const prefersReducedMotion = useReducedMotion();
 
@@ -148,8 +154,23 @@ export function DownloadCTA({ onLaunchWeb, onExploreHome }: DownloadCTAProps) {
           <div className="flex flex-wrap items-center gap-3 shrink-0">
             <button
               type="button"
-              onClick={onLaunchWeb}
+              onClick={() => {
+                if (onScrollToDownloads) {
+                  onScrollToDownloads();
+                } else {
+                  document.getElementById('platforms-grid')?.scrollIntoView({ behavior: 'smooth' });
+                }
+              }}
               className="min-h-[46px] px-6 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-sm font-semibold inline-flex items-center gap-2 shadow-lg shadow-blue-950/40 transition-colors whitespace-nowrap"
+            >
+              <Download aria-hidden="true" className="w-4 h-4 shrink-0" />
+              <span>{t.desktopLanding.finalCtaDownloadBtn}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onLaunchWeb}
+              className="min-h-[46px] px-5 rounded-xl border border-white/20 bg-white/[0.1] hover:bg-white/[0.16] text-white text-sm font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap"
             >
               <Globe aria-hidden="true" className="w-4 h-4 shrink-0" />
               <span>{t.desktopLanding.finalCtaWebBtn}</span>

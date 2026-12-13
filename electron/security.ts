@@ -280,7 +280,7 @@ export function buildDesktopCsp(
     `script-src ${scriptSrc}`,
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     "font-src 'self' https://fonts.gstatic.com data:",
-    "img-src 'self' data: blob: https://i.ytimg.com https://yt3.ggpht.com https://lh3.googleusercontent.com https://*.googleusercontent.com",
+    "img-src 'self' data: blob: https:",
     `frame-src ${frameSources.join(' ')}`,
     `connect-src ${connectSources.join(' ')}`,
     "object-src 'none'",

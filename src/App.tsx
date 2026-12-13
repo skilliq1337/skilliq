@@ -311,7 +311,7 @@ function SkillIqShell() {
             firebaseUser && !isPublicInfoRoute(route) ? () => setSearchOpen(true) : undefined
           }
           onSelectTaxonomyCategory={handleSelectTaxonomyCategory}
-          showDesktopControls={isElectronEnvironment() && !isPublicInfoRoute(route)}
+          showDesktopControls={isElectronEnvironment()}
         />
 
         <main

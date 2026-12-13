@@ -58,10 +58,11 @@ describe('Electron Security Policy & Bounds Guard', () => {
     expect(compactScreen.y).toBe(0);
   });
 
-  it('enforces object-src none, frame-ancestors none, and strict frame-src in CSP', () => {
+  it('enforces object-src none, frame-ancestors none, strict frame-src, and HTTPS img-src in CSP', () => {
     const csp = buildDesktopCsp(false, 'https://api.skilliq1337.online');
     expect(csp).toContain("object-src 'none'");
     expect(csp).toContain("frame-ancestors 'none'");
+    expect(csp).toContain("img-src 'self' data: blob: https:");
     expect(csp).toContain('https://www.youtube.com');
     expect(csp).toContain('https://api.skilliq1337.online');
   });

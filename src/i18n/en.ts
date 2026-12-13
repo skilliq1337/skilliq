@@ -612,6 +612,8 @@ export const en: TranslationDictionary = {
     viewPeerProfile: 'Inspect Info',
     directChatBadge: 'Direct',
     groupChatBadge: 'Group',
+    newChatButton: 'New Chat',
+    selectPeerForChat: 'Select a learner to start a direct conversation',
     newGroupButton: 'New Group Chat',
     groupNameLabel: 'Group Name',
     groupDescLabel: 'Topic / Study Goal (optional)',
@@ -879,8 +881,13 @@ export const en: TranslationDictionary = {
     statusComingSoon: 'Coming Soon',
     statusNotApplicable: '—',
     ctaLaunchWeb: 'Open Web App',
+    ctaDownloadDesktop: 'Download Latest',
     ctaComingSoon: 'Coming Soon',
-    comingSoonNoticeTitle: 'Native builds are on the way',
+    stableLinksNote:
+      'Permanent download links always point to the latest verified release automatically across version updates.',
+    verifyChecksumsLabel: 'SHA256SUMS.txt',
+    allReleasesLabel: 'GitHub Releases',
+    comingSoonNoticeTitle: 'Mobile builds are on the way',
     comingSoonNoticeBody:
       'Direct installers for this platform are currently in preparation. You can learn immediately in your browser via SKILLIQ Web.',
     requirementsLabel: 'Target Platform',
@@ -916,7 +923,7 @@ export const en: TranslationDictionary = {
     iosBullet3: 'iOS application planned.',
     comparisonTitle: 'One Account. Your Entire Learning Journey.',
     comparisonSubtitle:
-      'Honest capability coverage across our live Web experience and upcoming native desktop and mobile apps.',
+      'Honest capability coverage across our live Web experience, native Desktop apps, and upcoming mobile apps.',
     comparisonFeatureHeader: 'Platform Capability',
     capCourses: 'Access to Courses, Projects & MasterClasses',
     capProgressSync: 'Learning progress synchronization',
@@ -933,7 +940,7 @@ export const en: TranslationDictionary = {
       'Built around real sequential courses, timestamped study notes, and verified completion.',
     whyMultiDeviceTitle: 'Learn across multiple devices',
     whyMultiDeviceBody:
-      'Use one SKILLIQ account seamlessly across desktop browsers, tablets, and mobile screens.',
+      'Use one SKILLIQ account seamlessly across desktop apps, web browsers, and mobile screens.',
     whyContinueTitle: 'Continue your learning journey',
     whyContinueBody:
       'Resume right where you left off in every sequential course, project, or masterclass.',
@@ -952,10 +959,11 @@ export const en: TranslationDictionary = {
     whyEcosystemTitle: 'Access a growing learning ecosystem',
     whyEcosystemBody:
       'Connect with original YouTube educators, peer discussions, and structured curricula.',
-    finalCtaTitle: 'Start learning on SKILLIQ Web right now.',
+    finalCtaTitle: 'Start learning on SKILLIQ Web or Desktop right now.',
     finalCtaSubtitle:
-      'All courses, projects, notes, XP, and certificates are live in your browser today while native installers finish testing.',
+      'Download the native Windows, macOS, or Linux app via permanent release links, or launch instantly in your browser.',
     finalCtaWebBtn: 'Launch SKILLIQ Web',
+    finalCtaDownloadBtn: 'Download Desktop App',
     finalCtaBackBtn: 'Explore Public Home',
   },
 };

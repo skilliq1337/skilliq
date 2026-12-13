@@ -69,6 +69,15 @@ const api: DesktopBridgeAPI = {
     ipcRenderer.on('desktop:update-status', handler);
     return () => ipcRenderer.removeListener('desktop:update-status', handler);
   },
+  onFullscreenChange: (callback) => {
+    const handler = (_event: unknown, isFullScreen: unknown) => {
+      if (typeof isFullScreen === 'boolean') {
+        callback(isFullScreen);
+      }
+    };
+    ipcRenderer.on('desktop:fullscreen-changed', handler);
+    return () => ipcRenderer.removeListener('desktop:fullscreen-changed', handler);
+  },
 };
 
 contextBridge.exposeInMainWorld('skilliqDesktop', api);
