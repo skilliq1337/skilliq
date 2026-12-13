@@ -2,12 +2,20 @@ name: Release — Cross-Platform Desktop Installers
 
 on:
   push:
+    branches:
+      - main
+      - master
     tags:
       - 'v*.*.*'
   workflow_dispatch:
     inputs:
+      publish_release:
+        description: 'Publish GitHub Release and update stable download links after build succeeds'
+        required: true
+        type: boolean
+        default: true
       allow_unsigned:
-        description: 'Force unsigned manual test build even if signing secrets exist (tag releases sign automatically when secrets are set, or build unsigned otherwise)'
+        description: 'Force unsigned manual test build even if signing secrets exist (push releases sign automatically when secrets are set, or build unsigned otherwise)'
         required: true
         type: boolean
         default: true
@@ -38,7 +46,7 @@ on:
           - macos-15-intel
 
 concurrency:
-  group: desktop-release-${{ github.ref }}
+  group: desktop-release
   cancel-in-progress: false
 
 permissions:
@@ -50,6 +58,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
+      release_tag: ${{ steps.version.outputs.release_tag }}
       channel: ${{ steps.version.outputs.channel }}
       alias_channel: ${{ steps.version.outputs.alias_channel }}
       is_prerelease: ${{ steps.version.outputs.is_prerelease }}
@@ -86,6 +95,7 @@ jobs:
           fi
           echo "$OUT"
           VERSION="$(node -e 'const d = JSON.parse(process.argv[1]); console.log(d.version)' "$OUT")"
+          RELEASE_TAG="$(node -e 'const d = JSON.parse(process.argv[1]); console.log(d.gitTag)' "$OUT")"
           CHANNEL="$(node -e 'const d = JSON.parse(process.argv[1]); console.log(d.channel)' "$OUT")"
           IS_PRE="$(node -e 'const d = JSON.parse(process.argv[1]); console.log(String(d.isPrerelease))' "$OUT")"
           if [ "$REQUESTED_ALIAS" = "auto" ]; then
@@ -102,6 +112,7 @@ jobs:
             exit 1
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "release_tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
           echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
           echo "alias_channel=$ALIAS_CHANNEL" >> "$GITHUB_OUTPUT"
           echo "is_prerelease=$IS_PRE" >> "$GITHUB_OUTPUT"
@@ -129,46 +140,48 @@ jobs:
         run: |
           FAILED=0
 
-          if [ "$IS_TAG_RELEASE" = "true" ]; then
-            if [ -z "$VITE_API_BASE_URL" ]; then
+          if [ -z "$VITE_API_BASE_URL" ]; then
+            if [ "$IS_TAG_RELEASE" = "true" ]; then
               echo "::error::Missing repository variable VITE_API_BASE_URL (must be the public HTTPS URL of the deployed Express API backend; lesson completion, XP, certificates, progress sync, and YouTube API v3 require it)."
               FAILED=1
             else
-              case "$VITE_API_BASE_URL" in
-                https://localhost*|https://127.*|https://0.0.0.0*|https://10.*|https://192.168.*|https://*.local*|https://*.internal*)
-                  echo "::error::VITE_API_BASE_URL cannot point to loopback, private, or internal hosts."
-                  FAILED=1
-                  ;;
-                https://*) ;;
-                *)
-                  echo "::error::VITE_API_BASE_URL must use https:// in production desktop releases."
-                  FAILED=1
-                  ;;
-              esac
+              echo "::warning::VITE_API_BASE_URL is unset; packaged desktop builds will require VITE_API_BASE_URL to enable backend API sync."
             fi
+          else
+            case "$VITE_API_BASE_URL" in
+              https://localhost*|https://127.*|https://0.0.0.0*|https://10.*|https://192.168.*|https://*.local*|https://*.internal*)
+                echo "::error::VITE_API_BASE_URL cannot point to loopback, private, or internal hosts."
+                FAILED=1
+                ;;
+              https://*) ;;
+              *)
+                echo "::error::VITE_API_BASE_URL must use https:// in production desktop releases."
+                FAILED=1
+                ;;
+            esac
+          fi
 
-            if [ -z "$VITE_PUBLIC_APP_URL" ]; then
-              echo "::notice::VITE_PUBLIC_APP_URL is unset (Web App not publicly deployed yet). External certificate verification URL sharing will be disabled in this desktop build."
-            else
-              case "$VITE_PUBLIC_APP_URL" in
-                https://localhost*|https://127.*|https://0.0.0.0*|https://10.*|https://192.168.*|https://*.local*|https://*.internal*)
-                  echo "::error::VITE_PUBLIC_APP_URL cannot point to loopback, private, or internal hosts."
-                  FAILED=1
-                  ;;
-                https://*) ;;
-                *)
-                  echo "::error::VITE_PUBLIC_APP_URL must use https:// when configured."
-                  FAILED=1
-                  ;;
-              esac
-            fi
+          if [ -z "$VITE_PUBLIC_APP_URL" ]; then
+            echo "::notice::VITE_PUBLIC_APP_URL is unset (Web App not publicly deployed yet). External certificate verification URL sharing will be disabled in this desktop build."
+          else
+            case "$VITE_PUBLIC_APP_URL" in
+              https://localhost*|https://127.*|https://0.0.0.0*|https://10.*|https://192.168.*|https://*.local*|https://*.internal*)
+                echo "::error::VITE_PUBLIC_APP_URL cannot point to loopback, private, or internal hosts."
+                FAILED=1
+                ;;
+              https://*) ;;
+              *)
+                echo "::error::VITE_PUBLIC_APP_URL must use https:// when configured."
+                FAILED=1
+                ;;
+            esac
+          fi
 
-            if [ -z "$VITE_GOOGLE_OAUTH_CLIENT_ID" ]; then
-              echo "::notice::VITE_GOOGLE_OAUTH_CLIENT_ID is unset. Desktop Google Sign-In will be disabled while Firebase Email/Password sign-in remains active."
-            elif ! printf '%s' "$VITE_GOOGLE_OAUTH_CLIENT_ID" | grep -Eq '^[0-9]+-[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com$'; then
-              echo "::error::Repository variable VITE_GOOGLE_OAUTH_CLIENT_ID must be a valid Google OAuth Client ID (*.apps.googleusercontent.com) when configured."
-              FAILED=1
-            fi
+          if [ -z "$VITE_GOOGLE_OAUTH_CLIENT_ID" ]; then
+            echo "::notice::VITE_GOOGLE_OAUTH_CLIENT_ID is unset. Desktop Google Sign-In will be disabled while Firebase Email/Password sign-in remains active."
+          elif ! printf '%s' "$VITE_GOOGLE_OAUTH_CLIENT_ID" | grep -Eq '^[0-9]+-[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com$'; then
+            echo "::error::Repository variable VITE_GOOGLE_OAUTH_CLIENT_ID must be a valid Google OAuth Client ID (*.apps.googleusercontent.com) when configured."
+            FAILED=1
           fi
 
           WIN_SIGNED="false"
@@ -504,7 +517,7 @@ jobs:
             done
           fi
           rm -f release/builder-debug.yml release/builder-effective-config.yaml
-          node scripts/release-tools.mjs generate-manifest --dir release --version "$VERSION" --channel "$CHANNEL" --tag "${{ github.ref_name }}" --commit "${{ github.sha }}"
+          node scripts/release-tools.mjs generate-manifest --dir release --version "$VERSION" --channel "$CHANNEL" --tag "${{ needs.verify.outputs.release_tag }}" --commit "${{ github.sha }}"
           node scripts/release-tools.mjs verify-checksums --dir release
 
       - name: Upload platform installers, checksums & updater metadata
@@ -528,7 +541,7 @@ jobs:
   publish-release:
     name: Publish Atomic GitHub Release
     needs: [verify, build]
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' || inputs.publish_release != false
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -555,7 +568,7 @@ jobs:
             --dir collected-installers \
             --version "${{ needs.verify.outputs.version }}" \
             --channel "${{ needs.verify.outputs.channel }}" \
-            --tag "${{ github.ref_name }}" \
+            --tag "${{ needs.verify.outputs.release_tag }}" \
             --commit "${{ github.sha }}"
           node scripts/release-tools.mjs verify-checksums --dir collected-installers --require-all-platforms true --platforms "${{ needs.verify.outputs.platforms }}"
 
@@ -581,7 +594,7 @@ jobs:
             --dir collected-installers \
             --channel "${{ needs.verify.outputs.alias_channel }}" \
             --version "${{ needs.verify.outputs.version }}" \
-            --tag "${{ github.ref_name }}" \
+            --tag "${{ needs.verify.outputs.release_tag }}" \
             --repo "${{ github.repository }}" \
             --platforms "${{ needs.verify.outputs.platforms }}"
 
@@ -615,7 +628,8 @@ jobs:
       - name: Create or update draft GitHub Release and publish atomically
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG_NAME: ${{ github.ref_name }}
+          TAG_NAME: ${{ needs.verify.outputs.release_tag }}
+          TARGET_COMMIT: ${{ github.sha }}
           IS_PRERELEASE: ${{ needs.verify.outputs.is_prerelease }}
           WIN_SIGNED: ${{ needs.verify.outputs.win_signed }}
           MAC_SIGNED: ${{ needs.verify.outputs.mac_signed }}
@@ -627,8 +641,14 @@ jobs:
             PRERELEASE_FLAG="--prerelease"
             LATEST_FLAG="--latest=false"
           fi
+          if [ "${{ github.ref }}" != "refs/tags/${TAG_NAME}" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -f "$TAG_NAME" "$TARGET_COMMIT"
+            git push origin "refs/tags/${TAG_NAME}" --force
+          fi
           if ! gh release view "$TAG_NAME" >/dev/null 2>&1; then
-            gh release create "$TAG_NAME" --draft $PRERELEASE_FLAG --verify-tag --title "SKILLIQ Desktop $TAG_NAME" --generate-notes
+            gh release create "$TAG_NAME" --draft $PRERELEASE_FLAG --target "$TARGET_COMMIT" --title "SKILLIQ Desktop $TAG_NAME" --generate-notes
           fi
           gh release upload "$TAG_NAME" collected-installers/* --clobber
           if [ "$WIN_SIGNED" != "true" ] || [ "$MAC_SIGNED" != "true" ]; then
@@ -656,12 +676,12 @@ jobs:
               gh release edit "$TAG_NAME" --notes-file "$NOTES_HEADER_FILE"
             fi
           fi
-          gh release edit "$TAG_NAME" --draft=false $LATEST_FLAG
+          gh release edit "$TAG_NAME" --draft=false --target "$TARGET_COMMIT" $PRERELEASE_FLAG $LATEST_FLAG
 
       - name: Atomically update rolling channel alias pointer (preserving historical releases)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG_NAME: ${{ github.ref_name }}
+          TAG_NAME: ${{ needs.verify.outputs.release_tag }}
           ALIAS_CHANNEL: ${{ needs.verify.outputs.alias_channel }}
           TARGET_COMMIT: ${{ github.sha }}
         run: |
@@ -677,7 +697,7 @@ jobs:
           if ! gh release view "$ALIAS_TAG" >/dev/null 2>&1; then
             gh release create "$ALIAS_TAG" $PRERELEASE_FLAG --latest=false --target "$TARGET_COMMIT" --title "SKILLIQ Desktop (${ALIAS_CHANNEL} -> ${TAG_NAME})" --notes "Rolling permanent channel pointer for ${ALIAS_CHANNEL}. Points to verified release ${TAG_NAME} without modifying historical releases."
           else
-            gh release edit "$ALIAS_TAG" $PRERELEASE_FLAG --latest=false --title "SKILLIQ Desktop (${ALIAS_CHANNEL} -> ${TAG_NAME})" --notes "Rolling permanent channel pointer for ${ALIAS_CHANNEL}. Points to verified release ${TAG_NAME} without modifying historical releases."
+            gh release edit "$ALIAS_TAG" $PRERELEASE_FLAG --latest=false --target "$TARGET_COMMIT" --title "SKILLIQ Desktop (${ALIAS_CHANNEL} -> ${TAG_NAME})" --notes "Rolling permanent channel pointer for ${ALIAS_CHANNEL}. Points to verified release ${TAG_NAME} without modifying historical releases."
           fi
           gh release upload "$ALIAS_TAG" \
             "collected-installers/channel-manifest-${ALIAS_CHANNEL}.json" \
