@@ -42,6 +42,7 @@ export interface ChannelReleaseManifest {
   aliasTag: `desktop-${ReleaseAliasChannel}`;
   version: string;
   releaseTag: string;
+  gitCommit?: string;
   publishedAt: string;
   targets: Record<DownloadPlatformTarget, ChannelManifestTargetEntry>;
 }

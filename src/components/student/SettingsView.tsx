@@ -42,6 +42,8 @@ import type {
   DesktopUpdateChannel,
   DesktopUpdateStatusPayload,
 } from '../../../electron/preload.ts';
+import { triggerOpenWhatsNewModal } from '../common/UpdateWhatsNewSystem.tsx';
+import { applyWebUpdate, checkForWebUpdate } from '../../lib/webUpdater.ts';
 import {
   resolvePrivacySettings,
   sanitizeCareerInfo,
@@ -1928,6 +1930,19 @@ export function SettingsView({ onOpenProfile }: { onOpenProfile?: () => void }) 
                 {t.desktop.versionLabel}: v{desktopUpdateState?.currentVersion || APP_VERSION}
               </div>
               <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    triggerOpenWhatsNewModal({
+                      version: desktopUpdateState?.version || APP_VERSION,
+                      notes: desktopUpdateState?.notes,
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                  <span>{t.desktop.whatsNew}</span>
+                </button>
                 {isElectronEnvironment() && (
                   <select
                     aria-label="Update Channel"
@@ -1955,6 +1970,16 @@ export function SettingsView({ onOpenProfile }: { onOpenProfile?: () => void }) 
                     desktopUpdateState?.status === 'downloading'
                   }
                   onClick={async () => {
+                    if (!isElectronEnvironment()) {
+                      const webRes = await checkForWebUpdate();
+                      if (webRes.available) {
+                        setUpdateMsg(`${t.desktop.webUpdateAvailable} (v${webRes.version || APP_VERSION})`);
+                        void applyWebUpdate();
+                      } else {
+                        setUpdateMsg(`${t.desktop.upToDate} (v${APP_VERSION})`);
+                      }
+                      return;
+                    }
                     const res = await checkDesktopUpdates();
                     setUpdateMsg(
                       res.message
@@ -1976,16 +2001,30 @@ export function SettingsView({ onOpenProfile }: { onOpenProfile?: () => void }) 
                 <span className="text-xs font-medium text-blue-800 dark:text-blue-200">
                   {t.desktop.updateAvailable}: v{desktopUpdateState.version} ({desktopUpdateState.channel})
                 </span>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const res = await downloadDesktopUpdate();
-                    if (!res.ok && res.message) setUpdateMsg(res.message);
-                  }}
-                  className="h-8 px-3 rounded-lg bg-blue-600 text-white text-xs font-medium hover:bg-blue-700"
-                >
-                  Download Update
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      triggerOpenWhatsNewModal({
+                        version: desktopUpdateState.version,
+                        notes: desktopUpdateState.notes,
+                      })
+                    }
+                    className="h-8 px-2.5 rounded-lg border border-blue-200 dark:border-blue-700 text-blue-800 dark:text-blue-200 text-xs font-medium hover:bg-blue-100/60 dark:hover:bg-blue-900/40"
+                  >
+                    {t.desktop.whatsNew}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await downloadDesktopUpdate();
+                      if (!res.ok && res.message) setUpdateMsg(res.message);
+                    }}
+                    className="h-8 px-3 rounded-lg bg-blue-600 text-white text-xs font-medium hover:bg-blue-700"
+                  >
+                    {t.desktop.updateNow}
+                  </button>
+                </div>
               </div>
             )}
 
@@ -2017,18 +2056,34 @@ export function SettingsView({ onOpenProfile }: { onOpenProfile?: () => void }) 
             {isElectronEnvironment() && desktopUpdateState?.status === 'downloaded' && desktopUpdateState.version && (
               <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30">
                 <span className="text-xs font-medium text-emerald-800 dark:text-emerald-200">
-                  Update v{desktopUpdateState.version} verified and ready. Restart to apply.
+                  Update v{desktopUpdateState.version} verified and ready.
                 </span>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const res = await installDesktopUpdate();
-                    if (!res.ok && res.message) setUpdateMsg(res.message);
-                  }}
-                  className="h-8 px-3 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
-                >
-                  Restart & Install
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      triggerOpenWhatsNewModal({
+                        version: desktopUpdateState.version,
+                        notes: desktopUpdateState.notes,
+                      })
+                    }
+                    className="h-8 px-2.5 rounded-lg border border-emerald-200 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200 text-xs font-medium hover:bg-emerald-100/60 dark:hover:bg-emerald-900/40"
+                  >
+                    {t.desktop.whatsNew}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await installDesktopUpdate();
+                      if (!res.ok && res.message) setUpdateMsg(res.message);
+                    }}
+                    className="h-8 px-3 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                  >
+                    {desktopUpdateState.installMode === 'installer-download'
+                      ? t.desktop.openInstaller
+                      : t.desktop.restartToUpdate}
+                  </button>
+                </div>
               </div>
             )}
 

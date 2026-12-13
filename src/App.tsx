@@ -36,6 +36,7 @@ import { SupportHelpDeskPage } from './components/public/SupportHelpDeskPage.tsx
 import { ContactPage, type ContactTopic } from './components/public/ContactPage.tsx';
 import { DesktopLandingPage } from './components/desktop/DesktopLandingPage.tsx';
 import { SiteFooter } from './components/layout/SiteFooter.tsx';
+import { UpdateWhatsNewSystem } from './components/common/UpdateWhatsNewSystem.tsx';
 import { isElectronEnvironment, isNativeAppEnvironment } from './lib/desktopBridge.ts';
 import { isProjectCourse } from './shared/learning.ts';
 import {
@@ -629,6 +630,7 @@ export default function App() {
           <AuthProvider>
             <PlatformProvider>
               <SkillIqShell />
+              <UpdateWhatsNewSystem />
             </PlatformProvider>
           </AuthProvider>
         </I18nProvider>

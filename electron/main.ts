@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import { createRequire } from 'node:module';
@@ -26,9 +27,12 @@ import {
   compareUpdaterSemver,
   extractReleaseNotesText,
   inspectDesktopUpdaterRuntime,
+  isSafeUpdateFileUrl,
   normalizeUpdateChannel,
   resolveChannelFromVersion,
+  resolveFallbackManifestCandidate,
   validateUpdateMetadata,
+  type FallbackChannelManifestInput,
   type UpdateCandidateMetadata,
   type UpdateChannel,
 } from './updater.js';
@@ -525,6 +529,7 @@ function createSystemTray(): void {
 }
 
 const UPDATER_PREFS_FILE = 'updater-preferences.json';
+const GITHUB_RELEASE_REPO = 'skilliq1337/skilliq';
 
 interface DesktopUpdaterState {
   status:
@@ -549,17 +554,178 @@ interface DesktopUpdaterState {
   category?: string;
   recoverable?: boolean;
   requiresManualReinstall?: boolean;
+  installMode?: 'native' | 'installer-download';
+  downloadUrl?: string;
+  assetFilename?: string;
+}
+
+interface FallbackUpdateCandidate {
+  version: string;
+  releaseTag: string;
+  assetFilename: string;
+  downloadUrl: string;
+  sha256: string;
+  sizeBytes?: number;
+  notes?: string;
 }
 
 let subscribedUpdateChannel: UpdateChannel = 'latest';
 let validatedAvailableVersion: string | null = null;
 let downloadedUpdateVersion: string | null = null;
+let fallbackUpdateCandidate: FallbackUpdateCandidate | null = null;
+let downloadedFallbackInstallerPath: string | null = null;
+let downloadedFallbackSha256: string | null = null;
+let activeFallbackAbort: AbortController | null = null;
 let activeDownloadCancellation: CancellationTokenType | null = null;
 let updaterState: DesktopUpdaterState = {
   status: 'idle',
   channel: 'latest',
-  currentVersion: '1.0.1',
+  currentVersion: '1.0.2',
 };
+
+function readDesktopBuildInfo(): { version?: string; buildId?: string } {
+  try {
+    const versionFilePath = path.join(__dirname, '../dist/version.json');
+    if (fs.existsSync(versionFilePath)) {
+      const parsed = JSON.parse(fs.readFileSync(versionFilePath, 'utf8')) as {
+        version?: unknown;
+        buildId?: unknown;
+      };
+      return {
+        version: typeof parsed.version === 'string' ? parsed.version : undefined,
+        buildId: typeof parsed.buildId === 'string' ? parsed.buildId : undefined,
+      };
+    }
+  } catch {
+    // Non-fatal fallback
+  }
+  return {};
+}
+
+async function fetchGitHubReleaseNotesForTag(tagName: string): Promise<string | undefined> {
+  const cleanTag = tagName.trim();
+  if (!cleanTag) return undefined;
+  try {
+    const res = await fetch(
+      `https://api.github.com/repos/${GITHUB_RELEASE_REPO}/releases/tags/${encodeURIComponent(cleanTag)}`,
+      {
+        headers: {
+          Accept: 'application/vnd.github+json',
+          'User-Agent': 'SKILLIQ-Desktop-Updater',
+        },
+        signal: AbortSignal.timeout(6000),
+      }
+    );
+    if (!res.ok) return undefined;
+    const data = (await res.json()) as { body?: unknown };
+    if (typeof data.body === 'string' && data.body.trim()) {
+      return data.body.trim().slice(0, 4000);
+    }
+  } catch {
+    // Non-fatal notes fetch failure
+  }
+  return undefined;
+}
+
+async function checkFallbackGitHubReleaseUpdate(channel: UpdateChannel): Promise<
+  | { ok: true; available: true; candidate: FallbackUpdateCandidate }
+  | { ok: true; available: false }
+  | { ok: false; message: string; category: string; recoverable: boolean; requiresManualReinstall: boolean }
+> {
+  const aliasTag = `desktop-${channel}`;
+  const manifestUrl = `https://github.com/${GITHUB_RELEASE_REPO}/releases/download/${aliasTag}/channel-manifest-${channel}.json`;
+  try {
+    const res = await fetch(manifestUrl, {
+      headers: { Accept: 'application/json', 'User-Agent': 'SKILLIQ-Desktop-Updater' },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) {
+      if (res.status === 404) {
+        return {
+          ok: false,
+          category: 'missing-asset',
+          recoverable: true,
+          requiresManualReinstall: false,
+          message: 'No published release manifest was found for this channel yet.',
+        };
+      }
+      throw new Error(`HTTP ${res.status} while checking release manifest`);
+    }
+    const manifest = (await res.json()) as FallbackChannelManifestInput;
+    const localBuild = readDesktopBuildInfo();
+
+    let remoteCommit: string | undefined = manifest.gitCommit;
+    const releaseTag = (manifest.releaseTag || `v${manifest.version}`).trim();
+    if (!remoteCommit && releaseTag) {
+      try {
+        const relManifestRes = await fetch(
+          `https://github.com/${GITHUB_RELEASE_REPO}/releases/download/${encodeURIComponent(releaseTag)}/release-manifest.json`,
+          {
+            headers: { Accept: 'application/json', 'User-Agent': 'SKILLIQ-Desktop-Updater' },
+            signal: AbortSignal.timeout(6000),
+          }
+        );
+        if (relManifestRes.ok) {
+          const relManifest = (await relManifestRes.json()) as { gitCommit?: unknown };
+          if (typeof relManifest.gitCommit === 'string') {
+            remoteCommit = relManifest.gitCommit;
+          }
+        }
+      } catch {
+        // Optional commit metadata lookup
+      }
+    }
+
+    const resolved = resolveFallbackManifestCandidate({
+      manifest,
+      currentVersion: app.getVersion(),
+      currentBuildId: localBuild.buildId,
+      remoteCommit,
+      subscribedChannel: channel,
+      platform: process.platform,
+      arch: process.arch,
+    });
+
+    if (!resolved.ok) {
+      const classified = classifyUpdaterError(new Error(resolved.reason));
+      return {
+        ok: false,
+        category: resolved.category,
+        recoverable: classified.recoverable,
+        requiresManualReinstall: classified.requiresManualReinstall,
+        message: classified.userMessage,
+      };
+    }
+
+    if (!resolved.available) {
+      return { ok: true, available: false };
+    }
+
+    const notes = await fetchGitHubReleaseNotesForTag(resolved.releaseTag);
+    return {
+      ok: true,
+      available: true,
+      candidate: {
+        version: resolved.version,
+        releaseTag: resolved.releaseTag,
+        assetFilename: resolved.assetFilename,
+        downloadUrl: resolved.downloadUrl,
+        sha256: resolved.sha256,
+        sizeBytes: resolved.sizeBytes,
+        notes,
+      },
+    };
+  } catch (err) {
+    const classified = classifyUpdaterError(err);
+    return {
+      ok: false,
+      category: classified.category,
+      recoverable: classified.recoverable,
+      requiresManualReinstall: classified.requiresManualReinstall,
+      message: classified.userMessage,
+    };
+  }
+}
 
 function getUpdaterPrefsPath(): string {
   return path.join(app.getPath('userData'), UPDATER_PREFS_FILE);
@@ -594,7 +760,7 @@ function applyAutoUpdaterChannelConfig(channel: UpdateChannel): void {
   // CRITICAL: electron-updater's channel setter implicitly flips allowDowngrade = true.
   // Explicitly enforce false so silent or accidental downgrades are blocked.
   autoUpdater.allowDowngrade = false;
-  autoUpdater.autoDownload = false;
+  autoUpdater.autoDownload = true;
   autoUpdater.autoInstallOnAppQuit = false;
   autoUpdater.fullChangelog = false;
 }
@@ -622,6 +788,9 @@ function setDesktopUpdateChannel(rawChannel: unknown): {
   applyAutoUpdaterChannelConfig(nextChannel);
   validatedAvailableVersion = null;
   downloadedUpdateVersion = null;
+  fallbackUpdateCandidate = null;
+  downloadedFallbackInstallerPath = null;
+  downloadedFallbackSha256 = null;
   const state = publishUpdaterState({
     status: 'idle',
     version: undefined,
@@ -629,6 +798,9 @@ function setDesktopUpdateChannel(rawChannel: unknown): {
     percent: undefined,
     message: undefined,
     category: undefined,
+    installMode: undefined,
+    downloadUrl: undefined,
+    assetFilename: undefined,
   });
   return { channel: nextChannel, state };
 }
@@ -701,38 +873,104 @@ async function checkForDesktopUpdates(): Promise<{
     };
   }
 
-  const runtimeTrust = verifyDesktopUpdaterRuntimeConfig();
-  if (!runtimeTrust.ok) {
-    const classified = classifyUpdaterError(
-      new Error(
-        runtimeTrust.category === 'signature'
-          ? `Invalid publisher signature trust: ${runtimeTrust.message}`
-          : runtimeTrust.message
-      )
-    );
-    publishUpdaterState({
-      status: 'error',
-      version: undefined,
-      message: runtimeTrust.message,
-      category: runtimeTrust.category,
-      recoverable: false,
-      requiresManualReinstall: true,
-    });
-    return {
-      status: 'error',
-      version: app.getVersion(),
-      channel: subscribedUpdateChannel,
-      message: classified.userMessage,
-    };
-  }
-
   publishUpdaterState({
     status: 'checking',
     message: undefined,
     category: undefined,
   });
 
+  const runtimeTrust = verifyDesktopUpdaterRuntimeConfig();
+  if (!runtimeTrust.ok) {
+    const fallback = await checkFallbackGitHubReleaseUpdate(subscribedUpdateChannel);
+    if (!fallback.ok) {
+      publishUpdaterState({
+        status: 'error',
+        version: undefined,
+        message: fallback.message,
+        category: fallback.category,
+        recoverable: fallback.recoverable,
+        requiresManualReinstall: fallback.requiresManualReinstall,
+      });
+      return {
+        status: 'error',
+        version: app.getVersion(),
+        channel: subscribedUpdateChannel,
+        message: fallback.message,
+      };
+    }
+
+    if (!fallback.available) {
+      validatedAvailableVersion = null;
+      fallbackUpdateCandidate = null;
+      const state = publishUpdaterState({
+        status: 'up-to-date',
+        version: app.getVersion(),
+        notes: undefined,
+        installMode: undefined,
+        downloadUrl: undefined,
+        assetFilename: undefined,
+      });
+      return {
+        status: 'up-to-date',
+        version: state.currentVersion,
+        channel: state.channel,
+      };
+    }
+
+    const cand = fallback.candidate;
+    fallbackUpdateCandidate = cand;
+    validatedAvailableVersion = cand.version;
+
+    // Reuse already verified installer file if it exists in Downloads
+    const targetFile = path.join(app.getPath('downloads'), cand.assetFilename);
+    if (
+      downloadedFallbackInstallerPath === targetFile &&
+      downloadedFallbackSha256 === cand.sha256 &&
+      fs.existsSync(targetFile)
+    ) {
+      downloadedUpdateVersion = cand.version;
+      publishUpdaterState({
+        status: 'downloaded',
+        version: cand.version,
+        notes: cand.notes,
+        percent: 100,
+        installMode: 'installer-download',
+        downloadUrl: cand.downloadUrl,
+        assetFilename: cand.assetFilename,
+        message: 'Verified update installer is ready to launch.',
+      });
+      return {
+        status: 'downloaded',
+        version: cand.version,
+        notes: cand.notes,
+        channel: subscribedUpdateChannel,
+      };
+    }
+
+    publishUpdaterState({
+      status: 'available',
+      version: cand.version,
+      notes: cand.notes,
+      percent: 0,
+      installMode: 'installer-download',
+      downloadUrl: cand.downloadUrl,
+      assetFilename: cand.assetFilename,
+      message: undefined,
+      category: undefined,
+    });
+    if (!activeFallbackAbort) {
+      void downloadDesktopUpdate();
+    }
+    return {
+      status: 'available',
+      version: cand.version,
+      notes: cand.notes,
+      channel: subscribedUpdateChannel,
+    };
+  }
+
   try {
+    fallbackUpdateCandidate = null;
     applyAutoUpdaterChannelConfig(subscribedUpdateChannel);
     const result = await autoUpdater.checkForUpdates();
     if (!result) {
@@ -756,11 +994,41 @@ async function checkForDesktopUpdates(): Promise<{
     const info = result.updateInfo as UpdateCandidateMetadata | undefined;
 
     if (!info || !info.version || info.version === app.getVersion()) {
+      const localBuild = readDesktopBuildInfo();
+      if (localBuild.buildId && /^[a-f0-9]{7,40}$/i.test(localBuild.buildId)) {
+        const sameVersionCheck = await checkFallbackGitHubReleaseUpdate(subscribedUpdateChannel);
+        if (sameVersionCheck.ok && sameVersionCheck.available) {
+          const cand = sameVersionCheck.candidate;
+          fallbackUpdateCandidate = cand;
+          validatedAvailableVersion = cand.version;
+          publishUpdaterState({
+            status: 'available',
+            version: cand.version,
+            notes: cand.notes,
+            percent: 0,
+            installMode: 'installer-download',
+            downloadUrl: cand.downloadUrl,
+            assetFilename: cand.assetFilename,
+            message: undefined,
+            category: undefined,
+          });
+          if (!activeFallbackAbort) {
+            void downloadDesktopUpdate();
+          }
+          return {
+            status: 'available',
+            version: cand.version,
+            notes: cand.notes,
+            channel: subscribedUpdateChannel,
+          };
+        }
+      }
       validatedAvailableVersion = null;
       const state = publishUpdaterState({
         status: 'up-to-date',
         version: app.getVersion(),
         notes: undefined,
+        installMode: 'native',
       });
       return {
         status: 'up-to-date',
@@ -797,12 +1065,15 @@ async function checkForDesktopUpdates(): Promise<{
     }
 
     validatedAvailableVersion = validation.version;
-    const notes = extractReleaseNotesText(info.releaseNotes);
+    const notes =
+      extractReleaseNotesText(info.releaseNotes) ||
+      (await fetchGitHubReleaseNotesForTag(`v${validation.version}`));
     publishUpdaterState({
       status: 'available',
       version: validation.version,
       notes,
       percent: 0,
+      installMode: 'native',
       message: undefined,
       category: undefined,
     });
@@ -835,6 +1106,180 @@ async function downloadDesktopUpdate(): Promise<{ ok: boolean; message?: string 
   if (!app.isPackaged) {
     return { ok: false, message: 'Updates are only downloaded in packaged desktop builds.' };
   }
+
+  if (fallbackUpdateCandidate) {
+    const candidate = fallbackUpdateCandidate;
+    if (!isSafeUpdateFileUrl(candidate.downloadUrl)) {
+      return { ok: false, message: 'Blocked unsafe release download URL.' };
+    }
+    if (activeFallbackAbort) {
+      return { ok: false, message: 'An update download is already in progress.' };
+    }
+
+    const abortController = new AbortController();
+    activeFallbackAbort = abortController;
+    downloadedUpdateVersion = null;
+    downloadedFallbackInstallerPath = null;
+    downloadedFallbackSha256 = null;
+
+    const downloadsDir = app.getPath('downloads');
+    const safeBasename = path.basename(candidate.assetFilename);
+    const finalPath = path.join(downloadsDir, safeBasename);
+    const partialPath = `${finalPath}.partial-${Date.now()}`;
+
+    publishUpdaterState({
+      status: 'downloading',
+      version: candidate.version,
+      notes: candidate.notes,
+      percent: 0,
+      installMode: 'installer-download',
+      downloadUrl: candidate.downloadUrl,
+      assetFilename: candidate.assetFilename,
+      message: undefined,
+      category: undefined,
+    });
+
+    try {
+      const response = await fetch(candidate.downloadUrl, {
+        headers: { 'User-Agent': 'SKILLIQ-Desktop-Updater' },
+        signal: abortController.signal,
+      });
+      if (!response.ok || !response.body) {
+        throw new Error(`HTTP ${response.status} downloading installer`);
+      }
+
+      const contentLengthHeader = response.headers.get('content-length');
+      const totalBytes =
+        contentLengthHeader && Number(contentLengthHeader) > 0
+          ? Number(contentLengthHeader)
+          : candidate.sizeBytes || 0;
+
+      const hash = crypto.createHash('sha256');
+      const writeStream = fs.createWriteStream(partialPath);
+      const reader = response.body.getReader();
+      let transferred = 0;
+      let lastEmitMs = Date.now();
+      let lastBytes = 0;
+
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value || value.byteLength === 0) continue;
+          hash.update(value);
+          transferred += value.byteLength;
+          await new Promise<void>((resolve, reject) => {
+            if (!writeStream.write(value)) {
+              writeStream.once('drain', resolve);
+              writeStream.once('error', reject);
+            } else {
+              resolve();
+            }
+          });
+          const now = Date.now();
+          if (now - lastEmitMs >= 250 || (totalBytes > 0 && transferred >= totalBytes)) {
+            const elapsedSec = Math.max(0.05, (now - lastEmitMs) / 1000);
+            const bytesPerSecond = Math.round((transferred - lastBytes) / elapsedSec);
+            lastEmitMs = now;
+            lastBytes = transferred;
+            const percent =
+              totalBytes > 0
+                ? Math.min(99.9, Math.round((transferred / totalBytes) * 1000) / 10)
+                : 0;
+            publishUpdaterState({
+              status: 'downloading',
+              version: candidate.version,
+              percent,
+              transferred,
+              total: totalBytes || undefined,
+              bytesPerSecond,
+              installMode: 'installer-download',
+            });
+          }
+        }
+        await new Promise<void>((resolve, reject) => {
+          writeStream.end(() => resolve());
+          writeStream.once('error', reject);
+        });
+      } catch (streamErr) {
+        writeStream.destroy();
+        try {
+          if (fs.existsSync(partialPath)) fs.unlinkSync(partialPath);
+        } catch {
+          // ignore cleanup failure
+        }
+        throw streamErr;
+      }
+
+      const actualSha256 = hash.digest('hex').toLowerCase();
+      if (actualSha256 !== candidate.sha256.toLowerCase()) {
+        try {
+          if (fs.existsSync(partialPath)) fs.unlinkSync(partialPath);
+        } catch {
+          // ignore cleanup failure
+        }
+        throw new Error(`sha256 checksum mismatch for ${safeBasename}`);
+      }
+
+      try {
+        if (fs.existsSync(finalPath)) fs.unlinkSync(finalPath);
+      } catch {
+        // ignore replace pre-delete failure
+      }
+      fs.renameSync(partialPath, finalPath);
+
+      activeFallbackAbort = null;
+      downloadedFallbackInstallerPath = finalPath;
+      downloadedFallbackSha256 = actualSha256;
+      downloadedUpdateVersion = candidate.version;
+
+      publishUpdaterState({
+        status: 'downloaded',
+        version: candidate.version,
+        notes: candidate.notes,
+        percent: 100,
+        transferred,
+        total: totalBytes || transferred,
+        installMode: 'installer-download',
+        downloadUrl: candidate.downloadUrl,
+        assetFilename: candidate.assetFilename,
+        message: 'Update verified (SHA-256) and ready to install.',
+        category: undefined,
+      });
+
+      if (Notification.isSupported()) {
+        new Notification({
+          title: `SKILLIQ Desktop v${candidate.version} Ready`,
+          body: 'The verified update installer is downloaded. Click Install Update to upgrade now.',
+        }).show();
+      }
+      return { ok: true };
+    } catch (err) {
+      activeFallbackAbort = null;
+      downloadedFallbackInstallerPath = null;
+      downloadedFallbackSha256 = null;
+      if (abortController.signal.aborted) {
+        publishUpdaterState({
+          status: 'cancelled',
+          percent: undefined,
+          message: 'Update download was cancelled.',
+          category: 'cancelled',
+          recoverable: true,
+        });
+        return { ok: false, message: 'Update download was cancelled.' };
+      }
+      const classified = classifyUpdaterError(err);
+      publishUpdaterState({
+        status: 'error',
+        message: classified.userMessage,
+        category: classified.category,
+        recoverable: classified.recoverable,
+        requiresManualReinstall: classified.requiresManualReinstall,
+      });
+      return { ok: false, message: classified.userMessage };
+    }
+  }
+
   const runtimeTrust = verifyDesktopUpdaterRuntimeConfig();
   if (!runtimeTrust.ok) {
     publishUpdaterState({
@@ -861,6 +1306,7 @@ async function downloadDesktopUpdate(): Promise<{ ok: boolean; message?: string 
     status: 'downloading',
     version: validatedAvailableVersion,
     percent: 0,
+    installMode: 'native',
     message: undefined,
     category: undefined,
   });
@@ -895,6 +1341,19 @@ async function downloadDesktopUpdate(): Promise<{ ok: boolean; message?: string 
 }
 
 function cancelDesktopUpdateDownload(): boolean {
+  if (activeFallbackAbort) {
+    activeFallbackAbort.abort();
+    activeFallbackAbort = null;
+    downloadedUpdateVersion = null;
+    publishUpdaterState({
+      status: 'cancelled',
+      percent: undefined,
+      message: 'Update download was cancelled. Your current version and learning data remain unchanged.',
+      category: 'cancelled',
+      recoverable: true,
+    });
+    return true;
+  }
   if (!activeDownloadCancellation) {
     return false;
   }
@@ -911,10 +1370,44 @@ function cancelDesktopUpdateDownload(): boolean {
   return true;
 }
 
-function installConfirmedDesktopUpdate(): { ok: boolean; message?: string } {
+async function installConfirmedDesktopUpdate(): Promise<{ ok: boolean; message?: string }> {
   if (!app.isPackaged) {
     return { ok: false, message: 'Updates cannot be installed in development mode.' };
   }
+
+  if (downloadedFallbackInstallerPath && fs.existsSync(downloadedFallbackInstallerPath)) {
+    const installerPath = downloadedFallbackInstallerPath;
+    try {
+      const openErr = await shell.openPath(installerPath);
+      if (openErr) {
+        throw new Error(openErr);
+      }
+      if (process.platform === 'win32') {
+        isQuitting = true;
+        setTimeout(() => {
+          app.quit();
+        }, 650);
+      }
+      return {
+        ok: true,
+        message:
+          process.platform === 'darwin'
+            ? 'Opened the verified disk image. Drag SKILLIQ Desktop into Applications to complete the update.'
+            : 'Launching the verified installer.',
+      };
+    } catch (err) {
+      const classified = classifyUpdaterError(err);
+      publishUpdaterState({
+        status: 'error',
+        message: classified.userMessage,
+        category: 'restart-failed',
+        recoverable: false,
+        requiresManualReinstall: true,
+      });
+      return { ok: false, message: classified.userMessage };
+    }
+  }
+
   const runtimeTrust = verifyDesktopUpdaterRuntimeConfig();
   if (!runtimeTrust.ok) {
     return { ok: false, message: runtimeTrust.message };
@@ -984,14 +1477,23 @@ function setupAutoUpdater(): void {
       return;
     }
     validatedAvailableVersion = validation.version;
+    const rawNotes = extractReleaseNotesText(info?.releaseNotes);
     publishUpdaterState({
       status: 'available',
       version: validation.version,
-      notes: extractReleaseNotesText(info?.releaseNotes),
+      notes: rawNotes,
       percent: 0,
+      installMode: 'native',
       message: undefined,
       category: undefined,
     });
+    if (!rawNotes) {
+      void fetchGitHubReleaseNotesForTag(`v${validation.version}`).then((fetchedNotes) => {
+        if (fetchedNotes && updaterState.version === validation.version && !updaterState.notes) {
+          publishUpdaterState({ notes: fetchedNotes });
+        }
+      });
+    }
   });
 
   autoUpdater.on('update-not-available', () => {
@@ -1020,6 +1522,7 @@ function setupAutoUpdater(): void {
       bytesPerSecond: typeof progress.bytesPerSecond === 'number' ? progress.bytesPerSecond : undefined,
       transferred: typeof progress.transferred === 'number' ? progress.transferred : undefined,
       total: typeof progress.total === 'number' ? progress.total : undefined,
+      installMode: 'native',
     });
   });
 
@@ -1046,18 +1549,27 @@ function setupAutoUpdater(): void {
       return;
     }
     downloadedUpdateVersion = validation.version;
+    const downloadedNotes = extractReleaseNotesText(info?.releaseNotes) || updaterState.notes;
     publishUpdaterState({
       status: 'downloaded',
       version: validation.version,
-      notes: extractReleaseNotesText(info?.releaseNotes),
+      notes: downloadedNotes,
       percent: 100,
+      installMode: 'native',
       message: 'Update verified and ready to install.',
       category: undefined,
     });
+    if (!downloadedNotes) {
+      void fetchGitHubReleaseNotesForTag(`v${validation.version}`).then((fetchedNotes) => {
+        if (fetchedNotes && updaterState.version === validation.version && !updaterState.notes) {
+          publishUpdaterState({ notes: fetchedNotes });
+        }
+      });
+    }
     if (Notification.isSupported()) {
       new Notification({
         title: `SKILLIQ Desktop v${validation.version} Ready`,
-        body: 'The update has been verified. Confirm installation inside Settings whenever you are ready.',
+        body: 'The update has been verified. Confirm installation whenever you are ready.',
       }).show();
     }
   });
@@ -1193,7 +1705,7 @@ function registerIpcHandlers(): void {
     return false;
   });
 
-  ipcMain.handle('updates:install', (event) => {
+  ipcMain.handle('updates:install', async (event) => {
     assertValidSender(event);
     return installConfirmedDesktopUpdate();
   });
@@ -1406,6 +1918,9 @@ if (!gotSingleInstanceLock) {
       setTimeout(() => {
         void checkForDesktopUpdates();
       }, 6000);
+      setInterval(() => {
+        void checkForDesktopUpdates();
+      }, 4 * 60 * 60 * 1000).unref();
     }
   });
 

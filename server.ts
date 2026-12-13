@@ -31,6 +31,10 @@ import {
   resolvePermanentDownloadRequest,
 } from './src/lib/downloadResolver.ts';
 import { isReleaseAliasChannel } from './packages/release-contracts/src/index.ts';
+import {
+  getChangelogEntryForVersion,
+  getLatestChangelogEntry,
+} from './src/shared/changelog.ts';
 import type {
   VideoLesson,
   WatchedInterval,
@@ -692,6 +696,41 @@ export async function createBackendApp(
   app.get('/api/youtube/status', (_req, res) => {
     res.json({
       configured: Boolean(getYouTubeApiKey()),
+    });
+  });
+
+  app.get('/api/app/version', (_req, res) => {
+    const distVersionPath = path.resolve(__dirname, 'dist/version.json');
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      if (fs.existsSync(distVersionPath)) {
+        const parsed = JSON.parse(fs.readFileSync(distVersionPath, 'utf8')) as Record<string, unknown>;
+        res.json(parsed);
+        return;
+      }
+    } catch {
+      // Fall back to package.json + shared changelog
+    }
+    let pkgVersion = '1.0.2';
+    try {
+      const pkg = JSON.parse(
+        fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf8')
+      ) as { version?: unknown };
+      if (typeof pkg.version === 'string' && pkg.version.trim()) {
+        pkgVersion = pkg.version.trim();
+      }
+    } catch {
+      // Keep default version fallback
+    }
+    const buildId = (
+      process.env.VERCEL_GIT_COMMIT_SHA ||
+      process.env.GITHUB_SHA ||
+      pkgVersion
+    ).trim();
+    res.json({
+      version: pkgVersion,
+      buildId,
+      whatsNew: getChangelogEntryForVersion(pkgVersion) || getLatestChangelogEntry(),
     });
   });
 

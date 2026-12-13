@@ -262,13 +262,15 @@ jobs:
         shell: bash
         env:
           IS_TAG_RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') }}
-          INCLUDE_MACOS: ${{ inputs.include_macos != false }}
+          EVENT_NAME: ${{ github.event_name }}
+          INCLUDE_MACOS: ${{ github.event_name == 'push' || inputs.include_macos == true }}
           MACOS_RUNNER: ${{ inputs.macos_runner || vars.MACOS_RUNNER || 'macos-latest' }}
         run: |
           node -e '
             const fs = require("node:fs");
             const isTag = process.env.IS_TAG_RELEASE === "true";
-            const includeMac = isTag ? true : process.env.INCLUDE_MACOS === "true";
+            const isPush = process.env.EVENT_NAME === "push";
+            const includeMac = isTag ? true : (isPush || process.env.INCLUDE_MACOS === "true");
             const macOs = process.env.MACOS_RUNNER || "macos-latest";
             const targets = [
               {
@@ -541,7 +543,7 @@ jobs:
   publish-release:
     name: Publish Atomic GitHub Release
     needs: [verify, build]
-    if: github.event_name == 'push' || inputs.publish_release != false
+    if: github.event_name == 'push' || inputs.publish_release == true
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -628,6 +630,7 @@ jobs:
       - name: Create or update draft GitHub Release and publish atomically
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.verify.outputs.version }}
           TAG_NAME: ${{ needs.verify.outputs.release_tag }}
           TARGET_COMMIT: ${{ github.sha }}
           IS_PRERELEASE: ${{ needs.verify.outputs.is_prerelease }}
@@ -647,36 +650,18 @@ jobs:
             git tag -f "$TAG_NAME" "$TARGET_COMMIT"
             git push origin "refs/tags/${TAG_NAME}" --force
           fi
+          NOTES_FILE="${RUNNER_TEMP}/release-notes.md"
+          node scripts/release-tools.mjs release-notes \
+            --version "$VERSION" \
+            --win-signed "$WIN_SIGNED" \
+            --mac-signed "$MAC_SIGNED" \
+            --mac-notarized "$MAC_NOTARIZED" \
+            --out "$NOTES_FILE"
           if ! gh release view "$TAG_NAME" >/dev/null 2>&1; then
-            gh release create "$TAG_NAME" --draft $PRERELEASE_FLAG --target "$TARGET_COMMIT" --title "SKILLIQ Desktop $TAG_NAME" --generate-notes
+            gh release create "$TAG_NAME" --draft $PRERELEASE_FLAG --target "$TARGET_COMMIT" --title "SKILLIQ Desktop $TAG_NAME" --notes-file "$NOTES_FILE"
           fi
           gh release upload "$TAG_NAME" collected-installers/* --clobber
-          if [ "$WIN_SIGNED" != "true" ] || [ "$MAC_SIGNED" != "true" ]; then
-            NOTES_HEADER_FILE="${RUNNER_TEMP}/release-notes.md"
-            EXISTING_BODY="$(gh release view "$TAG_NAME" --json body -q .body || true)"
-            MARKER="### Installation & Integrity Notes"
-            if ! printf '%s' "$EXISTING_BODY" | grep -qF "$MARKER"; then
-              {
-                echo "$MARKER"
-                echo ""
-                echo "- Verify installer integrity before running by checking \`SHA256SUMS.txt\`."
-                if [ "$WIN_SIGNED" != "true" ]; then
-                  echo "- **Windows (unsigned release)**: Microsoft Defender SmartScreen may show *Windows protected your PC*. Choose **More info -> Run anyway** after verifying SHA-256. In-app automatic updates are disabled on unsigned Windows builds; download newer versions directly from GitHub Releases."
-                fi
-                if [ "$MAC_SIGNED" != "true" ]; then
-                  echo "- **macOS (unsigned / un-notarized release)**: Drag \`SKILLIQ Desktop.app\` to \`/Applications\`, then bypass Gatekeeper via **Right-click -> Open** (or **System Settings -> Privacy & Security -> Open Anyway**). Automatic updates via Squirrel.Mac are unsupported on unsigned macOS builds; install updates manually from GitHub Releases."
-                elif [ "$MAC_NOTARIZED" != "true" ]; then
-                  echo "- **macOS (signed, un-notarized release)**: Gatekeeper may require **Right-click -> Open** on first launch."
-                fi
-                if [ -n "$EXISTING_BODY" ]; then
-                  echo ""
-                  printf '%s\n' "$EXISTING_BODY"
-                fi
-              } > "$NOTES_HEADER_FILE"
-              gh release edit "$TAG_NAME" --notes-file "$NOTES_HEADER_FILE"
-            fi
-          fi
-          gh release edit "$TAG_NAME" --draft=false --target "$TARGET_COMMIT" $PRERELEASE_FLAG $LATEST_FLAG
+          gh release edit "$TAG_NAME" --draft=false --target "$TARGET_COMMIT" --notes-file "$NOTES_FILE" $PRERELEASE_FLAG $LATEST_FLAG
 
       - name: Atomically update rolling channel alias pointer (preserving historical releases)
         env:

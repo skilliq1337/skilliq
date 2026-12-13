@@ -40,6 +40,9 @@ export interface DesktopUpdateStatusPayload {
   category?: string;
   recoverable?: boolean;
   requiresManualReinstall?: boolean;
+  installMode?: 'native' | 'installer-download';
+  downloadUrl?: string;
+  assetFilename?: string;
 }
 
 export interface DesktopBridgeAPI {

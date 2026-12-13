@@ -634,4 +634,151 @@ export function inspectDesktopUpdaterRuntime(input: {
   return { supported: true };
 }
 
+export interface FallbackManifestTargetEntry {
+  version: string;
+  releaseTag: string;
+  assetFilename: string;
+  downloadUrl: string;
+  sha256: string;
+  sizeBytes?: number;
+}
 
+export interface FallbackChannelManifestInput {
+  channel: UpdateChannel;
+  version: string;
+  releaseTag?: string;
+  gitCommit?: string;
+  targets?: Record<string, FallbackManifestTargetEntry | undefined>;
+}
+
+const GIT_SHA_RE = /^[a-f0-9]{7,40}$/i;
+const SHA256_HEX_RE = /^[a-f0-9]{64}$/i;
+
+export function resolveFallbackManifestTargetKey(
+  platform: NodeJS.Platform,
+  arch: string
+): string | null {
+  const isArm = arch === 'arm64';
+  if (platform === 'win32') return isArm ? 'windows-arm64' : 'windows-x64';
+  if (platform === 'darwin') return isArm ? 'macos-arm64' : 'macos-x64';
+  if (platform === 'linux') return isArm ? 'linux-arm64' : 'linux-x64';
+  return null;
+}
+
+export function resolveFallbackManifestCandidate(input: {
+  manifest: FallbackChannelManifestInput | null | undefined;
+  currentVersion: string;
+  currentBuildId?: string;
+  remoteCommit?: string;
+  subscribedChannel: UpdateChannel;
+  platform: NodeJS.Platform;
+  arch: string;
+}):
+  | {
+      ok: true;
+      available: true;
+      version: string;
+      releaseTag: string;
+      assetFilename: string;
+      downloadUrl: string;
+      sha256: string;
+      sizeBytes?: number;
+    }
+  | { ok: true; available: false }
+  | { ok: false; category: UpdaterFailureCategory; reason: string } {
+  const { manifest, currentVersion, currentBuildId, remoteCommit, subscribedChannel, platform, arch } = input;
+  if (!manifest || typeof manifest !== 'object' || typeof manifest.version !== 'string') {
+    return { ok: false, category: 'invalid-metadata', reason: 'Channel release manifest is invalid.' };
+  }
+
+  const parsedCurrent = parseUpdaterSemver(currentVersion);
+  const parsedRemote = parseUpdaterSemver(manifest.version);
+  if (!parsedCurrent || !parsedRemote) {
+    return {
+      ok: false,
+      category: 'invalid-metadata',
+      reason: 'Invalid SemVer version inside channel release manifest.',
+    };
+  }
+
+  if (subscribedChannel === 'latest' && parsedRemote.channel !== 'latest') {
+    return {
+      ok: false,
+      category: 'invalid-metadata',
+      reason: `Prerelease build ${parsedRemote.normalized} rejected on stable update channel.`,
+    };
+  }
+  if (subscribedChannel === 'beta' && parsedRemote.channel === 'alpha') {
+    return {
+      ok: false,
+      category: 'invalid-metadata',
+      reason: `Alpha build ${parsedRemote.normalized} rejected on beta update channel.`,
+    };
+  }
+
+  const cmp = compareUpdaterSemver(parsedRemote.normalized, parsedCurrent.normalized);
+  if (cmp < 0) {
+    return {
+      ok: false,
+      category: 'downgrade-blocked',
+      reason: `Automatic downgrade from ${parsedCurrent.normalized} to ${parsedRemote.normalized} is blocked.`,
+    };
+  }
+
+  const cleanLocalCommit = (currentBuildId || '').trim().toLowerCase();
+  const cleanRemoteCommit = (remoteCommit || manifest.gitCommit || '').trim().toLowerCase();
+  const isNewerSameVersionBuild =
+    cmp === 0 &&
+    GIT_SHA_RE.test(cleanLocalCommit) &&
+    GIT_SHA_RE.test(cleanRemoteCommit) &&
+    cleanLocalCommit !== cleanRemoteCommit;
+
+  if (cmp === 0 && !isNewerSameVersionBuild) {
+    return { ok: true, available: false };
+  }
+
+  const targetKey = resolveFallbackManifestTargetKey(platform, arch);
+  if (!targetKey) {
+    return {
+      ok: false,
+      category: 'architecture',
+      reason: `Unsupported desktop platform "${platform}/${arch}".`,
+    };
+  }
+
+  const entry = manifest.targets?.[targetKey];
+  if (!entry || !entry.downloadUrl || !entry.assetFilename) {
+    return {
+      ok: false,
+      category: 'missing-asset',
+      reason: `No verified installer found for ${targetKey} in release ${parsedRemote.normalized}.`,
+    };
+  }
+
+  if (!isSafeUpdateFileUrl(entry.downloadUrl)) {
+    return {
+      ok: false,
+      category: 'invalid-metadata',
+      reason: `Unsafe download URL rejected for ${targetKey}.`,
+    };
+  }
+
+  if (!SHA256_HEX_RE.test(String(entry.sha256 || '').trim())) {
+    return {
+      ok: false,
+      category: 'integrity',
+      reason: `Installer ${entry.assetFilename} is missing a valid SHA-256 checksum.`,
+    };
+  }
+
+  return {
+    ok: true,
+    available: true,
+    version: parsedRemote.normalized,
+    releaseTag: (entry.releaseTag || manifest.releaseTag || `v${parsedRemote.normalized}`).trim(),
+    assetFilename: entry.assetFilename,
+    downloadUrl: entry.downloadUrl,
+    sha256: entry.sha256.trim().toLowerCase(),
+    sizeBytes: entry.sizeBytes,
+  };
+}

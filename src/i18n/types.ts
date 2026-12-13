@@ -667,6 +667,16 @@ export interface TranslationDictionary {
     languageLabel: string;
     notificationsLabel: string;
     fullscreen: string;
+    whatsNew: string;
+    whatsNewTitle: string;
+    updateNow: string;
+    restartToUpdate: string;
+    openInstaller: string;
+    refreshToUpdate: string;
+    updateReadyTitle: string;
+    downloadingUpdate: string;
+    webUpdateAvailable: string;
+    gotIt: string;
   };
   publicPages: {
     desktopAppBtn: string;

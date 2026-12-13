@@ -3,12 +3,16 @@ import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
+import {
+  getChangelogEntryForVersion,
+  getLatestChangelogEntry,
+} from './src/shared/changelog.ts';
 
 export default defineConfig(({ mode }) => {
   const isElectronBuild =
     mode === 'electron' || process.env.BUILD_TARGET === 'electron';
 
-  let packageVersion = '1.0.1';
+  let packageVersion = '1.0.2';
   try {
     const pkg = JSON.parse(
       fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf8')
@@ -20,10 +24,22 @@ export default defineConfig(({ mode }) => {
     // Keep default fallback when package.json cannot be read
   }
 
+  const buildTimeIso = new Date().toISOString();
+  const resolvedBuildId = (
+    process.env.GITHUB_SHA ||
+    process.env.VERCEL_GIT_COMMIT_SHA ||
+    process.env.SKILLIQ_BUILD_ID ||
+    `${packageVersion}-${buildTimeIso}`
+  ).trim();
+  const changelogEntry =
+    getChangelogEntryForVersion(packageVersion) || getLatestChangelogEntry();
+
   return {
     base: '/',
     define: {
       __SKILLIQ_APP_VERSION__: JSON.stringify(packageVersion),
+      __SKILLIQ_BUILD_ID__: JSON.stringify(resolvedBuildId),
+      __SKILLIQ_BUILD_TIME__: JSON.stringify(buildTimeIso),
     },
     plugins: [
       react(),
@@ -97,6 +113,22 @@ export default defineConfig(({ mode }) => {
                   apiBaseUrl: safeApiBase,
                   publicAppUrl: safePublicAppUrl,
                   googleOAuthClientId: safeClientId,
+                },
+                null,
+                2
+              ),
+              'utf8'
+            );
+          }
+          if (fs.existsSync(distDir)) {
+            fs.writeFileSync(
+              path.join(distDir, 'version.json'),
+              JSON.stringify(
+                {
+                  version: packageVersion,
+                  buildId: resolvedBuildId,
+                  builtAt: buildTimeIso,
+                  whatsNew: changelogEntry,
                 },
                 null,
                 2

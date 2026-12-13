@@ -10,6 +10,11 @@ import {
   isChannelCompatibleWithVersionTag,
   isReleaseAliasChannel,
 } from '../packages/release-contracts/src/index.ts';
+import {
+  formatChangelogMarkdown,
+  getChangelogEntryForVersion,
+  getLatestChangelogEntry,
+} from '../src/shared/changelog.ts';
 
 const SEMVER_RE =
   /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(alpha|beta)\.(0|[1-9]\d*))?$/;
@@ -554,6 +559,7 @@ export function runGenerateAliasManifest({
     aliasTag: getAliasTagForChannel(channel),
     version: ver,
     releaseTag: normalizedTag,
+    gitCommit: releaseManifest.gitCommit || 'unknown',
     publishedAt,
     targets,
   };
@@ -706,6 +712,8 @@ export function runVerifyWorkflows({ rootDir = process.cwd() } = {}) {
     [releaseRaw.includes('ubuntu-latest'), 'release.yml must include Linux runner'],
     [!releaseRaw.includes('ENABLE_MACOS_RELEASE'), 'release.yml must not gate or silently skip macOS on tag releases'],
     [releaseRaw.includes('const includeMac = isTag ? true'), 'release.yml must unconditionally include macOS for tag releases'],
+    [!releaseRaw.includes('inputs.include_macos != false'), 'release.yml must not use inputs.include_macos != false (which evaluates false on push events)'],
+    [releaseRaw.includes("github.event_name == 'push' || inputs.include_macos == true"), 'release.yml must include macOS on all push events'],
     [releaseRaw.includes("CSC_IDENTITY_AUTO_DISCOVERY: 'false'"), 'release.yml must support unsigned cross-platform packaging when signing secrets are absent'],
     [!releaseRaw.includes('Missing Windows code-signing secrets'), 'release.yml must not fail builds when optional Windows signing secrets are absent'],
     [!releaseRaw.includes('Missing macOS code-signing secrets'), 'release.yml must not fail builds when optional macOS signing secrets are absent'],
@@ -730,6 +738,7 @@ export function runVerifyWorkflows({ rootDir = process.cwd() } = {}) {
     [!/gh\s+release/i.test(winQaRaw), 'windows-internal-qa.yml must never invoke gh release'],
     [!/git\s+(tag|push)/i.test(winQaRaw), 'windows-internal-qa.yml must never create or push Git tags'],
     [!/echo[^\n]*\$\{\{\s*secrets\./i.test(winQaRaw), 'windows-internal-qa.yml must never echo secrets'],
+    [releaseRaw.includes('release-notes'), 'release.yml must sync What\'s New release notes from changelog'],
   ];
 
   for (const [passed, message] of checks) {
@@ -739,6 +748,34 @@ export function runVerifyWorkflows({ rootDir = process.cwd() } = {}) {
   }
 
   return { ok: true, checked: ['ci.yml', 'release.yml', 'windows-internal-qa.yml'] };
+}
+
+export function runBuildReleaseNotes({
+  version = '',
+  winSigned = false,
+  macSigned = false,
+  macNotarized = false,
+} = {}) {
+  const pkg = JSON.parse(fs.readFileSync(path.resolve('package.json'), 'utf8'));
+  const targetVersion = String(version || pkg.version || '').trim();
+  const entry = getChangelogEntryForVersion(targetVersion) || getLatestChangelogEntry();
+  const sections = [formatChangelogMarkdown(entry), '', '### Installation & Integrity Notes', ''];
+  sections.push('- Verify installer integrity before running by checking `SHA256SUMS.txt`.');
+  if (!winSigned) {
+    sections.push(
+      '- **Windows (unsigned release)**: Microsoft Defender SmartScreen may show *Windows protected your PC*. Choose **More info -> Run anyway** after verifying SHA-256. In-app automatic update checks verify GitHub Releases via SHA-256 and launch the updated installer.'
+    );
+  }
+  if (!macSigned) {
+    sections.push(
+      '- **macOS (unsigned / un-notarized release)**: Drag `SKILLIQ Desktop.app` to `/Applications`, then bypass Gatekeeper via **Right-click -> Open** (or **System Settings -> Privacy & Security -> Open Anyway**). In-app update checks download and open verified DMG updates directly.'
+    );
+  } else if (!macNotarized) {
+    sections.push(
+      '- **macOS (signed, un-notarized release)**: Gatekeeper may require **Right-click -> Open** on first launch.'
+    );
+  }
+  return `${sections.join('\n')}\n`;
 }
 
 function main() {
@@ -812,9 +849,23 @@ function main() {
       console.log(JSON.stringify(res, null, 2));
       return;
     }
+    if (command === 'release-notes') {
+      const markdown = runBuildReleaseNotes({
+        version: args.version || '',
+        winSigned: args['win-signed'] === 'true',
+        macSigned: args['mac-signed'] === 'true',
+        macNotarized: args['mac-notarized'] === 'true',
+      });
+      if (args.out) {
+        fs.writeFileSync(path.resolve(args.out), markdown, 'utf8');
+      } else {
+        process.stdout.write(markdown);
+      }
+      return;
+    }
 
     console.error(
-      'Usage: release-tools.mjs <verify-version|generate-manifest|verify-checksums|audit-secrets|verify-workflows> [options]'
+      'Usage: release-tools.mjs <verify-version|generate-manifest|verify-checksums|audit-secrets|verify-workflows|release-notes> [options]'
     );
     process.exit(1);
   } catch (err) {
