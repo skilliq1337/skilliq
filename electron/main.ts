@@ -1756,7 +1756,8 @@ function createMainWindow(): void {
     minHeight: Math.min(540, workArea.height),
     title: 'SKILLIQ Desktop',
     icon: process.platform === 'darwin' ? undefined : !appIcon.isEmpty() ? appIcon : undefined,
-    titleBarStyle: 'default',
+    frame: false,
+    autoHideMenuBar: true,
     backgroundColor: '#0B1120',
     show: false,
     webPreferences: {

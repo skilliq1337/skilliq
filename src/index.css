@@ -176,3 +176,20 @@
 .font-crazy {
   font-family: 'Permanent Marker', 'Plus Jakarta Sans', cursive, sans-serif;
 }
+
+.desktop-drag-region {
+  -webkit-app-region: drag;
+}
+
+.desktop-drag-region button,
+.desktop-drag-region a,
+.desktop-drag-region input,
+.desktop-drag-region select,
+.desktop-drag-region textarea,
+.desktop-drag-region [role="button"],
+.desktop-drag-region [role="menu"],
+.desktop-drag-region [role="dialog"],
+.desktop-no-drag {
+  -webkit-app-region: no-drag;
+}
+

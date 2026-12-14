@@ -3,6 +3,7 @@ import {
   Bell,
   Check,
   ChevronDown,
+  Download,
   Maximize2,
   Menu,
   Minimize2,
@@ -22,6 +23,7 @@ import { usePlatform } from '../../contexts/PlatformContext.tsx';
 import { useViewport } from '../../hooks/useViewport.ts';
 import { BrandLogo } from '../common/BrandLogo.tsx';
 import { CountryFlag, LANGUAGE_OPTIONS } from '../common/LanguageFlag.tsx';
+import { triggerOpenUpdatePopup } from '../common/UpdateWhatsNewSystem.tsx';
 import {
   closeDesktopWindow,
   getDesktopInfo,
@@ -169,7 +171,9 @@ export function WorkspaceHeader({
   return (
     <header
       ref={headerRef}
-      className="sticky top-0 z-30 h-14 shrink-0 border-b border-slate-200/80 dark:border-slate-800/80 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md px-3 sm:px-5 lg:px-8 flex items-center justify-between gap-2 sm:gap-4 select-none"
+      className={`sticky top-0 z-30 h-14 shrink-0 border-b border-slate-200/80 dark:border-slate-800/80 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md px-3 sm:px-5 lg:px-8 flex items-center justify-between gap-2 sm:gap-4 select-none ${
+        inElectron ? 'desktop-drag-region' : ''
+      }`}
     >
       {/* Left: Mobile Menu + Logo, or Tablet/Desktop Route Title */}
       <div className="flex items-center gap-2.5 min-w-0">
@@ -410,9 +414,18 @@ export function WorkspaceHeader({
           )}
         </div>
 
-        {/* Electron Desktop Fullscreen & Window Controls (Desktop only) */}
+        {/* Electron Desktop Fullscreen, Update Check & Window Controls (Desktop only) */}
         {inElectron && (
           <div className="flex items-center gap-0.5 ps-1.5 border-s border-slate-200 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={() => triggerOpenUpdatePopup({ checkNow: true })}
+              title={t.desktop.checkUpdates}
+              aria-label={t.desktop.checkUpdates}
+              className="w-8 h-8 inline-flex items-center justify-center rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+            >
+              <Download className="w-3.5 h-3.5" />
+            </button>
             <button
               type="button"
               onClick={() => void toggleDesktopFullscreen().then(setIsFullscreen)}

@@ -11,6 +11,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Download,
   ExternalLink,
   Eye,
   EyeOff,
@@ -22,14 +23,19 @@ import {
   LogIn,
   Mail,
   MailCheck,
+  Maximize2,
   MessageSquare,
+  Minimize2,
+  Minus,
   PlayCircle,
   PlaySquare,
   Search,
   ShieldAlert,
+  Square,
   ThumbsUp,
   User,
   UserPlus,
+  X,
 } from 'lucide-react';
 import { useI18n } from '../../i18n/index.tsx';
 import { useAuth } from '../../contexts/AuthContext.tsx';
@@ -37,7 +43,15 @@ import { usePlatform } from '../../contexts/PlatformContext.tsx';
 import { verifyCertificateById } from '../../lib/firestoreService.ts';
 import { apiRequestJson } from '../../lib/apiClient.ts';
 import { resolveAssetUrl } from '../../lib/assetUrl.ts';
-import { isElectronEnvironment } from '../../lib/desktopBridge.ts';
+import {
+  closeDesktopWindow,
+  getDesktopInfo,
+  isElectronEnvironment,
+  minimizeDesktopWindow,
+  onDesktopFullscreenChange,
+  toggleDesktopFullscreen,
+  toggleMaximizeDesktopWindow,
+} from '../../lib/desktopBridge.ts';
 import { validateDesktopRuntimeConfig } from '../../lib/runtimeConfig.ts';
 import {
   countPublishedActiveCreators,
@@ -49,6 +63,7 @@ import { formatCompactCount, formatDuration } from '../../shared/youtube.ts';
 import { ModernNavbar } from '../layout/ModernNavbar.tsx';
 import { SiteFooter } from '../layout/SiteFooter.tsx';
 import { ContentLanguageSelector } from '../common/ContentLanguageSelector.tsx';
+import { triggerOpenUpdatePopup } from '../common/UpdateWhatsNewSystem.tsx';
 import { InteractiveAuthBackground } from './InteractiveAuthBackground.tsx';
 import { CertificateTemplateMockup } from '../student/CertificateTemplateMockup.tsx';
 import type {
@@ -123,6 +138,76 @@ const NETWORK_COMMUNITIES: Array<{ name: string; url: string; logoUrl: string }>
     logoUrl: 'https://club-business-maroc.com/wp-content/uploads/2026/05/1777140603608.jpeg',
   },
 ];
+
+function DesktopFramelessAuthStrip() {
+  const { t } = useI18n();
+  const inElectron = isElectronEnvironment();
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  useEffect(() => {
+    if (!inElectron) return;
+    let active = true;
+    void getDesktopInfo().then((info) => {
+      if (active) setIsFullscreen(info.isFullScreen);
+    });
+    const unsub = onDesktopFullscreenChange((fs) => setIsFullscreen(fs));
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, [inElectron]);
+
+  if (!inElectron) return null;
+
+  return (
+    <div className="fixed top-0 inset-x-0 z-50 h-11 px-3 flex items-center justify-end gap-1 desktop-drag-region select-none">
+      <div className="flex items-center gap-0.5 rounded-xl bg-white/80 dark:bg-slate-900/80 backdrop-blur-md border border-slate-200/70 dark:border-slate-800/70 p-0.5 shadow-sm desktop-no-drag">
+        <button
+          type="button"
+          onClick={() => triggerOpenUpdatePopup({ checkNow: true })}
+          title={t.desktop.checkUpdates}
+          aria-label={t.desktop.checkUpdates}
+          className="w-8 h-8 inline-flex items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+        >
+          <Download className="w-4 h-4" />
+        </button>
+        <button
+          type="button"
+          onClick={() => void toggleDesktopFullscreen().then(setIsFullscreen)}
+          title={t.desktop.fullscreen}
+          aria-label={t.desktop.fullscreen}
+          className="w-8 h-8 inline-flex items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+        >
+          {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+        </button>
+        <button
+          type="button"
+          onClick={() => void minimizeDesktopWindow()}
+          aria-label="Minimize window"
+          className="w-8 h-8 inline-flex items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+        >
+          <Minus className="w-4 h-4" />
+        </button>
+        <button
+          type="button"
+          onClick={() => void toggleMaximizeDesktopWindow()}
+          aria-label="Maximize window"
+          className="w-8 h-8 inline-flex items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+        >
+          <Square className="w-3.5 h-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={() => void closeDesktopWindow()}
+          aria-label="Close window"
+          className="w-8 h-8 inline-flex items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-red-600 hover:text-white transition-colors"
+        >
+          <X className="w-4 h-4" />
+        </button>
+      </div>
+    </div>
+  );
+}
 
 interface AuthViewsProps {
   route: AppRoute;
@@ -438,6 +523,7 @@ export function AuthViews({
     return (
       <div className="min-h-[100dvh] relative overflow-hidden flex items-center justify-center p-4 sm:p-6">
         <InteractiveAuthBackground />
+        <DesktopFramelessAuthStrip />
         <motion.div
           initial={{ opacity: 0, y: 18, scale: 0.98 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -1522,6 +1608,7 @@ export function AuthViews({
   return (
     <div className="min-h-[100dvh] relative overflow-hidden flex flex-col justify-center items-center px-4 py-6 sm:p-6">
       <InteractiveAuthBackground />
+      <DesktopFramelessAuthStrip />
 
       <div className="relative z-10 w-full max-w-[440px] space-y-5">
         {/* Top Bar: Back Button Only (no logo, no language selector) */}

@@ -669,13 +669,20 @@ export interface TranslationDictionary {
     fullscreen: string;
     whatsNew: string;
     whatsNewTitle: string;
+    whatsNewGuide: string;
     updateNow: string;
+    downloadUpdate: string;
+    installNewUpdate: string;
     restartToUpdate: string;
     openInstaller: string;
     refreshToUpdate: string;
     updateReadyTitle: string;
     downloadingUpdate: string;
+    checkingUpdates: string;
+    upToDateHeading: string;
     webUpdateAvailable: string;
+    retryCheck: string;
+    verifiedInstaller: string;
     gotIt: string;
   };
   publicPages: {

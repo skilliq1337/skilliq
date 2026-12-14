@@ -185,9 +185,25 @@ export function SiteFooter({
 
         {/* Bottom Copyright Strip */}
         <div className="pt-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
-          <p className="font-medium text-slate-700 dark:text-slate-300">
-            {t.publicPages.footerCopyrightNotice}
-          </p>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <p className="font-medium text-slate-700 dark:text-slate-300">
+              {t.publicPages.footerCopyrightNotice}
+            </p>
+            <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">
+              •
+            </span>
+            <p className="text-slate-500 dark:text-slate-400">
+              built by :{' '}
+              <a
+                href="http://atlasvcard.vercel.app/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-semibold text-slate-800 dark:text-slate-200 hover:text-blue-600 dark:hover:text-blue-400 underline decoration-slate-300 dark:decoration-slate-700 underline-offset-4 hover:decoration-blue-600 dark:hover:decoration-blue-400 transition-colors"
+              >
+                ATLAS
+              </a>
+            </p>
+          </div>
 
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2 shrink-0">
             <button

@@ -42,8 +42,8 @@ import type {
   DesktopUpdateChannel,
   DesktopUpdateStatusPayload,
 } from '../../../electron/preload.ts';
-import { triggerOpenWhatsNewModal } from '../common/UpdateWhatsNewSystem.tsx';
-import { applyWebUpdate, checkForWebUpdate } from '../../lib/webUpdater.ts';
+import { triggerOpenUpdatePopup, triggerOpenWhatsNewModal } from '../common/UpdateWhatsNewSystem.tsx';
+import { checkForWebUpdate } from '../../lib/webUpdater.ts';
 import {
   resolvePrivacySettings,
   sanitizeCareerInfo,
@@ -1970,11 +1970,11 @@ export function SettingsView({ onOpenProfile }: { onOpenProfile?: () => void }) 
                     desktopUpdateState?.status === 'downloading'
                   }
                   onClick={async () => {
+                    triggerOpenUpdatePopup({ checkNow: true });
                     if (!isElectronEnvironment()) {
                       const webRes = await checkForWebUpdate();
                       if (webRes.available) {
                         setUpdateMsg(`${t.desktop.webUpdateAvailable} (v${webRes.version || APP_VERSION})`);
-                        void applyWebUpdate();
                       } else {
                         setUpdateMsg(`${t.desktop.upToDate} (v${APP_VERSION})`);
                       }
@@ -2022,7 +2022,7 @@ export function SettingsView({ onOpenProfile }: { onOpenProfile?: () => void }) 
                     }}
                     className="h-8 px-3 rounded-lg bg-blue-600 text-white text-xs font-medium hover:bg-blue-700"
                   >
-                    {t.desktop.updateNow}
+                    {t.desktop.downloadUpdate}
                   </button>
                 </div>
               </div>
@@ -2079,9 +2079,7 @@ export function SettingsView({ onOpenProfile }: { onOpenProfile?: () => void }) 
                     }}
                     className="h-8 px-3 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
                   >
-                    {desktopUpdateState.installMode === 'installer-download'
-                      ? t.desktop.openInstaller
-                      : t.desktop.restartToUpdate}
+                    {t.desktop.installNewUpdate}
                   </button>
                 </div>
               </div>

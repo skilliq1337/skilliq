@@ -56,9 +56,8 @@ import {
 } from '../../shared/publicProfile.ts';
 import { BrandLogo } from '../common/BrandLogo.tsx';
 import { CountryFlag, LANGUAGE_OPTIONS } from '../common/LanguageFlag.tsx';
+import { triggerOpenUpdatePopup } from '../common/UpdateWhatsNewSystem.tsx';
 import {
-  APP_VERSION,
-  checkDesktopUpdates,
   closeDesktopWindow,
   getDesktopInfo,
   isElectronEnvironment,
@@ -138,7 +137,6 @@ export function ModernNavbar({
   const [mobileTaxonomyOpen, setMobileTaxonomyOpen] = useState(false);
   const [mobileExpandedTaxIds, setMobileExpandedTaxIds] = useState<Set<string>>(() => new Set());
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [updateBanner, setUpdateBanner] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const inElectron = isElectronEnvironment();
   const showWebDownload = isWebBrowserEnvironment();
@@ -427,14 +425,9 @@ export function ModernNavbar({
     ? formatPublicHandle(profile?.privacy?.username, displayName, firebaseUser.uid)
     : '';
 
-  const handleCheckUpdates = async () => {
-    const res = await checkDesktopUpdates();
-    if (res.status === 'available') {
-      setUpdateBanner(`${t.desktop.updateAvailable} (v${res.version || ''})`);
-    } else {
-      setUpdateBanner(`${t.desktop.upToDate} (v${res.version || APP_VERSION})`);
-    }
-    setTimeout(() => setUpdateBanner(null), 5000);
+  const handleCheckUpdates = () => {
+    setOpenMenu(null);
+    triggerOpenUpdatePopup({ checkNow: true });
   };
 
   const navLinks: Array<{
@@ -499,7 +492,9 @@ export function ModernNavbar({
   return (
     <header
       ref={containerRef}
-      className="sticky top-0 z-40 shrink-0 border-b border-slate-200/90 dark:border-slate-800/90 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md select-none"
+      className={`sticky top-0 z-40 shrink-0 border-b border-slate-200/90 dark:border-slate-800/90 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md select-none ${
+        inElectron ? 'desktop-drag-region' : ''
+      }`}
     >
       <div className="w-full max-w-[1600px] mx-auto px-3 sm:px-5 lg:px-6 xl:px-8 h-14 sm:h-[68px] flex items-center justify-between gap-2 lg:gap-3 xl:gap-4">
         {/* Zone 1: Clear Brand Logo (never shrinks/overlaps) */}
@@ -567,12 +562,6 @@ export function ModernNavbar({
             >
               <WifiOff className="w-3.5 h-3.5" />
               <span>{t.common.offline}</span>
-            </span>
-          )}
-
-          {updateBanner && (
-            <span className="hidden 2xl:inline text-xs font-medium text-blue-600 dark:text-blue-400 max-w-[200px] truncate">
-              {updateBanner}
             </span>
           )}
 
@@ -1085,10 +1074,10 @@ export function ModernNavbar({
               {showDesktopControls && (
                 <button
                   type="button"
-                  onClick={() => void handleCheckUpdates()}
+                  onClick={handleCheckUpdates}
                   title={t.desktop.checkUpdates}
                   aria-label={t.desktop.checkUpdates}
-                  className="hidden xl:inline-flex w-8 h-8 items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                  className="inline-flex w-8 h-8 items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
                 >
                   <Download className="w-4 h-4" />
                 </button>
@@ -1151,7 +1140,7 @@ export function ModernNavbar({
 
           {/* Responsive Learning Taxonomy Mega Menu Panel (Laptop/Desktop >= 1024px) */}
       {openMenu === 'taxonomy' && categories.length > 0 && (
-        <div className="hidden lg:block absolute inset-x-4 xl:inset-x-8 top-full mt-2 mx-auto max-w-[1060px] rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl z-50 overflow-hidden">
+        <div className="desktop-no-drag hidden lg:block absolute inset-x-4 xl:inset-x-8 top-full mt-2 mx-auto max-w-[1060px] rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl z-50 overflow-hidden">
           {/* Mega Menu Header: Title, Destination Switcher & Topic Search */}
           <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-3">
