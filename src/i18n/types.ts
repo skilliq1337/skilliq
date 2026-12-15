@@ -197,6 +197,10 @@ export interface TranslationDictionary {
     allCategoriesShortcut: string;
     exploreBranchCta: string;
     searchTopicsPlaceholder: string;
+    offlineVideoTitle: string;
+    offlineVideoHint: string;
+    retryConnection: string;
+    offlineCourseUnavailable: string;
   };
   projects: {
     title: string;
@@ -684,6 +688,33 @@ export interface TranslationDictionary {
     retryCheck: string;
     verifiedInstaller: string;
     gotIt: string;
+    reloadApp: string;
+    reloadSoundOn: string;
+    reloadSoundOff: string;
+    reloadStageConnect: string;
+    reloadStageSync: string;
+    reloadStageReady: string;
+    welcomePreviewBtn: string;
+    welcomeBack: string;
+    welcomeContinue: string;
+    welcomeGetStarted: string;
+    welcomeSkip: string;
+    welcomeStep1Eyebrow: string;
+    welcomeStep1Title: string;
+    welcomeStep1Body: string;
+    welcomeStep2Eyebrow: string;
+    welcomeStep2Title: string;
+    welcomeStep2Body: string;
+    welcomeStep3Eyebrow: string;
+    welcomeStep3Title: string;
+    welcomeStep3Body: string;
+    welcomeStep4Eyebrow: string;
+    welcomeStep4Title: string;
+    welcomeStep4Body: string;
+    welcomeStudentMsgTitle: string;
+    welcomeStudentMsgBody: string;
+    welcomeThanksTitle: string;
+    welcomeThanksBody: string;
   };
   publicPages: {
     desktopAppBtn: string;

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { CheckCircle2, ShieldCheck } from 'lucide-react';
+import { CheckCircle2, Monitor, ShieldCheck } from 'lucide-react';
 import { doc, setDoc } from 'firebase/firestore';
 import { db } from '../../lib/firebase.ts';
 import { useI18n } from '../../i18n/index.tsx';
@@ -19,6 +19,8 @@ import {
 import { isProjectCourse } from '../../shared/learning.ts';
 import { canAssignUserRole } from '../../shared/telemetry.ts';
 import { apiFetch } from '../../lib/apiClient.ts';
+import { isGoogleAiStudioEnvironment } from '../../lib/runtimeConfig.ts';
+import { triggerDesktopWelcomePreview } from '../desktop/DesktopWelcomeOnboarding.tsx';
 import { AdminAnalyticsOverview } from './AdminAnalyticsOverview.tsx';
 import { AdminAuditLogPanel } from './AdminAuditLogPanel.tsx';
 import { AdminCategoriesPanel } from './AdminCategoriesPanel.tsx';
@@ -380,6 +382,17 @@ export function AdminDashboardView() {
             {youtubeConfigured ? 'Configured' : 'Not Configured'}
           </p>
         </div>
+
+        {isAdmin && isGoogleAiStudioEnvironment() && (
+          <button
+            type="button"
+            onClick={() => triggerDesktopWelcomePreview()}
+            className="h-9 px-3.5 rounded-xl border border-blue-200 dark:border-blue-800/80 bg-blue-50/80 dark:bg-blue-950/50 hover:bg-blue-100 dark:hover:bg-blue-900/60 text-blue-700 dark:text-blue-300 text-xs font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap"
+          >
+            <Monitor className="w-4 h-4 shrink-0" />
+            <span>{t.desktop.welcomePreviewBtn}</span>
+          </button>
+        )}
       </div>
 
       {/* Tab Strip */}

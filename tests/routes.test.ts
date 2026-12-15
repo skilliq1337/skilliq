@@ -47,7 +47,7 @@ describe('Public Info Routes & URL Path Mapping', () => {
 });
 
 describe('Cross-Platform Availability & Permanent Desktop Release Links', () => {
-  it('exposes Web and Desktop (Windows, macOS, Linux) as available with stable URLs while keeping mobile Coming Soon', () => {
+  it('exposes Web, Windows, and Linux as available with stable URLs while keeping macOS and mobile Coming Soon', () => {
     expect(PLATFORM_AVAILABILITY.map((p) => p.platformId).sort()).toEqual([
       'android',
       'ios',
@@ -62,7 +62,7 @@ describe('Cross-Platform Availability & Permanent Desktop Release Links', () => 
     expect(web?.routeTarget).toBe('explore');
     expect(web?.downloadUrl).toBe('/courses');
 
-    for (const desktopId of ['windows', 'macos', 'linux'] as const) {
+    for (const desktopId of ['windows', 'linux'] as const) {
       const entry = getPlatformAvailabilityById(desktopId);
       expect(entry?.status).toBe('available');
       expect(entry?.routeTarget).toBeNull();
@@ -72,8 +72,8 @@ describe('Cross-Platform Availability & Permanent Desktop Release Links', () => 
       expect(entry?.downloadOptions?.length).toBeGreaterThanOrEqual(1);
     }
 
-    for (const mobileId of ['android', 'ios'] as const) {
-      const entry = getPlatformAvailabilityById(mobileId);
+    for (const standbyId of ['macos', 'android', 'ios'] as const) {
+      const entry = getPlatformAvailabilityById(standbyId);
       expect(entry?.status).toBe('coming_soon');
       expect(entry?.downloadUrl).toBeNull();
       expect(entry?.routeTarget).toBeNull();

@@ -195,7 +195,7 @@ export function SiteFooter({
             <p className="text-slate-500 dark:text-slate-400">
               built by :{' '}
               <a
-                href="http://atlasvcard.vercel.app/"
+                href="https://atlasvcard.vercel.app/"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="font-semibold text-slate-800 dark:text-slate-200 hover:text-blue-600 dark:hover:text-blue-400 underline decoration-slate-300 dark:decoration-slate-700 underline-offset-4 hover:decoration-blue-600 dark:hover:decoration-blue-400 transition-colors"

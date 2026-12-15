@@ -78,6 +78,9 @@ const api: DesktopBridgeAPI = {
     ipcRenderer.on('desktop:fullscreen-changed', handler);
     return () => ipcRenderer.removeListener('desktop:fullscreen-changed', handler);
   },
+  getWelcomeStatus: () =>
+    ipcRenderer.invoke('app:get-welcome-status') as Promise<{ seen: boolean; seenAt?: string }>,
+  markWelcomeSeen: () => ipcRenderer.invoke('app:mark-welcome-seen') as Promise<boolean>,
 };
 
 contextBridge.exposeInMainWorld('skilliqDesktop', api);

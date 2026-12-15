@@ -12,10 +12,12 @@ import {
   Minimize2,
   Pause,
   Play,
+  RefreshCw,
   SlidersHorizontal,
   Sparkles,
   Volume2,
   VolumeX,
+  WifiOff,
 } from 'lucide-react';
 import {
   calculateWatchedPercentage,
@@ -124,19 +126,51 @@ function formatQualityLabel(q: string): string {
   return QUALITY_LABELS[q] || q.toUpperCase();
 }
 
-function loadYouTubeIframeApi(): Promise<void> {
+function loadYouTubeIframeApi(timeoutMs = 8000): Promise<void> {
   if (window.YT?.Player) return Promise.resolve();
-  return new Promise((resolve) => {
-    const existing = document.querySelector('script[src="https://www.youtube.com/iframe_api"]');
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return Promise.reject(new Error('offline'));
+  }
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finishResolve = () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      resolve();
+    };
+    const finishReject = (reason: string) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      reject(new Error(reason));
+    };
+
+    const timer = window.setTimeout(() => {
+      finishReject('youtube_api_timeout');
+    }, timeoutMs);
+
+    const existing = document.querySelector<HTMLScriptElement>(
+      'script[src="https://www.youtube.com/iframe_api"]'
+    );
     const prevReady = window.onYouTubeIframeAPIReady;
     window.onYouTubeIframeAPIReady = () => {
       prevReady?.();
-      resolve();
+      finishResolve();
     };
     if (!existing) {
       const tag = document.createElement('script');
       tag.src = 'https://www.youtube.com/iframe_api';
+      tag.onerror = () => {
+        tag.remove();
+        finishReject('youtube_api_load_error');
+      };
       document.head.appendChild(tag);
+    } else {
+      existing.addEventListener('error', () => {
+        existing.remove();
+        finishReject('youtube_api_load_error');
+      }, { once: true });
     }
   });
 }
@@ -179,6 +213,11 @@ export function YouTubeLearningPlayer({
   const [qualityMenuOpen, setQualityMenuOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [videoErrorCode, setVideoErrorCode] = useState<number | null>(null);
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [apiLoadFailed, setApiLoadFailed] = useState(false);
+  const [retryNonce, setRetryNonce] = useState(0);
   const [controlsVisible, setControlsVisible] = useState(true);
   const hideControlsTimerRef = useRef<number | null>(null);
 
@@ -186,6 +225,25 @@ export function YouTubeLearningPlayer({
   const [watchedSeconds, setWatchedSeconds] = useState<number>(isCompleted ? durationSeconds : 0);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const onOnline = () => {
+      setIsOnline(true);
+      setApiLoadFailed(false);
+      setVideoErrorCode(null);
+      setRetryNonce((n) => n + 1);
+    };
+    const onOffline = () => {
+      setIsOnline(false);
+      setIsPlaying(false);
+    };
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
 
   // Keep latest values/callbacks in refs so player is NEVER destroyed mid-playback when props update
   const onTimeUpdateRef = useRef(onTimeUpdate);
@@ -353,16 +411,22 @@ export function YouTubeLearningPlayer({
     setCurrentTime(startSec);
     setIsPlaying(false);
     setVideoErrorCode(null);
+    setApiLoadFailed(false);
     setQualityMenuOpen(false);
     setWatchedPercent(initialPct);
     setWatchedSeconds(initialSec);
     setError(null);
 
+    if (!isOnline) {
+      return;
+    }
+
     let active = true;
     let pollTimer: number | null = null;
 
-    void loadYouTubeIframeApi().then(() => {
-      if (!active || !containerRef.current || !window.YT?.Player) return;
+    void loadYouTubeIframeApi()
+      .then(() => {
+        if (!active || !containerRef.current || !window.YT?.Player) return;
 
       containerRef.current.innerHTML = '';
       const mount = document.createElement('div');
@@ -582,7 +646,12 @@ export function YouTubeLearningPlayer({
           lastSampleTimeRef.current = current;
         }
       }, 500);
-    });
+      })
+      .catch(() => {
+        if (!active) return;
+        setIsPlaying(false);
+        setApiLoadFailed(true);
+      });
 
     return () => {
       active = false;
@@ -594,7 +663,7 @@ export function YouTubeLearningPlayer({
       }
       playerRef.current = null;
     };
-  }, [applyCaptionsState, submitLessonCompletion, videoId]);
+  }, [applyCaptionsState, isOnline, retryNonce, submitLessonCompletion, videoId]);
 
   const togglePlayPause = () => {
     const p = playerRef.current;
@@ -701,7 +770,30 @@ export function YouTubeLearningPlayer({
         />
 
         {/* Protective Play/Pause Shield blocking native scrubbing, speed menu & overlays */}
-        {videoErrorCode === null ? (
+        {!isOnline || apiLoadFailed ? (
+          <div className="absolute inset-0 z-20 bg-slate-950/95 text-white flex flex-col items-center justify-center p-4 sm:p-6 text-center space-y-2.5 sm:space-y-3 overflow-y-auto">
+            <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl bg-blue-500/15 border border-blue-400/30 flex items-center justify-center text-blue-400 shrink-0">
+              <WifiOff className="w-5 h-5 sm:w-6 sm:h-6" />
+            </div>
+            <h3 className="font-display text-sm sm:text-lg font-bold">
+              {t.learning.offlineVideoTitle}
+            </h3>
+            <p className="text-xs sm:text-sm text-slate-300 max-w-md">{t.learning.offlineVideoHint}</p>
+            <button
+              type="button"
+              onClick={() => {
+                setIsOnline(typeof navigator !== 'undefined' ? navigator.onLine : true);
+                setApiLoadFailed(false);
+                setVideoErrorCode(null);
+                setRetryNonce((n) => n + 1);
+              }}
+              className="mt-1 h-8 sm:h-9 px-3.5 sm:px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center gap-2 transition-colors"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>{t.learning.retryConnection}</span>
+            </button>
+          </div>
+        ) : videoErrorCode === null ? (
           <div
             role="button"
             tabIndex={0}
@@ -745,7 +837,7 @@ export function YouTubeLearningPlayer({
         )}
 
         {/* Locked Custom Control Bar: Auto-hides on playback for distraction-free learning */}
-        {videoErrorCode === null && (
+        {isOnline && !apiLoadFailed && videoErrorCode === null && (
           <div
             onClick={(e) => e.stopPropagation()}
             onMouseMove={(e) => {

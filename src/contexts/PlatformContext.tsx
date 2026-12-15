@@ -822,16 +822,20 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
       if (lessonsByCourseId[courseId]?.length) {
         return lessonsByCourseId[courseId];
       }
-      const lessons = await fetchCourseLessons(courseId);
-      setLessonsByCourseId((prev) => ({ ...prev, [courseId]: lessons }));
-      return lessons;
+      try {
+        const lessons = await fetchCourseLessons(courseId);
+        setLessonsByCourseId((prev) => ({ ...prev, [courseId]: lessons }));
+        return lessons;
+      } catch {
+        return lessonsByCourseId[courseId] || [];
+      }
     },
     [lessonsByCourseId]
   );
 
   // Automatically backfill missing certificates for any completed playlist
   useEffect(() => {
-    if (!firebaseUser || courses.length === 0) return;
+    if (!firebaseUser || courses.length === 0 || !isOnline) return;
 
     const candidateCourseIds = new Set<string>();
     for (const cp of courseProgress) {
@@ -854,7 +858,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
 
     let cancelled = false;
     void (async () => {
-      const token = await getIdToken();
+      const token = await getIdToken().catch(() => null);
       if (!token || cancelled) return;
 
       for (const course of missingCourses) {
@@ -931,7 +935,9 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     firebaseUser,
     getIdToken,
     isAdmin,
+    isOnline,
     lessonProgress,
+    platformSettings.enableProjectsCertificates,
     profile?.fullName,
   ]);
 

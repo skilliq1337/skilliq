@@ -3,7 +3,9 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocFromCache,
   getDocs,
+  getDocsFromCache,
   limit,
   onSnapshot,
   orderBy,
@@ -12,6 +14,7 @@ import {
   updateDoc,
   where,
   writeBatch,
+  type Query,
   type Unsubscribe,
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from './firebase.ts';
@@ -78,14 +81,71 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   updatedAt: new Date().toISOString(),
 };
 
-function stripUndefinedFields<T extends Record<string, unknown>>(obj: T): T {
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(obj)) {
-    if (v !== undefined) {
-      out[k] = v;
-    }
+export function stripUndefinedDeep<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((item) => stripUndefinedDeep(item)) as unknown as T;
   }
-  return out as T;
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (v !== undefined) {
+        out[k] = stripUndefinedDeep(v);
+      }
+    }
+    return out as T;
+  }
+  return value;
+}
+
+function isClientOnline(): boolean {
+  return typeof navigator === 'undefined' ? true : navigator.onLine;
+}
+
+/**
+ * When offline, Firestore's persistentLocalCache stores writes locally in IndexedDB
+ * and resolves the Promise only after a server ACK. Deferring the await offline keeps
+ * desktop UI responsive and lets Firestore auto-sync on reconnect.
+ */
+async function commitOfflineSafeWrite(op: Promise<unknown>, context: string): Promise<void> {
+  if (!isClientOnline()) {
+    void op.catch((err) => {
+      console.warn(`Deferred offline Firestore write (${context}):`, err);
+    });
+    return;
+  }
+  await op;
+}
+
+async function getDocsWithCacheFallback(q: Query) {
+  try {
+    return await getDocs(q);
+  } catch (err) {
+    if (!isClientOnline()) {
+      return await getDocsFromCache(q);
+    }
+    throw err;
+  }
+}
+
+const LESSONS_CACHE_PREFIX = 'skilliq_lessons_cache_';
+
+function readCachedLessons(courseId: string): VideoLesson[] {
+  try {
+    const raw = localStorage.getItem(`${LESSONS_CACHE_PREFIX}${sanitizeId(courseId)}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? (parsed as VideoLesson[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeCachedLessons(courseId: string, lessons: VideoLesson[]): void {
+  try {
+    localStorage.setItem(`${LESSONS_CACHE_PREFIX}${sanitizeId(courseId)}`, JSON.stringify(lessons));
+  } catch {
+    // ignore storage quota errors
+  }
 }
 
 export function sanitizeId(raw: string): string {
@@ -167,18 +227,20 @@ export async function flushOfflineProgressQueue(
 
 export async function fetchCategories(): Promise<Category[]> {
   try {
-    const snap = await getDocs(query(collection(db, 'categories'), orderBy('name', 'asc')));
+    const snap = await getDocsWithCacheFallback(query(collection(db, 'categories'), orderBy('name', 'asc')));
     return snap.docs.map((d) => d.data() as Category);
   } catch (error) {
+    if (!isClientOnline()) return [];
     handleFirestoreError(error, OperationType.LIST, 'categories');
   }
 }
 
 export async function fetchCreators(): Promise<CreatorChannel[]> {
   try {
-    const snap = await getDocs(collection(db, 'creators'));
+    const snap = await getDocsWithCacheFallback(collection(db, 'creators'));
     return snap.docs.map((d) => d.data() as CreatorChannel);
   } catch (error) {
+    if (!isClientOnline()) return [];
     handleFirestoreError(error, OperationType.LIST, 'creators');
   }
 }
@@ -197,7 +259,7 @@ export async function fetchCourses(
     });
 
     if (mode === 'admin') {
-      const snap = await getDocs(query(collection(db, 'courses')));
+      const snap = await getDocsWithCacheFallback(query(collection(db, 'courses')));
       return snap.docs
         .map((d) => mapDoc(d.data() as Course))
         .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
@@ -205,8 +267,8 @@ export async function fetchCourses(
 
     if (mode === 'partner' && partnerUid) {
       const [pubSnap, ownSnap] = await Promise.all([
-        getDocs(query(collection(db, 'courses'), where('status', '==', 'published'))),
-        getDocs(query(collection(db, 'courses'), where('submittedByUid', '==', partnerUid))),
+        getDocsWithCacheFallback(query(collection(db, 'courses'), where('status', '==', 'published'))),
+        getDocsWithCacheFallback(query(collection(db, 'courses'), where('submittedByUid', '==', partnerUid))),
       ]);
       const byId = new Map<string, Course>();
       for (const d of pubSnap.docs) {
@@ -222,23 +284,46 @@ export async function fetchCourses(
       );
     }
 
-    const snap = await getDocs(query(collection(db, 'courses'), where('status', '==', 'published')));
+    const snap = await getDocsWithCacheFallback(
+      query(collection(db, 'courses'), where('status', '==', 'published'))
+    );
     return snap.docs
       .map((d) => mapDoc(d.data() as Course))
       .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   } catch (error) {
+    if (!isClientOnline()) return [];
     handleFirestoreError(error, OperationType.LIST, 'courses');
   }
 }
 
 export async function fetchCourseLessons(courseId: string): Promise<VideoLesson[]> {
+  const q = query(collection(db, 'videos'), where('courseId', '==', courseId));
   try {
-    const q = query(collection(db, 'videos'), where('courseId', '==', courseId));
-    const snap = await getDocs(q);
-    return snap.docs
+    const snap = await getDocsWithCacheFallback(q);
+    const lessons = snap.docs
       .map((d) => d.data() as VideoLesson)
       .sort((a, b) => a.orderIndex - b.orderIndex);
+    if (lessons.length > 0) {
+      writeCachedLessons(courseId, lessons);
+      return lessons;
+    }
+    if (!isClientOnline()) {
+      return readCachedLessons(courseId);
+    }
+    return lessons;
   } catch (error) {
+    if (!isClientOnline()) {
+      try {
+        const cachedSnap = await getDocsFromCache(q);
+        const cachedDocs = cachedSnap.docs
+          .map((d) => d.data() as VideoLesson)
+          .sort((a, b) => a.orderIndex - b.orderIndex);
+        if (cachedDocs.length > 0) return cachedDocs;
+      } catch {
+        // fall through to localStorage lesson cache
+      }
+      return readCachedLessons(courseId);
+    }
     handleFirestoreError(error, OperationType.LIST, `videos?courseId=${courseId}`);
   }
 }
@@ -252,7 +337,7 @@ export async function fetchMasterclasses(
       typeof roleOrAdmin === 'boolean' ? (roleOrAdmin ? 'admin' : 'student') : roleOrAdmin;
 
     if (mode === 'admin') {
-      const snap = await getDocs(query(collection(db, 'masterclasses')));
+      const snap = await getDocsWithCacheFallback(query(collection(db, 'masterclasses')));
       return snap.docs
         .map((d) => d.data() as Masterclass)
         .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
@@ -260,8 +345,8 @@ export async function fetchMasterclasses(
 
     if (mode === 'partner' && partnerUid) {
       const [pubSnap, ownSnap] = await Promise.all([
-        getDocs(query(collection(db, 'masterclasses'), where('status', '==', 'published'))),
-        getDocs(query(collection(db, 'masterclasses'), where('submittedByUid', '==', partnerUid))),
+        getDocsWithCacheFallback(query(collection(db, 'masterclasses'), where('status', '==', 'published'))),
+        getDocsWithCacheFallback(query(collection(db, 'masterclasses'), where('submittedByUid', '==', partnerUid))),
       ]);
       const byId = new Map<string, Masterclass>();
       for (const d of pubSnap.docs) {
@@ -277,13 +362,14 @@ export async function fetchMasterclasses(
       );
     }
 
-    const snap = await getDocs(
+    const snap = await getDocsWithCacheFallback(
       query(collection(db, 'masterclasses'), where('status', '==', 'published'))
     );
     return snap.docs
       .map((d) => d.data() as Masterclass)
       .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   } catch (error) {
+    if (!isClientOnline()) return [];
     handleFirestoreError(error, OperationType.LIST, 'masterclasses');
   }
 }
@@ -456,8 +542,9 @@ export function subscribeMasterclasses(
 }
 
 export async function fetchPlatformSettings(): Promise<PlatformSettings> {
+  const settingsRef = doc(db, 'platformSettings', 'global');
   try {
-    const snap = await getDoc(doc(db, 'platformSettings', 'global'));
+    const snap = await getDoc(settingsRef);
     if (snap.exists()) {
       return {
         ...DEFAULT_PLATFORM_SETTINGS,
@@ -466,6 +553,17 @@ export async function fetchPlatformSettings(): Promise<PlatformSettings> {
     }
     return DEFAULT_PLATFORM_SETTINGS;
   } catch {
+    try {
+      const cached = await getDocFromCache(settingsRef);
+      if (cached.exists()) {
+        return {
+          ...DEFAULT_PLATFORM_SETTINGS,
+          ...(cached.data() as Partial<PlatformSettings>),
+        };
+      }
+    } catch {
+      // ignore missing cache
+    }
     return DEFAULT_PLATFORM_SETTINGS;
   }
 }
@@ -481,6 +579,9 @@ export async function fetchUserLearningState(uid: string): Promise<{
   notifications: AppNotification[];
   lessonNotes: LessonNote[];
 }> {
+  const emptySnap = { docs: [] as Array<{ data: () => unknown }> };
+  const safeGet = (q: Query) => getDocsWithCacheFallback(q).catch(() => emptySnap);
+
   const [
     enrollSnap,
     lpSnap,
@@ -492,15 +593,15 @@ export async function fetchUserLearningState(uid: string): Promise<{
     notifSnap,
     notesSnap,
   ] = await Promise.all([
-    getDocs(query(collection(db, 'enrollments'), where('userId', '==', uid))),
-    getDocs(query(collection(db, 'lessonProgress'), where('userId', '==', uid))),
-    getDocs(query(collection(db, 'courseProgress'), where('userId', '==', uid))),
-    getDocs(query(collection(db, 'certificates'), where('userId', '==', uid))),
-    getDocs(query(collection(db, 'xpTransactions'), where('userId', '==', uid), limit(50))),
-    getDocs(query(collection(db, 'achievements'), where('userId', '==', uid))),
-    getDocs(query(collection(db, 'bookmarks'), where('userId', '==', uid))),
-    getDocs(query(collection(db, 'notifications'), where('userId', '==', uid), limit(30))),
-    getDocs(query(collection(db, 'lessonNotes'), where('userId', '==', uid))).catch(() => null),
+    safeGet(query(collection(db, 'enrollments'), where('userId', '==', uid))),
+    safeGet(query(collection(db, 'lessonProgress'), where('userId', '==', uid))),
+    safeGet(query(collection(db, 'courseProgress'), where('userId', '==', uid))),
+    safeGet(query(collection(db, 'certificates'), where('userId', '==', uid))),
+    safeGet(query(collection(db, 'xpTransactions'), where('userId', '==', uid), limit(50))),
+    safeGet(query(collection(db, 'achievements'), where('userId', '==', uid))),
+    safeGet(query(collection(db, 'bookmarks'), where('userId', '==', uid))),
+    safeGet(query(collection(db, 'notifications'), where('userId', '==', uid), limit(30))),
+    safeGet(query(collection(db, 'lessonNotes'), where('userId', '==', uid))),
   ]);
 
   return {
@@ -512,7 +613,7 @@ export async function fetchUserLearningState(uid: string): Promise<{
     achievements: achSnap.docs.map((d) => d.data() as Achievement),
     bookmarks: bmSnap.docs.map((d) => d.data() as Bookmark),
     notifications: notifSnap.docs.map((d) => d.data() as AppNotification),
-    lessonNotes: notesSnap ? notesSnap.docs.map((d) => d.data() as LessonNote) : [],
+    lessonNotes: notesSnap.docs.map((d) => d.data() as LessonNote),
   };
 }
 
@@ -532,7 +633,10 @@ export async function enrollStudentInCourse(
     currentLessonId: firstLessonId,
   };
   try {
-    await setDoc(doc(db, 'enrollments', id), enrollment, { merge: true });
+    await commitOfflineSafeWrite(
+      setDoc(doc(db, 'enrollments', id), enrollment, { merge: true }),
+      `enrollments/${id}`
+    );
     return enrollment;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `enrollments/${id}`);
@@ -546,10 +650,13 @@ export async function updateEnrollmentAccess(
 ): Promise<void> {
   const id = sanitizeId(`${uid}_${courseId}`);
   try {
-    await updateDoc(doc(db, 'enrollments', id), {
-      lastAccessedAt: new Date().toISOString(),
-      currentLessonId,
-    });
+    await commitOfflineSafeWrite(
+      updateDoc(doc(db, 'enrollments', id), {
+        lastAccessedAt: new Date().toISOString(),
+        currentLessonId,
+      }),
+      `enrollments/${id}`
+    );
   } catch {
     // non-fatal if not enrolled yet
   }
@@ -579,7 +686,7 @@ export async function toggleBookmarkDoc(
   const id = sanitizeId(`${uid}_${itemType}_${itemId}`);
   try {
     if (currentlyBookmarked) {
-      await deleteDoc(doc(db, 'bookmarks', id));
+      await commitOfflineSafeWrite(deleteDoc(doc(db, 'bookmarks', id)), `bookmarks/${id}`);
       return null;
     }
     const bookmark: Bookmark = {
@@ -589,7 +696,7 @@ export async function toggleBookmarkDoc(
       itemId,
       createdAt: new Date().toISOString(),
     };
-    await setDoc(doc(db, 'bookmarks', id), bookmark);
+    await commitOfflineSafeWrite(setDoc(doc(db, 'bookmarks', id), bookmark), `bookmarks/${id}`);
     return bookmark;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `bookmarks/${id}`);
@@ -598,7 +705,10 @@ export async function toggleBookmarkDoc(
 
 export async function markNotificationReadDoc(notificationId: string): Promise<void> {
   try {
-    await updateDoc(doc(db, 'notifications', notificationId), { read: true });
+    await commitOfflineSafeWrite(
+      updateDoc(doc(db, 'notifications', notificationId), { read: true }),
+      `notifications/${notificationId}`
+    );
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `notifications/${notificationId}`);
   }
@@ -625,7 +735,7 @@ export async function fetchUserLessonNotes(uid: string, courseId: string): Promi
       where('userId', '==', uid),
       where('courseId', '==', courseId)
     );
-    const snap = await getDocs(q);
+    const snap = await getDocsWithCacheFallback(q);
     return snap.docs
       .map((d) => d.data() as LessonNote)
       .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
@@ -636,7 +746,10 @@ export async function fetchUserLessonNotes(uid: string, courseId: string): Promi
 
 export async function saveLessonNoteDoc(note: LessonNote): Promise<void> {
   try {
-    await setDoc(doc(db, 'lessonNotes', note.id), note, { merge: true });
+    await commitOfflineSafeWrite(
+      setDoc(doc(db, 'lessonNotes', note.id), note, { merge: true }),
+      `lessonNotes/${note.id}`
+    );
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `lessonNotes/${note.id}`);
   }
@@ -644,7 +757,7 @@ export async function saveLessonNoteDoc(note: LessonNote): Promise<void> {
 
 export async function deleteLessonNoteDoc(noteId: string): Promise<void> {
   try {
-    await deleteDoc(doc(db, 'lessonNotes', noteId));
+    await commitOfflineSafeWrite(deleteDoc(doc(db, 'lessonNotes', noteId)), `lessonNotes/${noteId}`);
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `lessonNotes/${noteId}`);
   }
@@ -676,7 +789,7 @@ export async function writeAuditLog(entry: Omit<AuditLog, 'id' | 'createdAt'>): 
 
 export async function saveCategoryDoc(category: Category): Promise<void> {
   try {
-    const clean = stripUndefinedFields({ ...category });
+    const clean = stripUndefinedDeep({ ...category });
     await setDoc(doc(db, 'categories', category.id), clean, { merge: true });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `categories/${category.id}`);
@@ -698,7 +811,7 @@ export async function saveCourseWithLessons(
 ): Promise<void> {
   try {
     const batch = writeBatch(db);
-    batch.set(doc(db, 'creators', creator.channelId), stripUndefinedFields({ ...creator }), {
+    batch.set(doc(db, 'creators', creator.channelId), stripUndefinedDeep({ ...creator }), {
       merge: true,
     });
     batch.set(
@@ -713,13 +826,13 @@ export async function saveCourseWithLessons(
       },
       { merge: true }
     );
-    const firestoreCourse = stripUndefinedFields({
+    const firestoreCourse = stripUndefinedDeep({
       ...course,
       courseType: isProjectCourse(course) ? ('project' as const) : ('course' as const),
     });
     batch.set(doc(db, 'courses', course.id), firestoreCourse, { merge: true });
     for (const lesson of lessons) {
-      batch.set(doc(db, 'videos', lesson.id), stripUndefinedFields({ ...lesson }), { merge: true });
+      batch.set(doc(db, 'videos', lesson.id), stripUndefinedDeep({ ...lesson }), { merge: true });
     }
     await batch.commit();
   } catch (error) {
@@ -746,12 +859,12 @@ export async function saveMasterclassDoc(
 ): Promise<void> {
   try {
     const batch = writeBatch(db);
-    batch.set(doc(db, 'creators', creator.channelId), stripUndefinedFields({ ...creator }), {
+    batch.set(doc(db, 'creators', creator.channelId), stripUndefinedDeep({ ...creator }), {
       merge: true,
     });
     batch.set(
       doc(db, 'masterclasses', masterclass.id),
-      stripUndefinedFields({
+      stripUndefinedDeep({
         ...masterclass,
         issuesCertificate: false,
       }),
@@ -775,7 +888,7 @@ export async function saveCreatorDoc(creator: CreatorChannel): Promise<void> {
   const safeId = sanitizeId(creator.channelId);
   if (!safeId) throw new Error('Invalid channelId');
   try {
-    const clean = stripUndefinedFields({
+    const clean = stripUndefinedDeep({
       ...creator,
       channelId: safeId,
       channelName: creator.channelName.trim().slice(0, 160),
@@ -799,7 +912,7 @@ export async function deleteCreatorDoc(channelId: string): Promise<void> {
 
 export async function savePlatformSettingsDoc(settings: PlatformSettings): Promise<void> {
   try {
-    await setDoc(doc(db, 'platformSettings', 'global'), stripUndefinedFields({ ...settings }), {
+    await setDoc(doc(db, 'platformSettings', 'global'), stripUndefinedDeep({ ...settings }), {
       merge: true,
     });
   } catch (error) {
@@ -808,8 +921,9 @@ export async function savePlatformSettingsDoc(settings: PlatformSettings): Promi
 }
 
 export async function upsertUserTelemetryDoc(telemetry: UserTelemetry): Promise<void> {
+  if (!isClientOnline()) return;
   try {
-    const clean = stripUndefinedFields({ ...telemetry });
+    const clean = stripUndefinedDeep({ ...telemetry });
     await setDoc(doc(db, 'userTelemetry', telemetry.uid), clean, { merge: true });
   } catch (error) {
     console.warn('User telemetry sync skipped:', error);
@@ -1305,7 +1419,7 @@ export async function createContactMessageDoc(params: {
   if (cleanName.length < 1) {
     throw new Error('Please enter your name.');
   }
-  if (cleanEmail.length < 3 || !cleanEmail.includes('@')) {
+  if (cleanEmail.length < 5 || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
     throw new Error('Please enter a valid reply email address.');
   }
   if (cleanMessage.length < 2) {

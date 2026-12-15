@@ -365,3 +365,50 @@ export function validateDesktopRuntimeConfig(
     issues,
   };
 }
+
+/**
+ * Returns true strictly when running inside the Google AI Studio preview workspace
+ * (never in Electron Desktop and never on public production Web deployments such as skilliq1337.online or vercel.app).
+ */
+export function isGoogleAiStudioEnvironment(overrides?: {
+  hostname?: string;
+  referrer?: string;
+  isElectron?: boolean;
+}): boolean {
+  const inElectron = overrides?.isElectron ?? isElectronEnvironment();
+  if (inElectron) return false;
+
+  const host = (
+    overrides?.hostname ??
+    (typeof window !== 'undefined' ? window.location.hostname : '')
+  )
+    .trim()
+    .toLowerCase();
+
+  if (
+    host &&
+    (/^ais-(?:dev|pre)-/i.test(host) ||
+      (host.endsWith('.run.app') && host.includes('ais-')) ||
+      host.endsWith('.usercontent.goog') ||
+      host === 'aistudio.google.com' ||
+      host.endsWith('.aistudio.google.com'))
+  ) {
+    return true;
+  }
+
+  try {
+    const rawReferrer =
+      overrides?.referrer ?? (typeof document !== 'undefined' ? document.referrer : '');
+    if (rawReferrer) {
+      const refHost = new URL(rawReferrer).hostname.toLowerCase();
+      if (refHost === 'aistudio.google.com' || refHost.endsWith('.aistudio.google.com')) {
+        return true;
+      }
+    }
+  } catch {
+    // ignore invalid referrer URL
+  }
+
+  return false;
+}
+

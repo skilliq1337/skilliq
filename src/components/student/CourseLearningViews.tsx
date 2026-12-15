@@ -117,7 +117,9 @@ export function CourseDetailsView({
   const isBookmarked = bookmarks.some((b) => b.itemType === 'course' && b.itemId === courseId);
 
   useEffect(() => {
-    void ensureCourseLessons(courseId).then(setLessons);
+    void ensureCourseLessons(courseId)
+      .then(setLessons)
+      .catch(() => setLessons([]));
   }, [courseId, ensureCourseLessons]);
 
   const progressMap = useMemo(() => {
@@ -364,6 +366,7 @@ export function LearningPlayerView({
   } = usePlatform();
 
   const [lessons, setLessons] = useState<VideoLesson[]>([]);
+  const [lessonsLoaded, setLessonsLoaded] = useState(false);
   const [selectedLessonId, setSelectedLessonId] = useState<string | undefined>(initialLessonId);
   const [sidebarTab, setSidebarTab] = useState<'syllabus' | 'notes'>('syllabus');
   const [focusMode, setFocusMode] = useState(false);
@@ -415,12 +418,25 @@ export function LearningPlayerView({
   }, []);
 
   useEffect(() => {
-    void ensureCourseLessons(courseId).then((loaded) => {
-      setLessons(loaded);
-      if (!selectedLessonId && loaded.length > 0) {
-        setSelectedLessonId(loaded[0].id);
-      }
-    });
+    let active = true;
+    setLessonsLoaded(false);
+    void ensureCourseLessons(courseId)
+      .then((loaded) => {
+        if (!active) return;
+        setLessons(loaded);
+        if (!selectedLessonId && loaded.length > 0) {
+          setSelectedLessonId(loaded[0].id);
+        }
+      })
+      .catch(() => {
+        if (active) setLessons([]);
+      })
+      .finally(() => {
+        if (active) setLessonsLoaded(true);
+      });
+    return () => {
+      active = false;
+    };
   }, [courseId, ensureCourseLessons, selectedLessonId]);
 
   useEffect(() => {
@@ -551,9 +567,31 @@ export function LearningPlayerView({
   );
 
   if (!course || !activeEntry) {
+    if (!lessonsLoaded) {
+      return (
+        <div className="p-8 text-sm text-slate-500">
+          {t.common.loading}
+        </div>
+      );
+    }
     return (
-      <div className="p-8 text-sm text-slate-500">
-        {t.common.loading}
+      <div className="p-6 sm:p-8 max-w-xl mx-auto space-y-4">
+        <button
+          type="button"
+          onClick={() => onBackToCourse(courseId)}
+          className="inline-flex items-center gap-2 text-sm font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+        >
+          <ArrowLeft className="w-4 h-4 rtl:rotate-180" />
+          <span>{t.common.back}</span>
+        </button>
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-2">
+          <p className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+            {t.common.noResults}
+          </p>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {t.learning.offlineCourseUnavailable}
+          </p>
+        </div>
       </div>
     );
   }

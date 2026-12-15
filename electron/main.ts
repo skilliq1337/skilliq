@@ -11,6 +11,7 @@ import {
   ipcMain,
   Menu,
   nativeImage,
+  net,
   Notification,
   screen,
   session,
@@ -71,6 +72,7 @@ import {
   OFFLINE_QUEUE_FILENAME,
   writeAtomicFileWithRetrySync,
 } from './offlineQueueStore.js';
+import { verifyInstallerFileOnDisk } from './installerVerify.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -459,6 +461,7 @@ function createApplicationMenu(): void {
     onCheckForUpdates: () => {
       void checkForDesktopUpdates();
     },
+    onReloadApp: () => sendToRenderer('desktop:command', 'reload-app'),
     onQuit: () => {
       isQuitting = true;
       app.quit();
@@ -1376,7 +1379,25 @@ async function installConfirmedDesktopUpdate(): Promise<{ ok: boolean; message?:
   }
 
   if (downloadedFallbackInstallerPath && fs.existsSync(downloadedFallbackInstallerPath)) {
-    const installerPath = downloadedFallbackInstallerPath;
+    const verification = verifyInstallerFileOnDisk(
+      downloadedFallbackInstallerPath,
+      app.getPath('downloads'),
+      downloadedFallbackSha256 || ''
+    );
+    if (!verification.ok) {
+      downloadedFallbackInstallerPath = null;
+      downloadedFallbackSha256 = null;
+      downloadedUpdateVersion = null;
+      publishUpdaterState({
+        status: 'error',
+        message: verification.reason,
+        category: 'integrity',
+        recoverable: true,
+        requiresManualReinstall: false,
+      });
+      return { ok: false, message: verification.reason };
+    }
+    const installerPath = verification.resolvedPath;
     try {
       const openErr = await shell.openPath(installerPath);
       if (openErr) {
@@ -1641,6 +1662,41 @@ function registerIpcHandlers(): void {
     };
   });
 
+  ipcMain.handle('app:get-welcome-status', (event) => {
+    assertValidSender(event);
+    const welcomeFile = path.join(app.getPath('userData'), 'desktop-welcome-state.json');
+    try {
+      if (fs.existsSync(welcomeFile)) {
+        const parsed = JSON.parse(fs.readFileSync(welcomeFile, 'utf8')) as {
+          seen?: unknown;
+          seenAt?: unknown;
+        };
+        return {
+          seen: parsed.seen === true,
+          seenAt: typeof parsed.seenAt === 'string' ? parsed.seenAt : undefined,
+        };
+      }
+    } catch {
+      // Fallback to unseen if file is corrupted
+    }
+    return { seen: false };
+  });
+
+  ipcMain.handle('app:mark-welcome-seen', (event) => {
+    assertValidSender(event);
+    const welcomeFile = path.join(app.getPath('userData'), 'desktop-welcome-state.json');
+    try {
+      fs.mkdirSync(path.dirname(welcomeFile), { recursive: true });
+      writeAtomicFileWithRetrySync(
+        welcomeFile,
+        JSON.stringify({ seen: true, seenAt: new Date().toISOString(), version: app.getVersion() }, null, 2)
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  });
+
   ipcMain.handle('app:open-external', async (event, rawUrl) => {
     assertValidSender(event);
     if (typeof rawUrl !== 'string' || !isAllowedExternalUrl(rawUrl)) {
@@ -1821,6 +1877,11 @@ function createMainWindow(): void {
     return { action: 'deny' };
   });
 
+  // Block embedded Chromium <webview> tags from ever attaching inside the desktop window
+  mainWindow.webContents.on('will-attach-webview', (event) => {
+    event.preventDefault();
+  });
+
   // Prevent navigation away from the desktop application
   mainWindow.webContents.on('will-navigate', (event: unknown, targetUrl: unknown) => {
     if (
@@ -1891,6 +1952,10 @@ if (!gotSingleInstanceLock) {
     }
 
     setupSecurityHeaders(csp, activeAllowedOrigins);
+    session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => {
+      callback(false);
+    });
+    session.defaultSession.setPermissionCheckHandler(() => false);
     registerIpcHandlers();
     createApplicationMenu();
     createSystemTray();
@@ -1917,10 +1982,14 @@ if (!gotSingleInstanceLock) {
 
     if (app.isPackaged) {
       setTimeout(() => {
-        void checkForDesktopUpdates();
+        if (net.isOnline()) {
+          void checkForDesktopUpdates();
+        }
       }, 6000);
       setInterval(() => {
-        void checkForDesktopUpdates();
+        if (net.isOnline()) {
+          void checkForDesktopUpdates();
+        }
       }, 4 * 60 * 60 * 1000).unref();
     }
   });

@@ -82,23 +82,8 @@ export const PLATFORM_AVAILABILITY: readonly PlatformAvailabilityEntry[] = [
   {
     platformId: 'macos',
     category: 'desktop',
-    status: 'available',
-    downloadUrl: buildStableLatestReleaseAssetUrl('SKILLIQ-Desktop-macOS-arm64.dmg'),
-    downloadOptions: [
-      {
-        id: 'macos-arm64',
-        label: 'Apple Silicon (M1–M4)',
-        format: '.dmg · arm64',
-        url: buildStableLatestReleaseAssetUrl('SKILLIQ-Desktop-macOS-arm64.dmg'),
-        primary: true,
-      },
-      {
-        id: 'macos-x64',
-        label: 'Intel Mac',
-        format: '.dmg · x64',
-        url: buildStableLatestReleaseAssetUrl('SKILLIQ-Desktop-macOS-x64.dmg'),
-      },
-    ],
+    status: 'coming_soon',
+    downloadUrl: null,
     routeTarget: null,
     packageFormat: 'macOS (.dmg)',
     minimumRequirements: 'macOS 12 Monterey+',
@@ -269,7 +254,7 @@ export const PLATFORM_CAPABILITY_ROWS: readonly PlatformCapabilityRow[] = [
     supportByPlatform: {
       web: 'supported',
       windows: 'supported',
-      macos: 'supported',
+      macos: 'coming_soon',
       linux: 'supported',
       android: 'coming_soon',
       ios: 'coming_soon',
@@ -280,7 +265,7 @@ export const PLATFORM_CAPABILITY_ROWS: readonly PlatformCapabilityRow[] = [
     supportByPlatform: {
       web: 'supported',
       windows: 'supported',
-      macos: 'supported',
+      macos: 'coming_soon',
       linux: 'supported',
       android: 'coming_soon',
       ios: 'coming_soon',
@@ -291,7 +276,7 @@ export const PLATFORM_CAPABILITY_ROWS: readonly PlatformCapabilityRow[] = [
     supportByPlatform: {
       web: 'supported',
       windows: 'supported',
-      macos: 'supported',
+      macos: 'coming_soon',
       linux: 'supported',
       android: 'coming_soon',
       ios: 'coming_soon',
@@ -302,7 +287,7 @@ export const PLATFORM_CAPABILITY_ROWS: readonly PlatformCapabilityRow[] = [
     supportByPlatform: {
       web: 'supported',
       windows: 'supported',
-      macos: 'supported',
+      macos: 'coming_soon',
       linux: 'supported',
       android: 'coming_soon',
       ios: 'coming_soon',
@@ -313,7 +298,7 @@ export const PLATFORM_CAPABILITY_ROWS: readonly PlatformCapabilityRow[] = [
     supportByPlatform: {
       web: 'supported',
       windows: 'supported',
-      macos: 'supported',
+      macos: 'coming_soon',
       linux: 'supported',
       android: 'coming_soon',
       ios: 'coming_soon',
@@ -324,7 +309,7 @@ export const PLATFORM_CAPABILITY_ROWS: readonly PlatformCapabilityRow[] = [
     supportByPlatform: {
       web: 'supported',
       windows: 'supported',
-      macos: 'supported',
+      macos: 'coming_soon',
       linux: 'supported',
       android: 'coming_soon',
       ios: 'coming_soon',
@@ -335,7 +320,7 @@ export const PLATFORM_CAPABILITY_ROWS: readonly PlatformCapabilityRow[] = [
     supportByPlatform: {
       web: 'supported',
       windows: 'supported',
-      macos: 'supported',
+      macos: 'coming_soon',
       linux: 'supported',
       android: 'not_applicable',
       ios: 'not_applicable',
@@ -346,7 +331,7 @@ export const PLATFORM_CAPABILITY_ROWS: readonly PlatformCapabilityRow[] = [
     supportByPlatform: {
       web: 'supported',
       windows: 'supported',
-      macos: 'supported',
+      macos: 'coming_soon',
       linux: 'supported',
       android: 'coming_soon',
       ios: 'coming_soon',
@@ -368,7 +353,7 @@ export const PLATFORM_CAPABILITY_ROWS: readonly PlatformCapabilityRow[] = [
     supportByPlatform: {
       web: 'supported',
       windows: 'supported',
-      macos: 'supported',
+      macos: 'coming_soon',
       linux: 'supported',
       android: 'not_applicable',
       ios: 'not_applicable',

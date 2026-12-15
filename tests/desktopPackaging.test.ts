@@ -23,7 +23,7 @@ describe('Desktop Packaging & Asset Resolution', () => {
     );
   });
 
-  it('exposes permanent version-free release links for Windows, macOS, and Linux while keeping mobile coming_soon', () => {
+  it('exposes permanent version-free release links for Windows and Linux while keeping macOS and mobile coming_soon', () => {
     const webEntry = PLATFORM_AVAILABILITY.find((p) => p.platformId === 'web');
     expect(webEntry?.status).toBe('available');
     expect(webEntry?.routeTarget).toBe('explore');
@@ -33,16 +33,6 @@ describe('Desktop Packaging & Asset Resolution', () => {
     expect(windowsEntry?.downloadUrl).toBe(
       'https://github.com/skilliq1337/skilliq/releases/latest/download/SKILLIQ-Desktop-Windows-Setup.exe'
     );
-
-    const macosEntry = PLATFORM_AVAILABILITY.find((p) => p.platformId === 'macos');
-    expect(macosEntry?.status).toBe('available');
-    expect(macosEntry?.downloadUrl).toBe(
-      'https://github.com/skilliq1337/skilliq/releases/latest/download/SKILLIQ-Desktop-macOS-arm64.dmg'
-    );
-    expect(macosEntry?.downloadOptions?.map((o) => o.url)).toEqual([
-      'https://github.com/skilliq1337/skilliq/releases/latest/download/SKILLIQ-Desktop-macOS-arm64.dmg',
-      'https://github.com/skilliq1337/skilliq/releases/latest/download/SKILLIQ-Desktop-macOS-x64.dmg',
-    ]);
 
     const linuxEntry = PLATFORM_AVAILABILITY.find((p) => p.platformId === 'linux');
     expect(linuxEntry?.status).toBe('available');
@@ -56,7 +46,7 @@ describe('Desktop Packaging & Asset Resolution', () => {
       'https://github.com/skilliq1337/skilliq/releases/latest/download/SKILLIQ-Desktop-Linux-arm64.deb',
     ]);
 
-    for (const id of ['android', 'ios'] as const) {
+    for (const id of ['macos', 'android', 'ios'] as const) {
       const entry = PLATFORM_AVAILABILITY.find((p) => p.platformId === id);
       expect(entry?.status).toBe('coming_soon');
       expect(entry?.downloadUrl).toBeNull();

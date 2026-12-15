@@ -708,12 +708,12 @@ export function runVerifyWorkflows({ rootDir = process.cwd() } = {}) {
     [releaseRaw.includes('SHA256SUMS.txt'), 'release.yml must generate and verify SHA256SUMS.txt'],
     [releaseRaw.includes('release-manifest.json'), 'release.yml must generate release-manifest.json'],
     [releaseRaw.includes('windows-latest'), 'release.yml must include Windows runner'],
-    [releaseRaw.includes('macos-latest'), 'release.yml must include macOS runner'],
+    [releaseRaw.includes('macos-latest'), 'release.yml must include macOS runner option'],
     [releaseRaw.includes('ubuntu-latest'), 'release.yml must include Linux runner'],
-    [!releaseRaw.includes('ENABLE_MACOS_RELEASE'), 'release.yml must not gate or silently skip macOS on tag releases'],
-    [releaseRaw.includes('const includeMac = isTag ? true'), 'release.yml must unconditionally include macOS for tag releases'],
-    [!releaseRaw.includes('inputs.include_macos != false'), 'release.yml must not use inputs.include_macos != false (which evaluates false on push events)'],
-    [releaseRaw.includes("github.event_name == 'push' || inputs.include_macos == true"), 'release.yml must include macOS on all push events'],
+    [releaseRaw.includes('include_macos:'), 'release.yml must declare include_macos input for standby macOS builds'],
+    [releaseRaw.includes('ENABLE_MACOS_RELEASE'), 'release.yml must retain ENABLE_MACOS_RELEASE reference for standby restoration'],
+    [releaseRaw.includes('const macosStandbyEnabled = false;'), 'release.yml must keep macOS build disabled in standby mode right now'],
+    [releaseRaw.includes('const platforms = ["windows", "linux"];'), 'release.yml must always build Windows and Linux installers'],
     [releaseRaw.includes("CSC_IDENTITY_AUTO_DISCOVERY: 'false'"), 'release.yml must support unsigned cross-platform packaging when signing secrets are absent'],
     [!releaseRaw.includes('Missing Windows code-signing secrets'), 'release.yml must not fail builds when optional Windows signing secrets are absent'],
     [!releaseRaw.includes('Missing macOS code-signing secrets'), 'release.yml must not fail builds when optional macOS signing secrets are absent'],
@@ -755,25 +755,29 @@ export function runBuildReleaseNotes({
   winSigned = false,
   macSigned = false,
   macNotarized = false,
+  platforms = ['windows', 'linux'],
 } = {}) {
   const pkg = JSON.parse(fs.readFileSync(path.resolve('package.json'), 'utf8'));
   const targetVersion = String(version || pkg.version || '').trim();
   const entry = getChangelogEntryForVersion(targetVersion) || getLatestChangelogEntry();
+  const activePlatforms = new Set(parsePlatformsList(platforms));
   const sections = [formatChangelogMarkdown(entry), '', '### Installation & Integrity Notes', ''];
   sections.push('- Verify installer integrity before running by checking `SHA256SUMS.txt`.');
-  if (!winSigned) {
+  if (activePlatforms.has('windows') && !winSigned) {
     sections.push(
       '- **Windows (unsigned release)**: Microsoft Defender SmartScreen may show *Windows protected your PC*. Choose **More info -> Run anyway** after verifying SHA-256. In-app automatic update checks verify GitHub Releases via SHA-256 and launch the updated installer.'
     );
   }
-  if (!macSigned) {
-    sections.push(
-      '- **macOS (unsigned / un-notarized release)**: Drag `SKILLIQ Desktop.app` to `/Applications`, then bypass Gatekeeper via **Right-click -> Open** (or **System Settings -> Privacy & Security -> Open Anyway**). In-app update checks download and open verified DMG updates directly.'
-    );
-  } else if (!macNotarized) {
-    sections.push(
-      '- **macOS (signed, un-notarized release)**: Gatekeeper may require **Right-click -> Open** on first launch.'
-    );
+  if (activePlatforms.has('macos')) {
+    if (!macSigned) {
+      sections.push(
+        '- **macOS (unsigned / un-notarized release)**: Drag `SKILLIQ Desktop.app` to `/Applications`, then bypass Gatekeeper via **Right-click -> Open** (or **System Settings -> Privacy & Security -> Open Anyway**). In-app update checks download and open verified DMG updates directly.'
+      );
+    } else if (!macNotarized) {
+      sections.push(
+        '- **macOS (signed, un-notarized release)**: Gatekeeper may require **Right-click -> Open** on first launch.'
+      );
+    }
   }
   return `${sections.join('\n')}\n`;
 }
@@ -855,6 +859,7 @@ function main() {
         winSigned: args['win-signed'] === 'true',
         macSigned: args['mac-signed'] === 'true',
         macNotarized: args['mac-notarized'] === 'true',
+        platforms: args.platforms ? parsePlatformsList(args.platforms) : undefined,
       });
       if (args.out) {
         fs.writeFileSync(path.resolve(args.out), markdown, 'utf8');

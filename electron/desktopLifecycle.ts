@@ -6,6 +6,7 @@ export interface DesktopMenuActions {
   onOpenSearch: () => void;
   onNavigateSettings: () => void;
   onCheckForUpdates: () => void;
+  onReloadApp?: () => void;
   onQuit: () => void;
 }
 
@@ -153,7 +154,13 @@ export function buildDesktopApplicationMenuTemplate(
       label: 'View',
       submenu: [
         { role: 'togglefullscreen' },
-        { role: 'reload' },
+        actions.onReloadApp
+          ? {
+              label: 'Reload',
+              accelerator: 'CmdOrCtrl+R',
+              click: actions.onReloadApp,
+            }
+          : { role: 'reload' },
       ],
     },
   ];

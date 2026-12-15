@@ -414,7 +414,7 @@ export function WorkspaceHeader({
           )}
         </div>
 
-        {/* Electron Desktop Fullscreen, Update Check & Window Controls (Desktop only) */}
+        {/* Electron Controls */}
         {inElectron && (
           <div className="flex items-center gap-0.5 ps-1.5 border-s border-slate-200 dark:border-slate-800">
             <button

@@ -30,12 +30,12 @@ on:
           - beta
           - alpha
       include_macos:
-        description: 'Include macOS build on manual dispatch (tag releases always require Windows, macOS, and Linux)'
+        description: 'Standby (macOS build disabled right now; workflow builds Windows and Linux only)'
         required: true
         type: boolean
-        default: true
+        default: false
       macos_runner:
-        description: 'macOS runner image when Include macOS build is enabled'
+        description: 'Standby macOS runner image (unused while macOS build is disabled)'
         required: true
         type: choice
         default: macos-15
@@ -197,48 +197,53 @@ jobs:
           fi
 
           MAC_SIGNED="false"
-          if [ "$HAS_MAC_CSC_LINK" != "$HAS_MAC_CSC_PASSWORD" ]; then
-            echo "::error::Incomplete macOS code-signing secrets: provide both MAC_CSC_LINK and MAC_CSC_KEY_PASSWORD, or remove both for an unsigned release."
-            FAILED=1
-          elif { [ "$HAS_MAC_CSC_LINK" = "true" ] && [ "$HAS_MAC_CSC_PASSWORD" = "true" ]; } || { [ "$HAS_CSC_LINK" = "true" ] && [ "$HAS_CSC_PASSWORD" = "true" ]; }; then
-            MAC_SIGNED="true"
-          else
-            echo "::notice::macOS Developer ID signing secrets not configured; packaging unsigned macOS DMG/ZIP installers (Gatekeeper bypass required and Squirrel.Mac auto-updates are unsupported)."
-          fi
-
           MAC_NOTARIZED="false"
-          ANY_APPLE_API="false"
-          if [ "$HAS_APPLE_API_KEY" = "true" ] || [ "$HAS_APPLE_API_KEY_ID" = "true" ] || [ "$HAS_APPLE_API_ISSUER" = "true" ]; then
-            ANY_APPLE_API="true"
-          fi
-          ALL_APPLE_API="false"
-          if [ "$HAS_APPLE_API_KEY" = "true" ] && [ "$HAS_APPLE_API_KEY_ID" = "true" ] && [ "$HAS_APPLE_API_ISSUER" = "true" ]; then
-            ALL_APPLE_API="true"
-          fi
-
-          ANY_APPLE_ID="false"
-          if [ "$HAS_APPLE_ID" = "true" ] || [ "$HAS_APPLE_PASSWORD" = "true" ] || [ "$HAS_APPLE_TEAM" = "true" ]; then
-            ANY_APPLE_ID="true"
-          fi
-          ALL_APPLE_ID="false"
-          if [ "$HAS_APPLE_ID" = "true" ] && [ "$HAS_APPLE_PASSWORD" = "true" ] && [ "$HAS_APPLE_TEAM" = "true" ]; then
-            ALL_APPLE_ID="true"
-          fi
-
-          if [ "$ANY_APPLE_API" = "true" ] && [ "$ALL_APPLE_API" != "true" ]; then
-            echo "::error::Incomplete Apple Notary API secrets: configure APPLE_API_KEY, APPLE_API_KEY_ID, and APPLE_API_ISSUER together, or remove all three."
-            FAILED=1
-          elif [ "$ANY_APPLE_ID" = "true" ] && [ "$ALL_APPLE_ID" != "true" ]; then
-            echo "::error::Incomplete Apple ID notarization secrets: configure APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, and APPLE_TEAM_ID together, or remove all three."
-            FAILED=1
-          elif [ "$ALL_APPLE_API" = "true" ] || [ "$ALL_APPLE_ID" = "true" ]; then
-            if [ "$MAC_SIGNED" = "true" ]; then
-              MAC_NOTARIZED="true"
+          MACOS_STANDBY="true"
+          if [ "$MACOS_STANDBY" = "true" ]; then
+            echo "::notice::macOS desktop build is disabled (standby mode); releasing Windows and Linux builds only."
+          else
+            if [ "$HAS_MAC_CSC_LINK" != "$HAS_MAC_CSC_PASSWORD" ]; then
+              echo "::error::Incomplete macOS code-signing secrets: provide both MAC_CSC_LINK and MAC_CSC_KEY_PASSWORD, or remove both for an unsigned release."
+              FAILED=1
+            elif { [ "$HAS_MAC_CSC_LINK" = "true" ] && [ "$HAS_MAC_CSC_PASSWORD" = "true" ]; } || { [ "$HAS_CSC_LINK" = "true" ] && [ "$HAS_CSC_PASSWORD" = "true" ]; }; then
+              MAC_SIGNED="true"
             else
-              echo "::notice::Apple notarization secrets detected without macOS Developer ID signing certificate; notarization skipped for unsigned build."
+              echo "::notice::macOS Developer ID signing secrets not configured; packaging unsigned macOS DMG/ZIP installers (Gatekeeper bypass required and Squirrel.Mac auto-updates are unsupported)."
             fi
-          elif [ "$MAC_SIGNED" = "true" ]; then
-            echo "::notice::macOS certificate is configured without Apple notarization secrets; Gatekeeper notarization will be skipped."
+
+            ANY_APPLE_API="false"
+            if [ "$HAS_APPLE_API_KEY" = "true" ] || [ "$HAS_APPLE_API_KEY_ID" = "true" ] || [ "$HAS_APPLE_API_ISSUER" = "true" ]; then
+              ANY_APPLE_API="true"
+            fi
+            ALL_APPLE_API="false"
+            if [ "$HAS_APPLE_API_KEY" = "true" ] && [ "$HAS_APPLE_API_KEY_ID" = "true" ] && [ "$HAS_APPLE_API_ISSUER" = "true" ]; then
+              ALL_APPLE_API="true"
+            fi
+
+            ANY_APPLE_ID="false"
+            if [ "$HAS_APPLE_ID" = "true" ] || [ "$HAS_APPLE_PASSWORD" = "true" ] || [ "$HAS_APPLE_TEAM" = "true" ]; then
+              ANY_APPLE_ID="true"
+            fi
+            ALL_APPLE_ID="false"
+            if [ "$HAS_APPLE_ID" = "true" ] && [ "$HAS_APPLE_PASSWORD" = "true" ] && [ "$HAS_APPLE_TEAM" = "true" ]; then
+              ALL_APPLE_ID="true"
+            fi
+
+            if [ "$ANY_APPLE_API" = "true" ] && [ "$ALL_APPLE_API" != "true" ]; then
+              echo "::error::Incomplete Apple Notary API secrets: configure APPLE_API_KEY, APPLE_API_KEY_ID, and APPLE_API_ISSUER together, or remove all three."
+              FAILED=1
+            elif [ "$ANY_APPLE_ID" = "true" ] && [ "$ALL_APPLE_ID" != "true" ]; then
+              echo "::error::Incomplete Apple ID notarization secrets: configure APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, and APPLE_TEAM_ID together, or remove all three."
+              FAILED=1
+            elif [ "$ALL_APPLE_API" = "true" ] || [ "$ALL_APPLE_ID" = "true" ]; then
+              if [ "$MAC_SIGNED" = "true" ]; then
+                MAC_NOTARIZED="true"
+              else
+                echo "::notice::Apple notarization secrets detected without macOS Developer ID signing certificate; notarization skipped for unsigned build."
+              fi
+            elif [ "$MAC_SIGNED" = "true" ]; then
+              echo "::notice::macOS certificate is configured without Apple notarization secrets; Gatekeeper notarization will be skipped."
+            fi
           fi
 
           echo "win_signed=$WIN_SIGNED" >> "$GITHUB_OUTPUT"
@@ -262,14 +267,14 @@ jobs:
         env:
           IS_TAG_RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') }}
           EVENT_NAME: ${{ github.event_name }}
-          INCLUDE_MACOS: ${{ github.event_name == 'push' || inputs.include_macos == true }}
+          INCLUDE_MACOS: ${{ inputs.include_macos == true || vars.ENABLE_MACOS_RELEASE == 'true' }}
           MACOS_RUNNER: ${{ inputs.macos_runner || vars.MACOS_RUNNER || 'macos-15' }}
         run: |
           node -e '
             const fs = require("node:fs");
-            const isTag = process.env.IS_TAG_RELEASE === "true";
-            const isPush = process.env.EVENT_NAME === "push";
-            const includeMac = isTag ? true : (isPush || process.env.INCLUDE_MACOS === "true");
+            // macOS build is disabled (standby mode) right now — workflow builds Windows and Linux only.
+            const macosStandbyEnabled = false;
+            const includeMac = macosStandbyEnabled && process.env.INCLUDE_MACOS === "true";
             const macOs = process.env.MACOS_RUNNER || "macos-15";
             const targets = [
               {
@@ -667,6 +672,7 @@ jobs:
           NOTES_FILE="${RUNNER_TEMP}/release-notes.md"
           node scripts/release-tools.mjs release-notes \
             --version "$VERSION" \
+            --platforms "${{ needs.verify.outputs.platforms }}" \
             --win-signed "$WIN_SIGNED" \
             --mac-signed "$MAC_SIGNED" \
             --mac-notarized "$MAC_NOTARIZED" \

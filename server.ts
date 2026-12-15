@@ -415,10 +415,12 @@ async function fetchYouTubeJson<T>(endpoint: string, params: Record<string, stri
 
   const response = await fetch(url.toString(), {
     headers: { Accept: 'application/json' },
+    signal: AbortSignal.timeout(10_000),
   });
   if (!response.ok) {
-    const bodyText = await response.text();
-    throw new Error(`YouTube API error (${response.status}): ${bodyText.slice(0, 200)}`);
+    const bodyText = await response.text().catch(() => '');
+    console.error(`[youtube-api] Upstream error ${response.status} on ${endpoint}:`, bodyText.slice(0, 200));
+    throw new Error(`YouTube API request failed (status ${response.status})`);
   }
   return (await response.json()) as T;
 }
@@ -451,7 +453,7 @@ async function fetchChannelDetails(channelId: string) {
 
   const item = data.items?.[0];
   if (!item) {
-    throw new Error(`YouTube channel not found: ${channelId}`);
+    throw new Error('YouTube channel not found');
   }
 
   const hiddenSubs = Boolean(item.statistics?.hiddenSubscriberCount) || !item.statistics?.subscriberCount;
@@ -792,6 +794,7 @@ export async function createBackendApp(
             Accept: 'application/json',
           },
           body: tokenParams.toString(),
+          signal: AbortSignal.timeout(10_000),
         });
 
         const tokenJson = (await tokenRes.json().catch(() => ({}))) as {
@@ -803,8 +806,12 @@ export async function createBackendApp(
         };
 
         if (!tokenRes.ok || !tokenJson.id_token) {
+          console.warn(
+            '[desktop-oauth] Google token exchange rejected:',
+            tokenJson.error || tokenRes.status
+          );
           res.status(401).json({
-            error: tokenJson.error_description || tokenJson.error || 'Google OAuth exchange failed',
+            error: 'Google OAuth exchange failed',
           });
           return;
         }
@@ -814,6 +821,7 @@ export async function createBackendApp(
         infoUrl.searchParams.set('id_token', tokenJson.id_token);
         const infoRes = await fetch(infoUrl.toString(), {
           headers: { Accept: 'application/json' },
+          signal: AbortSignal.timeout(10_000),
         });
         const infoJson = (await infoRes.json().catch(() => ({}))) as {
           aud?: string;
@@ -831,8 +839,12 @@ export async function createBackendApp(
           expiresIn: tokenJson.expires_in,
         });
       } catch (err) {
+        console.error(
+          '[desktop-oauth] Upstream token exchange error:',
+          err instanceof Error ? err.message : 'unknown'
+        );
         res.status(502).json({
-          error: err instanceof Error ? err.message : 'Unable to complete Google OAuth exchange',
+          error: 'Unable to complete Google OAuth exchange',
         });
       }
     }
@@ -987,7 +999,7 @@ export async function createBackendApp(
         setCached(cacheKey, result);
         res.json(result);
       } catch (err) {
-        const message = err instanceof Error ? err.message : 'Failed to fetch YouTube playlist';
+        const message = err instanceof Error ? err.message : '';
         if (message === 'YOUTUBE_API_KEY_MISSING') {
           res.status(503).json({
             error: 'YOUTUBE_API_KEY is not configured on the server. Add it to your environment secrets.',
@@ -995,7 +1007,11 @@ export async function createBackendApp(
           });
           return;
         }
-        res.status(502).json({ error: message });
+        const safeMessage =
+          message.startsWith('YouTube API request failed') || message === 'YouTube channel not found'
+            ? message
+            : 'Failed to fetch YouTube playlist metadata';
+        res.status(502).json({ error: safeMessage });
       }
     }
   );
@@ -1057,7 +1073,7 @@ export async function createBackendApp(
         setCached(cacheKey, result);
         res.json(result);
       } catch (err) {
-        const message = err instanceof Error ? err.message : 'Failed to fetch YouTube video';
+        const message = err instanceof Error ? err.message : '';
         if (message === 'YOUTUBE_API_KEY_MISSING') {
           res.status(503).json({
             error: 'YOUTUBE_API_KEY is not configured on the server.',
@@ -1065,7 +1081,11 @@ export async function createBackendApp(
           });
           return;
         }
-        res.status(502).json({ error: message });
+        const safeMessage =
+          message.startsWith('YouTube API request failed') || message === 'YouTube channel not found'
+            ? message
+            : 'Failed to fetch YouTube video metadata';
+        res.status(502).json({ error: safeMessage });
       }
     }
   );
@@ -1309,9 +1329,17 @@ export async function createBackendApp(
     requireAuth,
     async (req: AuthedRequest, res: Response) => {
       const uid = req.user!.uid;
-      const body = req.body as Record<string, unknown>;
+      const body = (req.body || {}) as Record<string, unknown>;
+      if (body.itemType !== undefined && body.itemType !== 'course' && body.itemType !== 'masterclass') {
+        res.status(400).json({ error: 'Invalid itemType in report payload' });
+        return;
+      }
       const itemType = body.itemType === 'masterclass' ? 'masterclass' : 'course';
       const allowedIssues = ['broken_video', 'broken_link', 'audio_subtitles', 'wrong_order', 'other'];
+      if (body.issueType !== undefined && (typeof body.issueType !== 'string' || !allowedIssues.includes(body.issueType))) {
+        res.status(400).json({ error: 'Invalid issueType in report payload' });
+        return;
+      }
       const issueType =
         typeof body.issueType === 'string' && allowedIssues.includes(body.issueType)
           ? (body.issueType as 'broken_video' | 'broken_link' | 'audio_subtitles' | 'wrong_order' | 'other')
@@ -1326,8 +1354,21 @@ export async function createBackendApp(
       const description =
         typeof body.description === 'string' ? body.description.trim().slice(0, 2000) : '';
 
-      if (!courseTitle || !lessonTitle || !videoId) {
-        res.status(400).json({ error: 'Missing required report metadata' });
+      if (!courseTitle || !lessonTitle || !/^[a-zA-Z0-9_-]{3,64}$/.test(videoId)) {
+        res.status(400).json({ error: 'Missing or invalid required report metadata' });
+        return;
+      }
+
+      const validDocIdRe = /^[a-zA-Z0-9_-]{1,128}$/;
+      const courseId = typeof body.courseId === 'string' ? body.courseId.trim() : '';
+      const lessonId = typeof body.lessonId === 'string' ? body.lessonId.trim() : '';
+      const channelId = typeof body.channelId === 'string' ? body.channelId.trim() : '';
+      if (
+        (courseId && !validDocIdRe.test(courseId)) ||
+        (lessonId && !validDocIdRe.test(lessonId)) ||
+        (channelId && !validDocIdRe.test(channelId))
+      ) {
+        res.status(400).json({ error: 'Invalid identifier format in report payload' });
         return;
       }
 
@@ -1345,13 +1386,15 @@ export async function createBackendApp(
         reporterName,
         ...(req.user!.email ? { reporterEmail: String(req.user!.email).slice(0, 254) } : {}),
         itemType,
-        ...(typeof body.courseId === 'string' && body.courseId ? { courseId: body.courseId.slice(0, 128) } : {}),
+        ...(courseId ? { courseId } : {}),
         courseTitle,
-        ...(typeof body.lessonId === 'string' && body.lessonId ? { lessonId: body.lessonId.slice(0, 128) } : {}),
+        ...(lessonId ? { lessonId } : {}),
         lessonTitle,
         videoId,
-        ...(typeof body.channelId === 'string' && body.channelId ? { channelId: body.channelId.slice(0, 128) } : {}),
-        ...(typeof body.channelName === 'string' && body.channelName ? { channelName: body.channelName.slice(0, 160) } : {}),
+        ...(channelId ? { channelId } : {}),
+        ...(typeof body.channelName === 'string' && body.channelName.trim()
+          ? { channelName: body.channelName.trim().slice(0, 160) }
+          : {}),
         issueType,
         description,
         status: 'open' as const,
@@ -1379,7 +1422,7 @@ export async function createBackendApp(
     '/api/contact-messages',
     rateLimit(10, 60_000),
     async (req: Request, res: Response) => {
-      const body = req.body as Record<string, unknown>;
+      const body = (req.body || {}) as Record<string, unknown>;
       const senderName =
         typeof body.senderName === 'string' ? body.senderName.trim().slice(0, 120) : '';
       const senderEmail =
@@ -1387,12 +1430,21 @@ export async function createBackendApp(
       const message =
         typeof body.message === 'string' ? body.message.trim().slice(0, 3000) : '';
       const allowedTopics = ['general', 'creator', 'copyright', 'technical'];
+      if (body.topic !== undefined && (typeof body.topic !== 'string' || !allowedTopics.includes(body.topic))) {
+        res.status(400).json({ error: 'Invalid contact topic' });
+        return;
+      }
       const topic =
         typeof body.topic === 'string' && allowedTopics.includes(body.topic)
           ? (body.topic as 'general' | 'creator' | 'copyright' | 'technical')
           : 'general';
 
-      if (senderName.length < 1 || senderEmail.length < 3 || !senderEmail.includes('@') || message.length < 2) {
+      if (
+        senderName.length < 1 ||
+        senderEmail.length < 5 ||
+        !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(senderEmail) ||
+        message.length < 2
+      ) {
         res.status(400).json({ error: 'Invalid contact message payload' });
         return;
       }
@@ -1474,10 +1526,16 @@ export async function createBackendApp(
         return;
       }
 
+      const validDocIdRe = /^[a-zA-Z0-9_-]{1,128}$/;
+      const safeCourseId = typeof courseId === 'string' ? courseId.trim() : '';
+      const safeLessonId = typeof lessonId === 'string' ? lessonId.trim() : '';
       if (
-        typeof courseId !== 'string' ||
-        typeof lessonId !== 'string' ||
+        !validDocIdRe.test(safeCourseId) ||
+        !validDocIdRe.test(safeLessonId) ||
         typeof durationSeconds !== 'number' ||
+        !Number.isFinite(durationSeconds) ||
+        durationSeconds <= 0 ||
+        durationSeconds > 86_400 ||
         !Array.isArray(watchedIntervals) ||
         !Array.isArray(orderedLessons)
       ) {
@@ -1485,17 +1543,17 @@ export async function createBackendApp(
         return;
       }
 
-      // 1. Validate sequential prerequisite on server
-      const sorted = [...orderedLessons].sort((a, b) => a.orderIndex - b.orderIndex);
-      const targetIndex = sorted.findIndex((l) => l.id === lessonId);
-      if (targetIndex === -1) {
+      // 1. Preliminary sequential prerequisite check on submitted syllabus
+      let effectiveSorted = [...orderedLessons].sort((a, b) => a.orderIndex - b.orderIndex);
+      const initialTargetIndex = effectiveSorted.findIndex((l) => l.id === safeLessonId);
+      if (initialTargetIndex === -1) {
         res.status(404).json({ error: 'Lesson not found in course syllabus' });
         return;
       }
 
-      const completedSet = new Set(Array.isArray(alreadyCompletedLessonIds) ? alreadyCompletedLessonIds : []);
-      const priorIncomplete = sorted
-        .slice(0, targetIndex)
+      let completedSet = new Set(Array.isArray(alreadyCompletedLessonIds) ? alreadyCompletedLessonIds : []);
+      const priorIncomplete = effectiveSorted
+        .slice(0, initialTargetIndex)
         .find((l) => l.isAvailable && !completedSet.has(l.id));
       if (priorIncomplete) {
         res.status(409).json({
@@ -1504,159 +1562,289 @@ export async function createBackendApp(
         return;
       }
 
-      // 2. Validate watched intervals against requiredWatchPercent
-      const safeRequired = Math.max(10, Math.min(100, Number(requiredWatchPercent || 100)));
-      const watchedSeconds = calculateWatchedSeconds(watchedIntervals, durationSeconds);
-      const watchedPercent = calculateWatchedPercentage(watchedIntervals, durationSeconds);
+      // 2. Preliminary watched interval check against requiredWatchPercent
+      let effectiveDurationSeconds = durationSeconds;
+      let effectiveRequiredPercent = Math.max(10, Math.min(100, Number(requiredWatchPercent || 100)));
+      let watchedSeconds = calculateWatchedSeconds(watchedIntervals, effectiveDurationSeconds);
+      let watchedPercent = calculateWatchedPercentage(watchedIntervals, effectiveDurationSeconds);
 
-      if (!canCompleteLesson(watchedPercent, safeRequired)) {
+      if (!canCompleteLesson(watchedPercent, effectiveRequiredPercent)) {
         res.status(422).json({
-          error: `Watch at least ${safeRequired}% of the lesson before completing (${watchedPercent}% verified).`,
+          error: `Watch at least ${effectiveRequiredPercent}% of the lesson before completing (${watchedPercent}% verified).`,
           watchedPercent,
-          requiredWatchPercent: safeRequired,
+          requiredWatchPercent: effectiveRequiredPercent,
         });
         return;
       }
 
-      const isDuplicate = completedSet.has(lessonId);
-      const updatedCompletedIds = Array.from(new Set([...completedSet, lessonId]));
-      const courseCompleted = isEligibleForCourseCertificate(
+      let isDuplicate = completedSet.has(safeLessonId);
+      let updatedCompletedIds = Array.from(new Set([...completedSet, safeLessonId]));
+      let courseCompleted = isEligibleForCourseCertificate(
         'course',
         { status: 'published' },
-        sorted,
+        effectiveSorted,
         updatedCompletedIds
       );
 
-      const lessonXp = isDuplicate ? 0 : Math.min(200, Math.max(10, Number(xpPerLesson || 50)));
-      const courseBonusXp = courseCompleted && !isDuplicate ? Math.min(1000, Math.max(50, Number(xpPerCourse || 250))) : 0;
-      const totalAwardedXp = lessonXp + courseBonusXp;
+      let lessonXp = isDuplicate ? 0 : Math.min(200, Math.max(10, Number(xpPerLesson || 50)));
+      let courseBonusXp =
+        courseCompleted && !isDuplicate ? Math.min(1000, Math.max(50, Number(xpPerCourse || 250))) : 0;
+      let totalAwardedXp = lessonXp + courseBonusXp;
 
-      const certificateId = courseCompleted ? generateCertificateId(courseId, uid) : null;
       const resolvedCertificateType: 'course' | 'project' =
-        certificateType === 'project' || courseId.startsWith('proj_') ? 'project' : 'course';
+        certificateType === 'project' || safeCourseId.startsWith('proj_') ? 'project' : 'course';
+      let certificateId = courseCompleted ? generateCertificateId(safeCourseId, uid) : null;
+      let resolvedCourseTitle =
+        courseTitle ||
+        (resolvedCertificateType === 'project' ? 'SKILLIQ Practice Project' : 'SKILLIQ Course');
+      let resolvedCreatorName = creatorName || 'YouTube Creator';
       const issuedAt = new Date().toISOString();
 
-      const signature = crypto
-        .createHmac('sha256', RECEIPT_SECRET)
-        .update(`${uid}:${courseId}:${lessonId}:${watchedPercent}:${totalAwardedXp}`)
-        .digest('hex');
-
-      if (!courseId.trim() || !lessonId.trim() || courseId.includes('/') || lessonId.includes('/')) {
-        res.status(400).json({ error: 'Invalid courseId or lessonId format' });
-        return;
-      }
-
-      // Attempt authoritative Admin SDK persistence (requires Firestore Admin / roles/datastore.user)
+      // Authoritative Admin SDK validation & persistence (requires Firestore Admin / roles/datastore.user)
       let persistedByServer = false;
       const fsHealth = await probeFirestoreHealth();
       if (adminDb && fsHealth.state === 'ready') {
-        try {
-          const progressRef = adminDb.collection('lessonProgress').doc(`${uid}_${lessonId}`);
-        await progressRef.set(
-          {
-            id: `${uid}_${lessonId}`,
-            userId: uid,
-            courseId,
-            lessonId,
-            lastPositionSeconds: durationSeconds,
-            watchedSeconds,
-            watchedPercent,
-            completed: true,
-            completedAt: issuedAt,
-            updatedAt: issuedAt,
-          },
-          { merge: true }
-        );
+        const videosColl = adminDb.collection('videos') as unknown as {
+          doc: (id: string) => { get: () => Promise<{ exists: boolean; data: () => unknown }> };
+          where?: (
+            field: string,
+            op: string,
+            val: string
+          ) => { get: () => Promise<{ empty?: boolean; docs: Array<{ data: () => unknown }> }> };
+        };
 
-        if (totalAwardedXp > 0) {
-          const txId = `${uid}_${courseId}_${lessonId}_xp`;
-          const txRef = adminDb.collection('xpTransactions').doc(txId);
-          const profileRef = adminDb.collection('userProfiles').doc(uid);
-          const courseProgressRef = adminDb.collection('courseProgress').doc(`${uid}_${courseId}`);
-          const certRef = certificateId
-            ? adminDb.collection('certificates').doc(certificateId)
-            : null;
-          await adminDb.runTransaction(async (tx) => {
-            // Firestore requires every transaction read to execute before any transaction write.
-            const existingTx = await tx.get(txRef);
-            if (existingTx.exists) {
-              return;
-            }
-            const [profileSnap, existingCourseSnap, existingCertSnap] = await Promise.all([
-              tx.get(profileRef),
-              tx.get(courseProgressRef),
-              certRef ? tx.get(certRef) : Promise.resolve(null),
-            ]);
-            const wasCourseAlreadyCompleted = Boolean(existingCourseSnap.data()?.completed);
-            const didCertAlreadyExist = Boolean(existingCertSnap?.exists);
+        const [authCourseSnap, authLessonSnap, authSettingsSnap, authCourseProgSnap, authCourseVideosSnap] =
+          await Promise.all([
+            adminDb.collection('courses').doc(safeCourseId).get().catch(() => null),
+            adminDb.collection('videos').doc(safeLessonId).get().catch(() => null),
+            adminDb.collection('platformSettings').doc('global').get().catch(() => null),
+            adminDb.collection('courseProgress').doc(`${uid}_${safeCourseId}`).get().catch(() => null),
+            typeof videosColl.where === 'function'
+              ? videosColl.where('courseId', '==', safeCourseId).get().catch(() => null)
+              : Promise.resolve(null),
+          ]);
 
-            tx.set(txRef, {
-              id: txId,
-              userId: uid,
-              amount: totalAwardedXp,
-              reason: courseCompleted ? 'course_completed' : 'lesson_completed',
-              sourceId: `${courseId}:${lessonId}`,
-              createdAt: issuedAt,
-            });
-            const currentXp = Number(profileSnap.data()?.totalXp || 0);
-            const nextXp = currentXp + totalAwardedXp;
-            const levelInfo = calculateLevelFromXp(nextXp);
-            tx.set(
-              profileRef,
-              {
-                totalXp: nextXp,
-                level: levelInfo.level,
-                completedCoursesCount:
-                  Number(profileSnap.data()?.completedCoursesCount || 0) +
-                  (courseCompleted && !wasCourseAlreadyCompleted ? 1 : 0),
-                certificatesCount:
-                  Number(profileSnap.data()?.certificatesCount || 0) +
-                  (certificateId && !didCertAlreadyExist ? 1 : 0),
-                updatedAt: issuedAt,
-              },
-              { merge: true }
-            );
-          });
+        if (!authCourseSnap?.exists) {
+          res.status(404).json({ error: 'Course not found.' });
+          return;
+        }
+        const authCourseData = (authCourseSnap.data() || {}) as Record<string, unknown>;
+        if (authCourseData.status !== 'published') {
+          res.status(403).json({ error: 'Course is not published for completion.' });
+          return;
         }
 
-        const availableCount = sorted.filter((l) => l.isAvailable).length || 1;
-        const courseProgressPct = Math.min(
-          100,
-          Math.round((updatedCompletedIds.length / availableCount) * 100)
+        if (!authLessonSnap?.exists) {
+          res.status(404).json({ error: 'Lesson not found.' });
+          return;
+        }
+        const authLessonData = (authLessonSnap.data() || {}) as Record<string, unknown>;
+        if (authLessonData.courseId !== safeCourseId) {
+          res.status(400).json({ error: 'Lesson does not belong to the specified course.' });
+          return;
+        }
+        if (authLessonData.isAvailable === false) {
+          res.status(400).json({ error: 'Lesson is currently unavailable.' });
+          return;
+        }
+
+        const authSettingsData = authSettingsSnap?.exists
+          ? (authSettingsSnap.data() as Record<string, unknown>)
+          : null;
+
+        if (typeof authCourseData.title === 'string' && authCourseData.title.trim()) {
+          resolvedCourseTitle = authCourseData.title.trim().slice(0, 220);
+        }
+        if (typeof authCourseData.channelName === 'string' && authCourseData.channelName.trim()) {
+          resolvedCreatorName = authCourseData.channelName.trim().slice(0, 160);
+        }
+        const courseReqPct = Number(
+          authCourseData.requiredWatchPercent || authSettingsData?.requiredWatchPercent || 0
         );
-        await adminDb.collection('courseProgress').doc(`${uid}_${courseId}`).set(
-          {
-            id: `${uid}_${courseId}`,
-            userId: uid,
-            courseId,
-            completedLessonIds: updatedCompletedIds,
-            totalLessons: availableCount,
-            progressPercent: courseProgressPct,
-            completed: Boolean(courseCompleted),
-            ...(courseCompleted ? { completedAt: issuedAt } : {}),
-            updatedAt: issuedAt,
-          },
-          { merge: true }
+        if (Number.isFinite(courseReqPct) && courseReqPct >= 10) {
+          effectiveRequiredPercent = Math.max(10, Math.min(100, courseReqPct));
+        }
+
+        const authDur = Number(authLessonData.durationSeconds || 0);
+        if (Number.isFinite(authDur) && authDur > 0) {
+          effectiveDurationSeconds = authDur;
+          watchedSeconds = calculateWatchedSeconds(watchedIntervals, effectiveDurationSeconds);
+          watchedPercent = calculateWatchedPercentage(watchedIntervals, effectiveDurationSeconds);
+        }
+
+        if (!canCompleteLesson(watchedPercent, effectiveRequiredPercent)) {
+          res.status(422).json({
+            error: `Watch at least ${effectiveRequiredPercent}% of the lesson before completing (${watchedPercent}% verified).`,
+            watchedPercent,
+            requiredWatchPercent: effectiveRequiredPercent,
+          });
+          return;
+        }
+
+        // Re-verify sequential syllabus & completion state from authoritative Firestore records
+        if (authCourseVideosSnap && !authCourseVideosSnap.empty && authCourseVideosSnap.docs.length > 0) {
+          effectiveSorted = authCourseVideosSnap.docs
+            .map((d) => d.data() as VideoLesson)
+            .sort((a, b) => Number(a.orderIndex || 0) - Number(b.orderIndex || 0));
+        }
+
+        const authTargetIndex = effectiveSorted.findIndex((l) => l.id === safeLessonId);
+        if (authTargetIndex === -1) {
+          res.status(404).json({ error: 'Lesson not found in authoritative course syllabus.' });
+          return;
+        }
+
+        const serverCompletedIds =
+          authCourseProgSnap?.exists && Array.isArray(authCourseProgSnap.data()?.completedLessonIds)
+            ? (authCourseProgSnap.data()!.completedLessonIds as unknown[]).filter(
+                (id): id is string => typeof id === 'string' && validDocIdRe.test(id)
+              )
+            : [];
+        completedSet = new Set(serverCompletedIds);
+
+        const authPriorIncomplete = effectiveSorted
+          .slice(0, authTargetIndex)
+          .find((l) => l.isAvailable !== false && !completedSet.has(l.id));
+        if (authPriorIncomplete) {
+          res.status(409).json({
+            error: `Sequential lock active: complete "${authPriorIncomplete.title}" first.`,
+          });
+          return;
+        }
+
+        isDuplicate = completedSet.has(safeLessonId);
+        updatedCompletedIds = Array.from(new Set([...completedSet, safeLessonId]));
+        courseCompleted = isEligibleForCourseCertificate(
+          'course',
+          { status: 'published' },
+          effectiveSorted,
+          updatedCompletedIds
         );
 
-        if (certificateId) {
-          await adminDb.collection('certificates').doc(certificateId).set(
+        const settingsLessonXp = Number(authSettingsData?.xpPerLesson || 50);
+        const settingsCourseXp = Number(authSettingsData?.xpPerCourse || 250);
+        lessonXp = isDuplicate
+          ? 0
+          : Math.min(200, Math.max(10, Number.isFinite(settingsLessonXp) ? settingsLessonXp : 50));
+        courseBonusXp =
+          courseCompleted && !isDuplicate
+            ? Math.min(1000, Math.max(50, Number.isFinite(settingsCourseXp) ? settingsCourseXp : 250))
+            : 0;
+        totalAwardedXp = lessonXp + courseBonusXp;
+
+        certificateId = courseCompleted ? generateCertificateId(safeCourseId, uid) : null;
+        if (
+          resolvedCertificateType === 'project' &&
+          authSettingsData?.enableProjectsCertificates === false
+        ) {
+          certificateId = null;
+        }
+
+        try {
+          const progressRef = adminDb.collection('lessonProgress').doc(`${uid}_${safeLessonId}`);
+          await progressRef.set(
             {
-              certificateId,
+              id: `${uid}_${safeLessonId}`,
               userId: uid,
-              studentName,
-              courseId,
-              courseTitle:
-                courseTitle ||
-                (resolvedCertificateType === 'project' ? 'SKILLIQ Practice Project' : 'SKILLIQ Course'),
-              creatorName: creatorName || 'YouTube Creator',
-              certificateType: resolvedCertificateType,
-              issuedAt,
-              revoked: false,
+              courseId: safeCourseId,
+              lessonId: safeLessonId,
+              lastPositionSeconds: effectiveDurationSeconds,
+              watchedSeconds,
+              watchedPercent,
+              completed: true,
+              completedAt: issuedAt,
+              updatedAt: issuedAt,
             },
             { merge: true }
           );
-        }
+
+          if (totalAwardedXp > 0) {
+            const txId = `${uid}_${safeCourseId}_${safeLessonId}_xp`;
+            const txRef = adminDb.collection('xpTransactions').doc(txId);
+            const profileRef = adminDb.collection('userProfiles').doc(uid);
+            const courseProgressRef = adminDb.collection('courseProgress').doc(`${uid}_${safeCourseId}`);
+            const certRef = certificateId
+              ? adminDb.collection('certificates').doc(certificateId)
+              : null;
+            await adminDb.runTransaction(async (tx) => {
+              // Firestore requires every transaction read to execute before any transaction write.
+              const existingTx = await tx.get(txRef);
+              if (existingTx.exists) {
+                return;
+              }
+              const [profileSnap, existingCourseSnap, existingCertSnap] = await Promise.all([
+                tx.get(profileRef),
+                tx.get(courseProgressRef),
+                certRef ? tx.get(certRef) : Promise.resolve(null),
+              ]);
+              const wasCourseAlreadyCompleted = Boolean(existingCourseSnap.data()?.completed);
+              const didCertAlreadyExist = Boolean(existingCertSnap?.exists);
+
+              tx.set(txRef, {
+                id: txId,
+                userId: uid,
+                amount: totalAwardedXp,
+                reason: courseCompleted ? 'course_completed' : 'lesson_completed',
+                sourceId: `${safeCourseId}:${safeLessonId}`,
+                createdAt: issuedAt,
+              });
+              const currentXp = Number(profileSnap.data()?.totalXp || 0);
+              const nextXp = currentXp + totalAwardedXp;
+              const levelInfo = calculateLevelFromXp(nextXp);
+              tx.set(
+                profileRef,
+                {
+                  totalXp: nextXp,
+                  level: levelInfo.level,
+                  completedCoursesCount:
+                    Number(profileSnap.data()?.completedCoursesCount || 0) +
+                    (courseCompleted && !wasCourseAlreadyCompleted ? 1 : 0),
+                  certificatesCount:
+                    Number(profileSnap.data()?.certificatesCount || 0) +
+                    (certificateId && !didCertAlreadyExist ? 1 : 0),
+                  updatedAt: issuedAt,
+                },
+                { merge: true }
+              );
+            });
+          }
+
+          const availableCount = effectiveSorted.filter((l) => l.isAvailable !== false).length || 1;
+          const courseProgressPct = Math.min(
+            100,
+            Math.round((updatedCompletedIds.length / availableCount) * 100)
+          );
+          await adminDb.collection('courseProgress').doc(`${uid}_${safeCourseId}`).set(
+            {
+              id: `${uid}_${safeCourseId}`,
+              userId: uid,
+              courseId: safeCourseId,
+              completedLessonIds: updatedCompletedIds,
+              totalLessons: availableCount,
+              progressPercent: courseProgressPct,
+              completed: Boolean(courseCompleted),
+              ...(courseCompleted ? { completedAt: issuedAt } : {}),
+              updatedAt: issuedAt,
+            },
+            { merge: true }
+          );
+
+          if (certificateId) {
+            await adminDb.collection('certificates').doc(certificateId).set(
+              {
+                certificateId,
+                userId: uid,
+                studentName,
+                courseId: safeCourseId,
+                courseTitle: resolvedCourseTitle,
+                creatorName: resolvedCreatorName,
+                certificateType: resolvedCertificateType,
+                issuedAt,
+                revoked: false,
+              },
+              { merge: true }
+            );
+          }
           persistedByServer = true;
         } catch (err) {
           console.error(
@@ -1666,6 +1854,11 @@ export async function createBackendApp(
           persistedByServer = false;
         }
       }
+
+      const signature = crypto
+        .createHmac('sha256', RECEIPT_SECRET)
+        .update(`${uid}:${safeCourseId}:${safeLessonId}:${watchedPercent}:${totalAwardedXp}`)
+        .digest('hex');
 
       res.json({
         verified: true,
@@ -1679,11 +1872,9 @@ export async function createBackendApp(
               certificateId,
               userId: uid,
               studentName,
-              courseId,
-              courseTitle:
-                courseTitle ||
-                (resolvedCertificateType === 'project' ? 'SKILLIQ Practice Project' : 'SKILLIQ Course'),
-              creatorName: creatorName || 'YouTube Creator',
+              courseId: safeCourseId,
+              courseTitle: resolvedCourseTitle,
+              creatorName: resolvedCreatorName,
               certificateType: resolvedCertificateType,
               issuedAt,
               revoked: false,
@@ -1820,11 +2011,10 @@ export async function createBackendApp(
         completedLessonIds?: string[];
       };
 
+      const validDocIdRe = /^[a-zA-Z0-9_-]{1,128}$/;
+      const safeCourseId = typeof courseId === 'string' ? courseId.trim() : '';
       if (
-        typeof courseId !== 'string' ||
-        !courseId.trim() ||
-        courseId.length > 128 ||
-        courseId.includes('/') ||
+        !validDocIdRe.test(safeCourseId) ||
         !Array.isArray(orderedLessons) ||
         !Array.isArray(completedLessonIds)
       ) {
@@ -1848,15 +2038,15 @@ export async function createBackendApp(
         req.user!.name ||
         req.user!.email ||
         'SKILLIQ Student';
-      const certificateId = generateCertificateId(courseId, uid);
+      const certificateId = generateCertificateId(safeCourseId, uid);
       const resolvedCertificateType: 'course' | 'project' =
-        certificateType === 'project' || courseId.startsWith('proj_') ? 'project' : 'course';
+        certificateType === 'project' || safeCourseId.startsWith('proj_') ? 'project' : 'course';
       const issuedAt = new Date().toISOString();
       const certificate = {
         certificateId,
         userId: uid,
         studentName,
-        courseId,
+        courseId: safeCourseId,
         courseTitle:
           courseTitle ||
           (resolvedCertificateType === 'project' ? 'SKILLIQ Practice Project' : 'SKILLIQ Course'),
@@ -1869,6 +2059,74 @@ export async function createBackendApp(
       let persistedByServer = false;
       const fsHealth = await probeFirestoreHealth();
       if (adminDb && fsHealth.state === 'ready') {
+        const videosColl = adminDb.collection('videos') as unknown as {
+          where?: (
+            field: string,
+            op: string,
+            val: string
+          ) => { get: () => Promise<{ empty?: boolean; docs: Array<{ data: () => unknown }> }> };
+        };
+        const [authCourseSnap, authSettingsSnap, authCourseProgSnap, authCourseVideosSnap] =
+          await Promise.all([
+            adminDb.collection('courses').doc(safeCourseId).get().catch(() => null),
+            adminDb.collection('platformSettings').doc('global').get().catch(() => null),
+            adminDb.collection('courseProgress').doc(`${uid}_${safeCourseId}`).get().catch(() => null),
+            typeof videosColl.where === 'function'
+              ? videosColl.where('courseId', '==', safeCourseId).get().catch(() => null)
+              : Promise.resolve(null),
+          ]);
+
+        if (!authCourseSnap?.exists) {
+          res.status(404).json({ error: 'Course not found.' });
+          return;
+        }
+        const authCourseData = (authCourseSnap.data() || {}) as Record<string, unknown>;
+        if (authCourseData.status !== 'published') {
+          res.status(403).json({ error: 'Certificates cannot be issued for unpublished courses.' });
+          return;
+        }
+        if (
+          resolvedCertificateType === 'project' &&
+          authSettingsSnap?.exists &&
+          (authSettingsSnap.data() as Record<string, unknown> | undefined)?.enableProjectsCertificates === false
+        ) {
+          res.status(403).json({ error: 'Practice project certificates are currently disabled.' });
+          return;
+        }
+        if (typeof authCourseData.title === 'string' && authCourseData.title.trim()) {
+          certificate.courseTitle = authCourseData.title.trim().slice(0, 220);
+        }
+        if (typeof authCourseData.channelName === 'string' && authCourseData.channelName.trim()) {
+          certificate.creatorName = authCourseData.channelName.trim().slice(0, 160);
+        }
+
+        if (!authCourseProgSnap?.exists || !authCourseProgSnap.data()?.completed) {
+          res.status(422).json({ error: 'Server records show this course is not yet completed.' });
+          return;
+        }
+
+        if (authCourseVideosSnap && !authCourseVideosSnap.empty && authCourseVideosSnap.docs.length > 0) {
+          const authLessons = authCourseVideosSnap.docs
+            .map((d) => d.data() as VideoLesson)
+            .sort((a, b) => Number(a.orderIndex || 0) - Number(b.orderIndex || 0));
+          const serverCompletedIds = Array.isArray(authCourseProgSnap.data()?.completedLessonIds)
+            ? (authCourseProgSnap.data()!.completedLessonIds as unknown[]).filter(
+                (id): id is string => typeof id === 'string' && validDocIdRe.test(id)
+              )
+            : [];
+          if (
+            !isEligibleForCourseCertificate(
+              'course',
+              { status: 'published' },
+              authLessons,
+              serverCompletedIds
+            )
+          ) {
+            res.status(422).json({ error: 'Server records show all required lessons are not yet completed.' });
+            return;
+          }
+        }
+
         try {
           await adminDb.collection('certificates').doc(certificateId).set(certificate, { merge: true });
           persistedByServer = true;
@@ -1931,9 +2189,12 @@ export async function createBackendApp(
         );
         res.json({ success: true, targetUid, role });
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Unable to update custom claims';
+        console.error(
+          '[set-role] Admin SDK role update failed:',
+          err instanceof Error ? err.message : 'unknown error'
+        );
         res.status(503).json({
-          error: `Server-side role claim update requires IAM permissions (roles/firebaseauth.admin & roles/datastore.user): ${msg}`,
+          error: 'Server-side role claim update requires IAM permissions (roles/firebaseauth.admin & roles/datastore.user).',
         });
       }
     }
@@ -1955,8 +2216,20 @@ export async function createBackendApp(
         res.status(404).json({ valid: false, error: 'Certificate not found' });
         return;
       }
-      const data = snap.data();
-      res.json({ valid: !data?.revoked, certificate: data });
+      const data = snap.data() as Record<string, unknown> | undefined;
+      const publicCertificate = data
+        ? {
+            certificateId: typeof data.certificateId === 'string' ? data.certificateId : certificateId,
+            studentName: typeof data.studentName === 'string' ? data.studentName : '',
+            courseId: typeof data.courseId === 'string' ? data.courseId : '',
+            courseTitle: typeof data.courseTitle === 'string' ? data.courseTitle : '',
+            creatorName: typeof data.creatorName === 'string' ? data.creatorName : '',
+            certificateType: data.certificateType === 'project' ? 'project' : 'course',
+            issuedAt: typeof data.issuedAt === 'string' ? data.issuedAt : '',
+            revoked: Boolean(data.revoked),
+          }
+        : null;
+      res.json({ valid: !data?.revoked, certificate: publicCertificate });
     } catch {
       res.status(503).json({
         valid: false,

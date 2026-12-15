@@ -1,3 +1,4 @@
+import { isSafePublicExternalHttpsUrl } from '@skilliq/platform-adapters';
 import type {
   DesktopBridgeAPI,
   DesktopUpdateChannel,
@@ -13,7 +14,7 @@ declare global {
 export const APP_VERSION: string =
   typeof __SKILLIQ_APP_VERSION__ === 'string' && __SKILLIQ_APP_VERSION__.trim()
     ? __SKILLIQ_APP_VERSION__.trim()
-    : '1.0.1';
+    : '1.0.2';
 
 export interface NativeRuntimeSignals {
   hasElectronBridge?: boolean;
@@ -154,12 +155,7 @@ export async function closeDesktopWindow(): Promise<void> {
 }
 
 export function isSafeHttpsUrl(rawUrl: string): boolean {
-  try {
-    const parsed = new URL(rawUrl);
-    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
-  } catch {
-    return false;
-  }
+  return isSafePublicExternalHttpsUrl(rawUrl);
 }
 
 export async function openSafeExternalUrl(rawUrl: string): Promise<boolean> {
@@ -263,3 +259,48 @@ export function onDesktopFullscreenChange(
     document.removeEventListener('fullscreenchange', handleBrowserFs);
   };
 }
+
+const DESKTOP_WELCOME_SEEN_KEY = 'skilliq_desktop_first_install_welcome_seen';
+
+export async function getDesktopWelcomeStatus(): Promise<{ seen: boolean; seenAt?: string }> {
+  if (!isElectronEnvironment()) {
+    return { seen: true };
+  }
+  try {
+    if (window.skilliqDesktop?.getWelcomeStatus) {
+      const state = await window.skilliqDesktop.getWelcomeStatus();
+      if (state.seen) {
+        try {
+          window.localStorage.setItem(DESKTOP_WELCOME_SEEN_KEY, 'true');
+        } catch {
+          // ignore storage errors
+        }
+        return state;
+      }
+      return state;
+    }
+  } catch {
+    // fallback to localStorage below
+  }
+  try {
+    return { seen: window.localStorage.getItem(DESKTOP_WELCOME_SEEN_KEY) === 'true' };
+  } catch {
+    return { seen: false };
+  }
+}
+
+export async function markDesktopWelcomeSeen(): Promise<void> {
+  try {
+    window.localStorage.setItem(DESKTOP_WELCOME_SEEN_KEY, 'true');
+  } catch {
+    // ignore storage errors
+  }
+  if (isElectronEnvironment() && window.skilliqDesktop?.markWelcomeSeen) {
+    try {
+      await window.skilliqDesktop.markWelcomeSeen();
+    } catch {
+      // ignore IPC errors
+    }
+  }
+}
+

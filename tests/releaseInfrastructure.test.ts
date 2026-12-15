@@ -12,6 +12,7 @@ import {
 } from '../src/shared/versioning.ts';
 import {
   runAuditSecrets,
+  runBuildReleaseNotes,
   runGenerateManifest,
   runVerifyChecksums,
   runVerifyVersion,
@@ -45,6 +46,16 @@ describe('Release Infrastructure, Versioning & Integrity', () => {
 
     const workflowRes = runVerifyWorkflows({ rootDir: process.cwd() });
     expect(workflowRes.ok).toBe(true);
+
+    const winLinuxNotes = runBuildReleaseNotes({
+      version: '1.0.2',
+      winSigned: false,
+      macSigned: false,
+      macNotarized: false,
+      platforms: ['windows', 'linux'],
+    });
+    expect(winLinuxNotes).toContain('Windows (unsigned release)');
+    expect(winLinuxNotes).not.toContain('macOS (unsigned');
 
     const builderYml = fs.readFileSync(path.join(process.cwd(), 'electron-builder.yml'), 'utf8');
     expect(builderYml).toContain('signingHashAlgorithms:');

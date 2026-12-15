@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  isGoogleAiStudioEnvironment,
   resolvePublicCertificateVerificationUrl,
   validateDesktopRuntimeConfig,
   validatePublicAppUrl,
@@ -139,5 +140,52 @@ describe('Phase 5 — Certificate Verification URLs, Config Validation & Storage
     expect(envExample).not.toContain('VITE_GOOGLE_OAUTH_CLIENT_SECRET');
     expect(envExample).not.toContain('VITE_DESKTOP_GOOGLE_OAUTH_CLIENT_SECRET');
     expect(envExample).not.toContain('VITE_YOUTUBE_API_KEY');
+  });
+
+  it('allows Admin Desktop Welcome preview strictly inside Google AI Studio and never on public Web or Electron', () => {
+    expect(
+      isGoogleAiStudioEnvironment({
+        hostname: 'ais-dev-icafomnqbuiajvpjup6uhf-1027513651557.europe-west2.run.app',
+        isElectron: false,
+      })
+    ).toBe(true);
+    expect(
+      isGoogleAiStudioEnvironment({
+        hostname: 'ais-pre-icafomnqbuiajvpjup6uhf-1027513651557.europe-west2.run.app',
+        isElectron: false,
+      })
+    ).toBe(true);
+    expect(
+      isGoogleAiStudioEnvironment({
+        hostname: 'example.usercontent.goog',
+        isElectron: false,
+      })
+    ).toBe(true);
+    expect(
+      isGoogleAiStudioEnvironment({
+        hostname: 'aistudio.google.com',
+        isElectron: false,
+      })
+    ).toBe(true);
+
+    // Public production web domains & Electron must return false
+    expect(
+      isGoogleAiStudioEnvironment({
+        hostname: 'www.skilliq1337.online',
+        isElectron: false,
+      })
+    ).toBe(false);
+    expect(
+      isGoogleAiStudioEnvironment({
+        hostname: 'skilliq.vercel.app',
+        isElectron: false,
+      })
+    ).toBe(false);
+    expect(
+      isGoogleAiStudioEnvironment({
+        hostname: 'ais-dev-icafomnqbuiajvpjup6uhf-1027513651557.europe-west2.run.app',
+        isElectron: true,
+      })
+    ).toBe(false);
   });
 });

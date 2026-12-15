@@ -124,8 +124,11 @@ service cloud.firestore {
         data.participantIds.size() >= 2 && data.participantIds.size() <= 50 &&
         data.participantIds[0] is string &&
         isValidId(data.createdBy) &&
+        (!('participantNames' in data) || data.participantNames is map) &&
         (!('description' in data) || (data.description is string && data.description.size() <= 500)) &&
         (!('lastMessageText' in data) || (data.lastMessageText is string && data.lastMessageText.size() <= 2000)) &&
+        (!('lastMessageSenderId' in data) || isValidId(data.lastMessageSenderId)) &&
+        (!('lastMessageSenderName' in data) || (data.lastMessageSenderName is string && data.lastMessageSenderName.size() <= 120)) &&
         data.createdAt is string && data.createdAt.size() <= 64 &&
         data.updatedAt is string && data.updatedAt.size() <= 64;
     }
@@ -240,12 +243,57 @@ service cloud.firestore {
           'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
+        isValidId(data.playlistId) &&
+        isValidId(data.categoryId) &&
+        isValidId(data.channelId) &&
         data.title is string && data.title.size() >= 2 && data.title.size() <= 200 &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 5000)) &&
+        (!('thumbnailUrl' in data) || (data.thumbnailUrl is string && data.thumbnailUrl.size() <= 200000)) &&
+        (!('requiredWatchPercent' in data) || (data.requiredWatchPercent is number && data.requiredWatchPercent >= 10 && data.requiredWatchPercent <= 100)) &&
+        (!('totalDurationSeconds' in data) || (data.totalDurationSeconds is number && data.totalDurationSeconds >= 0)) &&
         data.difficulty in ['beginner', 'intermediate', 'advanced'] &&
         data.language in ['en', 'fr', 'es', 'ar'] &&
         data.status in ['draft', 'pending_review', 'published', 'rejected', 'hidden'] &&
         (!('courseType' in data) || data.courseType in ['course', 'project']) &&
-        data.lessonCount is number && data.lessonCount >= 0;
+        data.lessonCount is number && data.lessonCount >= 0 &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
+    }
+
+    function isValidPlaylist(data) {
+      return data.keys().hasAll(['playlistId', 'title', 'channelId', 'itemCount', 'syncedAt']) &&
+        data.keys().hasOnly(['playlistId', 'title', 'description', 'channelId', 'itemCount', 'syncedAt']) &&
+        isValidId(data.playlistId) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 5000)) &&
+        isValidId(data.channelId) &&
+        data.itemCount is number && data.itemCount >= 0 && data.itemCount <= 1000 &&
+        data.syncedAt is string && data.syncedAt.size() <= 64;
+    }
+
+    function isValidVideoLesson(data) {
+      return data.keys().hasAll(['id', 'courseId', 'videoId', 'orderIndex', 'title', 'durationSeconds', 'isAvailable']) &&
+        data.keys().hasOnly([
+          'id', 'courseId', 'playlistId', 'videoId', 'orderIndex', 'title', 'description',
+          'thumbnailUrl', 'durationSeconds', 'channelId', 'channelName', 'publishedAt',
+          'viewCount', 'likeCount', 'commentCount', 'isAvailable'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.courseId) &&
+        (!('playlistId' in data) || isValidId(data.playlistId)) &&
+        data.videoId is string && data.videoId.size() >= 3 && data.videoId.size() <= 64 &&
+        data.orderIndex is number && data.orderIndex >= 0 && data.orderIndex <= 2000 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 220 &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 5000)) &&
+        (!('thumbnailUrl' in data) || (data.thumbnailUrl is string && data.thumbnailUrl.size() <= 200000)) &&
+        data.durationSeconds is number && data.durationSeconds >= 0 && data.durationSeconds <= 86400 &&
+        (!('channelId' in data) || isValidId(data.channelId)) &&
+        (!('channelName' in data) || (data.channelName is string && data.channelName.size() <= 160)) &&
+        (!('publishedAt' in data) || (data.publishedAt is string && data.publishedAt.size() <= 64)) &&
+        (!('viewCount' in data) || data.viewCount == null || data.viewCount is number) &&
+        (!('likeCount' in data) || data.likeCount == null || data.likeCount is number) &&
+        (!('commentCount' in data) || data.commentCount == null || data.commentCount is number) &&
+        data.isAvailable is bool;
     }
 
     function isValidMasterclass(data) {
@@ -259,9 +307,39 @@ service cloud.firestore {
           'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
+        data.videoId is string && data.videoId.size() >= 3 && data.videoId.size() <= 64 &&
+        isValidId(data.categoryId) &&
+        isValidId(data.channelId) &&
         data.title is string && data.title.size() >= 2 && data.title.size() <= 200 &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 5000)) &&
+        (!('thumbnailUrl' in data) || (data.thumbnailUrl is string && data.thumbnailUrl.size() <= 200000)) &&
         data.status in ['draft', 'pending_review', 'published', 'rejected', 'hidden'] &&
-        data.issuesCertificate == false;
+        data.issuesCertificate == false &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
+    }
+
+    function isValidRoleRecord(data, userId) {
+      return data.keys().hasAll(['uid', 'role', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'role', 'grantedBy', 'updatedAt']) &&
+        data.uid == userId &&
+        data.role in ['student', 'partner'] &&
+        (!('grantedBy' in data) || isValidId(data.grantedBy)) &&
+        data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidAuditLog(data, logId) {
+      return data.keys().hasAll(['id', 'actorUid', 'action', 'targetType', 'targetId', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'actorUid', 'actorEmail', 'action', 'targetType', 'targetId', 'details', 'createdAt']) &&
+        data.id == logId &&
+        isValidId(data.id) &&
+        isValidId(data.actorUid) &&
+        (!('actorEmail' in data) || (data.actorEmail is string && data.actorEmail.size() <= 254)) &&
+        data.action is string && data.action.size() >= 1 && data.action.size() <= 120 &&
+        data.targetType is string && data.targetType.size() >= 1 && data.targetType.size() <= 64 &&
+        data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128 &&
+        (!('details' in data) || (data.details is string && data.details.size() <= 1000)) &&
+        data.createdAt is string && data.createdAt.size() <= 64;
     }
 
     function isValidUserTelemetry(data) {
@@ -289,7 +367,10 @@ service cloud.firestore {
         data.keys().hasOnly(['id', 'userId', 'courseId', 'enrolledAt', 'lastAccessedAt', 'currentLessonId']) &&
         isValidId(data.id) &&
         data.userId == request.auth.uid &&
-        isValidId(data.courseId);
+        isValidId(data.courseId) &&
+        data.enrolledAt is string && data.enrolledAt.size() <= 64 &&
+        (!('lastAccessedAt' in data) || (data.lastAccessedAt is string && data.lastAccessedAt.size() <= 64)) &&
+        (!('currentLessonId' in data) || isValidId(data.currentLessonId));
     }
 
     function isValidLessonProgress(data) {
@@ -346,9 +427,13 @@ service cloud.firestore {
         data.reporterName is string && data.reporterName.size() >= 1 && data.reporterName.size() <= 120 &&
         (!('reporterEmail' in data) || (data.reporterEmail is string && data.reporterEmail.size() <= 254)) &&
         data.itemType in ['course', 'masterclass'] &&
+        (!('courseId' in data) || isValidId(data.courseId)) &&
         data.courseTitle is string && data.courseTitle.size() >= 1 && data.courseTitle.size() <= 220 &&
+        (!('lessonId' in data) || isValidId(data.lessonId)) &&
         data.lessonTitle is string && data.lessonTitle.size() >= 1 && data.lessonTitle.size() <= 220 &&
         data.videoId is string && data.videoId.size() >= 3 && data.videoId.size() <= 64 &&
+        (!('channelId' in data) || isValidId(data.channelId)) &&
+        (!('channelName' in data) || (data.channelName is string && data.channelName.size() <= 160)) &&
         data.issueType in ['broken_video', 'broken_link', 'audio_subtitles', 'wrong_order', 'other'] &&
         data.status in ['open', 'in_review', 'resolved', 'dismissed'] &&
         (!('description' in data) || (data.description is string && data.description.size() <= 2000)) &&
@@ -420,13 +505,19 @@ service cloud.firestore {
       allow get: if isValidId(roomId) && isSignedIn() && (resource == null || request.auth.uid in existing().participantIds || isAdmin());
       allow list: if isSignedIn() && request.auth.uid in resource.data.participantIds;
       allow create: if isValidId(roomId) && isSignedIn() && isValidChatRoom(incoming()) &&
+        incoming().id == roomId &&
         incoming().createdBy == request.auth.uid &&
         request.auth.uid in incoming().participantIds;
       allow update: if isValidId(roomId) && isSignedIn() && isValidChatRoom(incoming()) &&
         request.auth.uid in existing().participantIds &&
+        incoming().id == existing().id &&
         incoming().createdBy == existing().createdBy &&
         incoming().type == existing().type &&
         incoming().createdAt == existing().createdAt &&
+        (
+          !('lastMessageSenderId' in incoming().diff(existing()).affectedKeys()) ||
+          incoming().lastMessageSenderId == request.auth.uid
+        ) &&
         (
           (
             existing().type == 'direct' &&
@@ -437,6 +528,7 @@ service cloud.firestore {
           ) ||
           (
             existing().type == 'group' &&
+            existing().createdBy in incoming().participantIds &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'name', 'description', 'participantIds', 'participantNames',
               'lastMessageText', 'lastMessageSenderId', 'lastMessageSenderName', 'lastMessageAt', 'updatedAt'
@@ -463,9 +555,11 @@ service cloud.firestore {
       allow get: if isValidId(ticketId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
       allow create: if isValidId(ticketId) && isSignedIn() && isValidSupportTicket(incoming()) &&
+        incoming().id == ticketId &&
         incoming().userId == request.auth.uid &&
         incoming().status == 'open';
       allow update: if isValidId(ticketId) && isSignedIn() && isValidSupportTicket(incoming()) &&
+        incoming().id == existing().id &&
         incoming().userId == existing().userId &&
         incoming().createdAt == existing().createdAt &&
         (
@@ -521,8 +615,7 @@ service cloud.firestore {
     match /roles/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list, delete: if isAdmin();
-      allow create, update: if isValidId(userId) && isAdmin() &&
-        incoming().role in ['student', 'partner'];
+      allow create, update: if isValidId(userId) && isAdmin() && isValidRoleRecord(incoming(), userId);
     }
 
     match /admins/{userId} {
@@ -533,13 +626,15 @@ service cloud.firestore {
 
     match /categories/{categoryId} {
       allow get, list: if true;
-      allow create, update: if isValidId(categoryId) && isAdmin() && isValidCategory(incoming());
+      allow create, update: if isValidId(categoryId) && isAdmin() && isValidCategory(incoming()) &&
+        incoming().id == categoryId;
       allow delete: if isValidId(categoryId) && isAdmin();
     }
 
     match /creators/{channelId} {
       allow get, list: if true;
-      allow create, update: if isValidId(channelId) && isStaff() && isValidCreator(incoming());
+      allow create, update: if isValidId(channelId) && isStaff() && isValidCreator(incoming()) &&
+        incoming().channelId == channelId;
       allow delete: if isValidId(channelId) && isAdmin();
     }
 
@@ -552,18 +647,27 @@ service cloud.firestore {
       allow list: if resource.data.status == 'published' ||
         isAdmin() ||
         (isPartner() && resource.data.submittedByUid == request.auth.uid);
-      allow create: if isValidId(courseId) && isValidCourse(incoming()) && (
+      allow create: if isValidId(courseId) && isValidCourse(incoming()) &&
+        incoming().id == courseId && (
         isAdmin() ||
         (isPartner() && incoming().submittedByUid == request.auth.uid && incoming().status in ['draft', 'pending_review'])
       );
-      allow update: if isValidId(courseId) && isValidCourse(incoming()) && (
+      allow update: if isValidId(courseId) && isValidCourse(incoming()) &&
+        incoming().id == existing().id && (
         isAdmin() ||
         (
           isPartner() &&
           existing().submittedByUid == request.auth.uid &&
           incoming().submittedByUid == request.auth.uid &&
+          incoming().createdAt == existing().createdAt &&
           existing().status in ['draft', 'pending_review', 'rejected'] &&
-          incoming().status in ['draft', 'pending_review']
+          incoming().status in ['draft', 'pending_review'] &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'description', 'playlistId', 'categoryId', 'categoryName',
+            'channelId', 'channelName', 'thumbnailUrl', 'difficulty', 'language', 'status',
+            'lessonCount', 'totalDurationSeconds', 'requiredWatchPercent', 'courseType',
+            'submittedByName', 'submittedByEmail', 'updatedAt'
+          ])
         )
       );
       allow delete: if isValidId(courseId) && isAdmin();
@@ -571,13 +675,24 @@ service cloud.firestore {
 
     match /playlists/{playlistId} {
       allow get, list: if isSignedIn() || isStaff();
-      allow create, update: if isValidId(playlistId) && isStaff();
+      allow create, update: if isValidId(playlistId) && isStaff() &&
+        isValidPlaylist(incoming()) && incoming().playlistId == playlistId;
       allow delete: if isValidId(playlistId) && isAdmin();
     }
 
     match /videos/{videoDocId} {
       allow get, list: if true;
-      allow create, update: if isValidId(videoDocId) && isStaff();
+      allow create: if isValidId(videoDocId) && isValidVideoLesson(incoming()) &&
+        incoming().id == videoDocId && (
+        isAdmin() ||
+        (isPartner() && getAfter(/databases/$(database)/documents/courses/$(incoming().courseId)).data.submittedByUid == request.auth.uid)
+      );
+      allow update: if isValidId(videoDocId) && isValidVideoLesson(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().courseId == existing().courseId && (
+        isAdmin() ||
+        (isPartner() && getAfter(/databases/$(database)/documents/courses/$(incoming().courseId)).data.submittedByUid == request.auth.uid)
+      );
       allow delete: if isValidId(videoDocId) && isAdmin();
     }
 
@@ -590,18 +705,27 @@ service cloud.firestore {
       allow list: if resource.data.status == 'published' ||
         isAdmin() ||
         (isPartner() && resource.data.submittedByUid == request.auth.uid);
-      allow create: if isValidId(masterclassId) && isValidMasterclass(incoming()) && (
+      allow create: if isValidId(masterclassId) && isValidMasterclass(incoming()) &&
+        incoming().id == masterclassId && (
         isAdmin() ||
         (isPartner() && incoming().submittedByUid == request.auth.uid && incoming().status in ['draft', 'pending_review'])
       );
-      allow update: if isValidId(masterclassId) && isValidMasterclass(incoming()) && (
+      allow update: if isValidId(masterclassId) && isValidMasterclass(incoming()) &&
+        incoming().id == existing().id && (
         isAdmin() ||
         (
           isPartner() &&
           existing().submittedByUid == request.auth.uid &&
           incoming().submittedByUid == request.auth.uid &&
+          incoming().createdAt == existing().createdAt &&
           existing().status in ['draft', 'pending_review', 'rejected'] &&
-          incoming().status in ['draft', 'pending_review']
+          incoming().status in ['draft', 'pending_review'] &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'videoId', 'title', 'description', 'categoryId', 'categoryName',
+            'channelId', 'channelName', 'thumbnailUrl', 'durationSeconds', 'language', 'status',
+            'viewCount', 'likeCount', 'commentCount',
+            'submittedByName', 'submittedByEmail', 'updatedAt'
+          ])
         )
       );
       allow delete: if isValidId(masterclassId) && isAdmin();
@@ -611,9 +735,11 @@ service cloud.firestore {
       allow get: if isValidId(enrollmentId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
       allow create: if isValidId(enrollmentId) && isSignedIn() && isValidEnrollment(incoming()) &&
-        exists(/databases/$(database)/documents/courses/$(incoming().courseId));
+        incoming().id == enrollmentId &&
+        get(/databases/$(database)/documents/courses/$(incoming().courseId)).data.status == 'published';
       allow update: if isValidId(enrollmentId) && isSignedIn() && isValidEnrollment(incoming()) &&
         existing().userId == request.auth.uid &&
+        incoming().id == existing().id &&
         incoming().userId == existing().userId &&
         incoming().courseId == existing().courseId &&
         incoming().diff(existing()).affectedKeys().hasOnly(['lastAccessedAt', 'currentLessonId']);
@@ -625,9 +751,11 @@ service cloud.firestore {
       allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
       // Students can update playback position & watchedSeconds, but cannot falsely force completion without required watch %
       allow create: if isValidId(progressId) && isSignedIn() && isValidLessonProgress(incoming()) &&
+        incoming().id == progressId &&
         incoming().completed == false;
       allow update: if isValidId(progressId) && isSignedIn() && isValidLessonProgress(incoming()) &&
         existing().userId == request.auth.uid &&
+        incoming().id == existing().id &&
         incoming().userId == existing().userId &&
         incoming().courseId == existing().courseId &&
         incoming().lessonId == existing().lessonId &&
@@ -669,7 +797,8 @@ service cloud.firestore {
     match /bookmarks/{bookmarkId} {
       allow get: if isValidId(bookmarkId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
-      allow create: if isValidId(bookmarkId) && isSignedIn() && isValidBookmark(incoming());
+      allow create: if isValidId(bookmarkId) && isSignedIn() && isValidBookmark(incoming()) &&
+        incoming().id == bookmarkId;
       allow delete: if isValidId(bookmarkId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
     }
 
@@ -688,7 +817,7 @@ service cloud.firestore {
 
     match /auditLogs/{logId} {
       allow get, list, update, delete: if isAdmin();
-      allow create: if isValidId(logId) && (
+      allow create: if isValidId(logId) && isValidAuditLog(incoming(), logId) && (
         isAdmin() ||
         (isPartner() && incoming().actorUid == request.auth.uid && incoming().targetType in ['course', 'masterclass'])
       );
@@ -707,9 +836,11 @@ service cloud.firestore {
       allow get: if isValidId(noteId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
       allow create: if isValidId(noteId) && isSignedIn() && isValidLessonNote(incoming()) &&
+        incoming().id == noteId &&
         incoming().userId == request.auth.uid;
       allow update: if isValidId(noteId) && isSignedIn() && isValidLessonNote(incoming()) &&
         existing().userId == request.auth.uid &&
+        incoming().id == existing().id &&
         incoming().userId == existing().userId &&
         incoming().courseId == existing().courseId &&
         incoming().lessonId == existing().lessonId &&
@@ -722,9 +853,11 @@ service cloud.firestore {
       allow get: if isValidId(reportId) && isSignedIn() && (existing().reporterUid == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (resource.data.reporterUid == request.auth.uid || isAdmin());
       allow create: if isValidId(reportId) && isSignedIn() && isValidVideoIssueReport(incoming()) &&
+        incoming().id == reportId &&
         incoming().reporterUid == request.auth.uid &&
         incoming().status == 'open';
       allow update: if isValidId(reportId) && isAdmin() && isValidVideoIssueReport(incoming()) &&
+        incoming().id == existing().id &&
         existing().reporterUid == incoming().reporterUid &&
         existing().createdAt == incoming().createdAt &&
         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt']);

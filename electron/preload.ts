@@ -92,4 +92,6 @@ export interface DesktopBridgeAPI {
   onCommand: (callback: (command: string) => void) => () => void;
   onUpdateStatus: (callback: (status: DesktopUpdateStatusPayload) => void) => () => void;
   onFullscreenChange?: (callback: (isFullScreen: boolean) => void) => () => void;
+  getWelcomeStatus?: () => Promise<{ seen: boolean; seenAt?: string }>;
+  markWelcomeSeen?: () => Promise<boolean>;
 }

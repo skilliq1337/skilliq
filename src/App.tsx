@@ -4,6 +4,7 @@
  */
 
 import React, { useEffect, useState } from 'react';
+import { AnimatePresence } from 'motion/react';
 import { I18nProvider, useI18n } from './i18n/index.tsx';
 import { ThemeProvider } from './contexts/ThemeContext.tsx';
 import { AuthProvider, useAuth } from './contexts/AuthContext.tsx';
@@ -28,13 +29,20 @@ import { StudentPersonalViews } from './components/student/CertificatesAndProfil
 import { CommunityView, SupportTicketsView } from './components/student/CommunityAndSupportViews.tsx';
 import { AdminDashboardView } from './components/admin/AdminDashboardView.tsx';
 import { SearchCommandModal } from './components/common/SearchCommandModal.tsx';
-import { AppBootLoader } from './components/common/AppBootLoader.tsx';
+import {
+  AppBootLoader,
+  DesktopReloadOverlay,
+  MIN_RELOAD_DISPLAY_MS,
+  triggerDesktopReload,
+  wasRecentlyReloaded,
+} from './components/common/AppBootLoader.tsx';
 import { AboutPage } from './components/public/AboutPage.tsx';
 import { CreatorProgramPage } from './components/public/CreatorProgramPage.tsx';
 import { CopyrightPage } from './components/public/CopyrightPage.tsx';
 import { SupportHelpDeskPage } from './components/public/SupportHelpDeskPage.tsx';
 import { ContactPage, type ContactTopic } from './components/public/ContactPage.tsx';
 import { DesktopLandingPage } from './components/desktop/DesktopLandingPage.tsx';
+import { DesktopWelcomeOnboarding } from './components/desktop/DesktopWelcomeOnboarding.tsx';
 import { SiteFooter } from './components/layout/SiteFooter.tsx';
 import { UpdateWhatsNewSystem } from './components/common/UpdateWhatsNewSystem.tsx';
 import { isElectronEnvironment, isNativeAppEnvironment } from './lib/desktopBridge.ts';
@@ -117,12 +125,20 @@ function SkillIqShell() {
     }
   }, [firebaseUser, isAuthReady, isVerified, route, pendingCourseId]);
 
-  // Global keyboard shortcuts (Ctrl/Cmd+K Search, Electron IPC menu actions)
+  // Global keyboard shortcuts (Ctrl/Cmd+K Search, Ctrl/Cmd+R Desktop Reload, Electron IPC menu actions)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         if (firebaseUser) setSearchOpen((prev) => !prev);
+      } else if (
+        (e.metaKey || e.ctrlKey) &&
+        !e.shiftKey &&
+        !e.altKey &&
+        e.key.toLowerCase() === 'r'
+      ) {
+        e.preventDefault();
+        triggerDesktopReload();
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -132,10 +148,21 @@ function SkillIqShell() {
     });
     const unsubCmd = window.skilliqDesktop?.onCommand((cmd) => {
       if (cmd === 'open-search' && firebaseUser) setSearchOpen(true);
+      if (cmd === 'reload-app') triggerDesktopReload();
     });
+
+    const onOpenHomeEvent = () => {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      if (window.location.protocol.startsWith('http') && window.location.pathname !== '/') {
+        window.history.pushState({}, '', '/');
+      }
+      setRoute('welcome');
+    };
+    window.addEventListener('skilliq:open-home', onOpenHomeEvent);
 
     return () => {
       window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('skilliq:open-home', onOpenHomeEvent);
       unsubNav?.();
       unsubCmd?.();
     };
@@ -241,7 +268,7 @@ function SkillIqShell() {
   };
 
   if (!isAuthReady) {
-    return <AppBootLoader />;
+    return null;
   }
 
   const showMobileBottomBar =
@@ -622,6 +649,32 @@ function SkillIqShell() {
   );
 }
 
+function InitialBootOverlay() {
+  const { isAuthReady } = useAuth();
+  const [skippedAfterReload] = useState<boolean>(() => wasRecentlyReloaded());
+  const [minDelayElapsed, setMinDelayElapsed] = useState<boolean>(skippedAfterReload);
+
+  useEffect(() => {
+    if (minDelayElapsed) return;
+    const timer = window.setTimeout(() => {
+      setMinDelayElapsed(true);
+    }, MIN_RELOAD_DISPLAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [minDelayElapsed]);
+
+  if (skippedAfterReload) {
+    return null;
+  }
+
+  const showBoot = !isAuthReady || !minDelayElapsed;
+
+  return (
+    <AnimatePresence>
+      {showBoot && <AppBootLoader key="initial-boot-loader" mode="boot" />}
+    </AnimatePresence>
+  );
+}
+
 export default function App() {
   return (
     <ErrorBoundary>
@@ -630,7 +683,12 @@ export default function App() {
           <AuthProvider>
             <PlatformProvider>
               <SkillIqShell />
+              <InitialBootOverlay />
+              <DesktopWelcomeOnboarding
+                onGoHome={() => window.dispatchEvent(new CustomEvent('skilliq:open-home'))}
+              />
               <UpdateWhatsNewSystem />
+              <DesktopReloadOverlay />
             </PlatformProvider>
           </AuthProvider>
         </I18nProvider>

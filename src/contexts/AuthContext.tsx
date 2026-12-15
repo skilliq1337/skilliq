@@ -13,9 +13,10 @@ import {
   updateProfile,
   type User,
 } from 'firebase/auth';
-import { deleteDoc, doc, getDoc, setDoc, updateDoc } from 'firebase/firestore';
+import { deleteDoc, doc, getDoc, getDocFromCache, setDoc, updateDoc } from 'firebase/firestore';
 import { auth, db, INITIAL_ADMIN_EMAIL, testFirestoreConnection } from '../lib/firebase.ts';
 import { isElectronEnvironment } from '../lib/desktopBridge.ts';
+import { stripUndefinedDeep } from '../lib/firestoreService.ts';
 import { useI18n } from '../i18n/index.tsx';
 import { useTheme } from './ThemeContext.tsx';
 import { normalizeContentLanguages } from '../shared/learning.ts';
@@ -109,6 +110,41 @@ function writeCachedContentLanguages(uid: string, languages: AppLanguage[]): voi
   }
 }
 
+interface CachedAuthSnapshot {
+  account: UserAccount;
+  profile: UserProfile;
+  role: UserRole;
+}
+
+function readCachedAuthSnapshot(uid: string): CachedAuthSnapshot | null {
+  try {
+    const raw = localStorage.getItem(`skilliq_cached_auth_snapshot_${uid}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CachedAuthSnapshot>;
+    if (!parsed || !parsed.account || !parsed.profile) return null;
+    if (parsed.account.uid !== uid || parsed.profile.uid !== uid) return null;
+    const safeRole: UserRole =
+      parsed.role === 'admin' || parsed.role === 'partner' || parsed.role === 'student'
+        ? parsed.role
+        : 'student';
+    return {
+      account: parsed.account,
+      profile: parsed.profile,
+      role: safeRole,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedAuthSnapshot(uid: string, snapshot: CachedAuthSnapshot): void {
+  try {
+    localStorage.setItem(`skilliq_cached_auth_snapshot_${uid}`, JSON.stringify(snapshot));
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const { language, setLanguage } = useI18n();
   const { theme, setTheme } = useTheme();
@@ -137,8 +173,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const resolveUserData = useCallback(
     async (user: User) => {
-      const tokenResult = await user.getIdTokenResult();
-      const claimsPartner = tokenResult.claims?.role === 'partner';
+      const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine;
+      const cachedSnapshot = readCachedAuthSnapshot(user.uid);
+
+      let claims: Record<string, unknown> = {};
+      try {
+        const tokenResult = await user.getIdTokenResult();
+        claims = (tokenResult.claims as Record<string, unknown>) || {};
+      } catch {
+        // Offline or transient token refresh failure — keep running with cached role/claims
+      }
+
+      const claimsPartner = claims.role === 'partner';
       const emailIsInitialAdmin =
         Boolean(user.email) &&
         user.email!.toLowerCase() === INITIAL_ADMIN_EMAIL.toLowerCase() &&
@@ -146,76 +192,118 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       let firestoreRole: UserRole | null = null;
       try {
-        const roleSnap = await getDoc(doc(db, 'roles', user.uid));
+        const roleRef = doc(db, 'roles', user.uid);
+        const roleSnap = isOnline ? await getDoc(roleRef) : await getDocFromCache(roleRef).catch(() => getDoc(roleRef));
         const val = roleSnap.exists() ? roleSnap.data()?.role : undefined;
         if (val === 'partner' || val === 'student') {
           firestoreRole = val;
         }
       } catch {
-        // roles doc may not exist
+        // roles doc may not exist or cache missed offline
       }
 
       const resolvedRole: UserRole = emailIsInitialAdmin
         ? 'admin'
         : claimsPartner || firestoreRole === 'partner'
-        ? 'partner'
-        : 'student';
+          ? 'partner'
+          : cachedSnapshot?.role && cachedSnapshot.role !== 'admin' && !isOnline
+            ? cachedSnapshot.role
+            : 'student';
       setRole(resolvedRole);
 
       const now = new Date().toISOString();
       const userRef = doc(db, 'users', user.uid);
       const profileRef = doc(db, 'userProfiles', user.uid);
 
-      try {
-        const [userSnap, profileSnap] = await Promise.all([getDoc(userRef), getDoc(profileRef)]);
+      const getDocOfflineAware = async (ref: ReturnType<typeof doc>) => {
+        try {
+          return await getDoc(ref);
+        } catch (err) {
+          if (!isOnline) {
+            return await getDocFromCache(ref);
+          }
+          throw err;
+        }
+      };
 
+      try {
+        const [userSnap, profileSnap] = await Promise.all([
+          getDocOfflineAware(userRef),
+          getDocOfflineAware(profileRef),
+        ]);
+
+        let resolvedAcc: UserAccount;
         if (!userSnap.exists()) {
-          const newAcc: UserAccount = {
-            uid: user.uid,
-            email: user.email || '',
-            displayName: user.displayName || user.email?.split('@')[0] || 'Student',
-            photoURL: user.photoURL || '',
-            emailVerified: user.emailVerified,
-            role: 'student',
-            createdAt: now,
-            updatedAt: now,
-          };
-          await setDoc(userRef, newAcc);
-          setAccount({ ...newAcc, role: resolvedRole });
+          const newAcc: UserAccount = cachedSnapshot?.account
+            ? { ...cachedSnapshot.account, role: resolvedRole }
+            : {
+                uid: user.uid,
+                email: user.email || '',
+                displayName: user.displayName || user.email?.split('@')[0] || 'Student',
+                photoURL: user.photoURL || '',
+                emailVerified: user.emailVerified,
+                role: 'student',
+                createdAt: now,
+                updatedAt: now,
+              };
+          if (isOnline) {
+            await setDoc(userRef, newAcc);
+          } else {
+            void setDoc(userRef, newAcc).catch((err) =>
+              console.warn('Deferred offline user account write:', err)
+            );
+          }
+          resolvedAcc = { ...newAcc, role: resolvedRole };
         } else {
           const existingAcc = userSnap.data() as UserAccount;
-          setAccount({ ...existingAcc, role: resolvedRole });
+          resolvedAcc = { ...existingAcc, role: resolvedRole };
         }
+        setAccount(resolvedAcc);
 
+        let resolvedProf: UserProfile;
         if (!profileSnap.exists()) {
           const cachedContentLangs = readCachedContentLanguages(user.uid);
-          const newProf: UserProfile = {
-            uid: user.uid,
-            fullName: user.displayName || user.email?.split('@')[0] || 'Student',
-            avatarUrl: user.photoURL || '',
-            preferredTheme: themeRef.current,
-            preferredLanguage: languageRef.current,
-            desktopNotifications: true,
-            totalXp: 0,
-            level: 1,
-            streakDays: 0,
-            enrolledCount: 0,
-            completedCoursesCount: 0,
-            certificatesCount: 0,
-            ...(cachedContentLangs.length > 0
-              ? { studyPreferences: { contentLanguages: cachedContentLangs } }
-              : {}),
-            createdAt: now,
-            updatedAt: now,
-          };
-          await setDoc(profileRef, newProf);
+          const newProf: UserProfile = cachedSnapshot?.profile
+            ? cachedSnapshot.profile
+            : {
+                uid: user.uid,
+                fullName: user.displayName || user.email?.split('@')[0] || 'Student',
+                avatarUrl: user.photoURL || '',
+                preferredTheme: themeRef.current,
+                preferredLanguage: languageRef.current,
+                desktopNotifications: true,
+                totalXp: 0,
+                level: 1,
+                streakDays: 0,
+                enrolledCount: 0,
+                completedCoursesCount: 0,
+                certificatesCount: 0,
+                ...(cachedContentLangs.length > 0
+                  ? { studyPreferences: { contentLanguages: cachedContentLangs } }
+                  : {}),
+                createdAt: now,
+                updatedAt: now,
+              };
+          if (isOnline) {
+            await setDoc(profileRef, newProf);
+          } else {
+            void setDoc(profileRef, newProf).catch((err) =>
+              console.warn('Deferred offline user profile write:', err)
+            );
+          }
+          resolvedProf = newProf;
           setProfile(newProf);
-          setContentLanguagesState(cachedContentLangs);
+          setContentLanguagesState(
+            Array.isArray(newProf.studyPreferences?.contentLanguages)
+              ? normalizeContentLanguages(newProf.studyPreferences.contentLanguages)
+              : cachedContentLangs
+          );
         } else {
           const existingProf = profileSnap.data() as UserProfile;
           const resolvedContentLangs = Array.isArray(existingProf.studyPreferences?.contentLanguages)
             ? normalizeContentLanguages(existingProf.studyPreferences?.contentLanguages)
             : readCachedContentLanguages(user.uid);
+          resolvedProf = existingProf;
           setProfile(existingProf);
           setContentLanguagesState(resolvedContentLangs);
           writeCachedContentLanguages(user.uid, resolvedContentLangs);
@@ -226,8 +314,29 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             setTheme(existingProf.preferredTheme);
           }
         }
+
+        writeCachedAuthSnapshot(user.uid, {
+          account: resolvedAcc,
+          profile: resolvedProf,
+          role: resolvedRole,
+        });
       } catch (err) {
         console.warn('Unable to sync user profile with Firestore:', err);
+        if (cachedSnapshot) {
+          const cachedLangs = Array.isArray(cachedSnapshot.profile.studyPreferences?.contentLanguages)
+            ? normalizeContentLanguages(cachedSnapshot.profile.studyPreferences.contentLanguages)
+            : readCachedContentLanguages(user.uid);
+          setAccount({ ...cachedSnapshot.account, role: resolvedRole });
+          setProfile(cachedSnapshot.profile);
+          setContentLanguagesState(cachedLangs);
+          if (cachedSnapshot.profile.preferredLanguage) {
+            setLanguage(cachedSnapshot.profile.preferredLanguage);
+          }
+          if (cachedSnapshot.profile.preferredTheme) {
+            setTheme(cachedSnapshot.profile.preferredTheme);
+          }
+          return;
+        }
         const cachedContentLangs = readCachedContentLanguages(user.uid);
         setAccount({
           uid: user.uid,
@@ -265,16 +374,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     void testFirestoreConnection().then((res) => setFirebaseConnected(res.ok));
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
-      setFirebaseUser(user);
-      if (user) {
-        await resolveUserData(user);
-      } else {
-        setAccount(null);
-        setProfile(null);
-        setRole('student');
-        setContentLanguagesState(readGuestContentLanguages());
+      try {
+        setFirebaseUser(user);
+        if (user) {
+          await resolveUserData(user);
+        } else {
+          setAccount(null);
+          setProfile(null);
+          setRole('student');
+          setContentLanguagesState(readGuestContentLanguages());
+        }
+      } finally {
+        setIsAuthReady(true);
       }
-      setIsAuthReady(true);
     });
     return () => unsubscribe();
   }, [resolveUserData]);
@@ -325,22 +437,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return verified;
   }, [resolveUserData]);
 
-function stripUndefinedDeep<T>(value: T): T {
-  if (Array.isArray(value)) {
-    return value.map((item) => stripUndefinedDeep(item)) as unknown as T;
-  }
-  if (value && typeof value === 'object') {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      if (v !== undefined) {
-        out[k] = stripUndefinedDeep(v);
-      }
-    }
-    return out as T;
-  }
-  return value;
-}
-
   const updateStudentProfile = useCallback(
     async (updates: StudentProfileUpdates) => {
       const currentProfile = profileRef.current;
@@ -366,19 +462,31 @@ function stripUndefinedDeep<T>(value: T): T {
       if (updates.preferredLanguage) setLanguage(updates.preferredLanguage);
       if (updates.preferredTheme) setTheme(updates.preferredTheme);
 
+      const currentSnapshot = readCachedAuthSnapshot(auth.currentUser.uid);
+      if (currentSnapshot) {
+        writeCachedAuthSnapshot(auth.currentUser.uid, {
+          account: updates.fullName
+            ? { ...currentSnapshot.account, displayName: updates.fullName, updatedAt: now }
+            : currentSnapshot.account,
+          profile: nextProfile,
+          role: currentSnapshot.role,
+        });
+      }
+
       const authUpdates: { displayName?: string; photoURL?: string } = {};
       if (updates.fullName && updates.fullName !== auth.currentUser.displayName) {
         authUpdates.displayName = updates.fullName;
       }
       if (
         typeof updates.avatarUrl === 'string' &&
-        (updates.avatarUrl.startsWith('https://') || updates.avatarUrl.startsWith('http://')) &&
+        updates.avatarUrl.startsWith('https://') &&
         updates.avatarUrl.length <= 512 &&
         updates.avatarUrl !== auth.currentUser.photoURL
       ) {
         authUpdates.photoURL = updates.avatarUrl;
       }
-      if (Object.keys(authUpdates).length > 0) {
+      const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine;
+      if (Object.keys(authUpdates).length > 0 && isOnline) {
         try {
           await updateProfile(auth.currentUser, authUpdates);
         } catch {
@@ -386,11 +494,19 @@ function stripUndefinedDeep<T>(value: T): T {
         }
       }
 
-      try {
-        await updateDoc(doc(db, 'userProfiles', auth.currentUser.uid), {
-          ...sanitizedUpdates,
-          updatedAt: now,
+      const profileUpdateOp = updateDoc(doc(db, 'userProfiles', auth.currentUser.uid), {
+        ...sanitizedUpdates,
+        updatedAt: now,
+      });
+      if (!isOnline) {
+        void profileUpdateOp.catch((err) => {
+          console.warn('Deferred offline profile update:', err);
         });
+        return;
+      }
+
+      try {
+        await profileUpdateOp;
       } catch (err) {
         console.warn('Profile Firestore update failed:', err);
         throw err;
