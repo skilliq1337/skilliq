@@ -1,4 +1,4 @@
-name: Release — Cross-Platform Desktop Installers
+﻿name: Release â€” Cross-Platform Desktop Installers
 
 on:
   push:
@@ -272,7 +272,7 @@ jobs:
         run: |
           node -e '
             const fs = require("node:fs");
-            // macOS build is disabled (standby mode) right now — workflow builds Windows and Linux only.
+            // macOS build is disabled (standby mode) right now â€” workflow builds Windows and Linux only.
             const macosStandbyEnabled = false;
             const includeMac = macosStandbyEnabled && process.env.INCLUDE_MACOS === "true";
             const macOs = process.env.MACOS_RUNNER || "macos-15";
@@ -562,7 +562,7 @@ jobs:
   publish-release:
     name: Publish Atomic GitHub Release
     needs: [verify, build]
-    if: github.event_name == 'push' || inputs.publish_release == true
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
     runs-on: ubuntu-latest
     permissions:
       contents: write
