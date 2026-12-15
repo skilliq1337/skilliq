@@ -1,8 +1,8 @@
 {
   "name": "skilliq-desktop",
   "private": true,
-  "version": "1.0.2",
-  "description": "SKILLIQ Desktop — Virtual School & Structured YouTube Learning Platform",
+  "version": "1.0.3",
+  "description": "SKILLIQ Desktop â€” Virtual School & Structured YouTube Learning Platform",
   "author": "SKILLIQ <support@skilliq1337.online>",
   "homepage": "https://www.skilliq1337.online",
   "desktopName": "skilliq-desktop.desktop",
@@ -77,3 +77,4 @@
     "esbuild"
   ]
 }
+

@@ -1,4 +1,4 @@
-import crypto from 'node:crypto';
+﻿import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import { createRequire } from 'node:module';
@@ -225,7 +225,7 @@ function renderOAuthCallbackHtml(success: boolean, detail: string): string {
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<title>SKILLIQ Desktop — ${safeTitle}</title>
+<title>SKILLIQ Desktop â€” ${safeTitle}</title>
 <style>
   body { font-family: system-ui, -apple-system, sans-serif; background: #0b1120; color: #f8fafc; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; }
   .card { max-width: 420px; padding: 28px; border-radius: 16px; background: #111827; border: 1px solid #1f2937; text-align: center; }
@@ -583,7 +583,7 @@ let activeDownloadCancellation: CancellationTokenType | null = null;
 let updaterState: DesktopUpdaterState = {
   status: 'idle',
   channel: 'latest',
-  currentVersion: '1.0.2',
+  currentVersion: '1.0.3',
 };
 
 function readDesktopBuildInfo(): { version?: string; buildId?: string } {
@@ -2029,3 +2029,4 @@ if (!gotSingleInstanceLock) {
     }
   });
 }
+
