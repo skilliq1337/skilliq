@@ -108,6 +108,12 @@ export const es: TranslationDictionary = {
     accountSettings: 'Cuenta y seguridad',
     deleteAccount: 'Eliminar cuenta',
     deleteAccountConfirm: '¿Eliminar permanentemente tu cuenta y registros? Esta acción no se puede deshacer.',
+    deleteAccountReauthHint: 'Por tu seguridad, ingresa tu contraseña actual para confirmar la eliminación de la cuenta.',
+    deleteAccountPasswordPlaceholder: 'Ingresa tu contraseña actual',
+    deleteAccountDeleting: 'Eliminando...',
+    deleteAccountWrongPassword: 'Contraseña incorrecta. Inténtalo de nuevo.',
+    deleteAccountOfflineError: 'Estás sin conexión. Conéctate a internet para eliminar tu cuenta.',
+    deleteAccountCancelledError: 'Se canceló la verificación. Tu cuenta no fue eliminada.',
   },
   learning: {
     continueLearning: 'Continuar aprendiendo',
