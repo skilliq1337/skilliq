@@ -108,6 +108,12 @@ export const en: TranslationDictionary = {
     accountSettings: 'Account & Security',
     deleteAccount: 'Delete Account',
     deleteAccountConfirm: 'Permanently delete your account and learning records? This action cannot be undone.',
+    deleteAccountReauthHint: 'For your security, please enter your current password to confirm account deletion.',
+    deleteAccountPasswordPlaceholder: 'Enter current password',
+    deleteAccountDeleting: 'Deleting...',
+    deleteAccountWrongPassword: 'Incorrect password. Please check your password and try again.',
+    deleteAccountOfflineError: 'You are currently offline. Connect to the internet to delete your account.',
+    deleteAccountCancelledError: 'Verification was cancelled. Your account has not been deleted.',
   },
   learning: {
     continueLearning: 'Continue Learning',
