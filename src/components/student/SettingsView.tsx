@@ -181,7 +181,7 @@ async function compressImageFile(
 export function SettingsView({ onOpenProfile }: { onOpenProfile?: () => void }) {
   const { t, language, setLanguage } = useI18n();
   const { theme, setTheme } = useTheme();
-  const { account, profile, updateStudentProfile, deleteStudentAccount } = useAuth();
+  const { firebaseUser, account, profile, updateStudentProfile, deleteStudentAccount } = useAuth();
 
   const [activeTab, setActiveTab] = useState<SettingsTab>('profile');
 
@@ -242,6 +242,72 @@ export function SettingsView({ onOpenProfile }: { onOpenProfile?: () => void }) 
   const [desktopUpdateState, setDesktopUpdateState] =
     useState<DesktopUpdateStatusPayload | null>(null);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [deletePassword, setDeletePassword] = useState('');
+  const [needsPasswordReauth, setNeedsPasswordReauth] = useState(false);
+  const [deletingAccount, setDeletingAccount] = useState(false);
+  const [deleteAccountError, setDeleteAccountError] = useState<string | null>(null);
+
+  const openDeleteConfirmation = () => {
+    const providerIds = firebaseUser?.providerData.map((p) => p.providerId) || [];
+    const hasPassword = providerIds.includes('password');
+    const hasGoogle = providerIds.includes('google.com');
+    const lastSignInMs = firebaseUser?.metadata?.lastSignInTime
+      ? Date.parse(firebaseUser.metadata.lastSignInTime)
+      : 0;
+    const isRecentLogin =
+      Number.isFinite(lastSignInMs) && Date.now() - lastSignInMs < 4 * 60 * 1000;
+
+    setDeletePassword('');
+    setDeleteAccountError(null);
+    setNeedsPasswordReauth(hasPassword && !hasGoogle && !isRecentLogin);
+    setConfirmDeleteOpen(true);
+  };
+
+  const handleConfirmDeleteAccount = async () => {
+    if (deletingAccount) return;
+    if (needsPasswordReauth && !deletePassword) {
+      setDeleteAccountError(t.auth.deleteAccountReauthHint);
+      return;
+    }
+    setDeletingAccount(true);
+    setDeleteAccountError(null);
+    try {
+      await deleteStudentAccount(deletePassword ? { password: deletePassword } : undefined);
+    } catch (err) {
+      const code = (err as { code?: string } | null)?.code || '';
+      if (code === 'auth/requires-recent-login') {
+        const hasPassword = Boolean(
+          firebaseUser?.providerData.some((p) => p.providerId === 'password')
+        );
+        if (hasPassword) {
+          setNeedsPasswordReauth(true);
+          setDeleteAccountError(t.auth.deleteAccountReauthHint);
+        } else {
+          setDeleteAccountError(t.auth.deleteAccountCancelledError);
+        }
+      } else if (
+        code === 'auth/wrong-password' ||
+        code === 'auth/invalid-credential' ||
+        code === 'auth/invalid-login-credentials'
+      ) {
+        setNeedsPasswordReauth(true);
+        setDeleteAccountError(t.auth.deleteAccountWrongPassword);
+      } else if (
+        code === 'auth/popup-closed-by-user' ||
+        code === 'auth/cancelled-popup-request'
+      ) {
+        setDeleteAccountError(t.auth.deleteAccountCancelledError);
+      } else if (code === 'auth/network-request-failed') {
+        setDeleteAccountError(t.auth.deleteAccountOfflineError);
+      } else {
+        setDeleteAccountError(
+          err instanceof Error && err.message ? err.message : t.auth.deleteAccountCancelledError
+        );
+      }
+    } finally {
+      setDeletingAccount(false);
+    }
+  };
 
   useEffect(() => {
     if (!isElectronEnvironment()) return;
@@ -2163,32 +2229,69 @@ export function SettingsView({ onOpenProfile }: { onOpenProfile?: () => void }) 
         <h2 className="font-display font-bold text-sm text-red-600 dark:text-red-400">
           {t.auth.accountSettings}
         </h2>
-        <p className="text-xs text-slate-500">{t.auth.deleteAccountConfirm}</p>
+        <p className="text-xs text-slate-500 dark:text-slate-400">{t.auth.deleteAccountConfirm}</p>
+
         {confirmDeleteOpen ? (
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => void deleteStudentAccount()}
-              className="h-9 px-4 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
-            >
-              <ShieldAlert className="w-3.5 h-3.5" />
-              <span>{t.common.confirm}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setConfirmDeleteOpen(false)}
-              className="h-9 px-4 rounded-lg border border-slate-200 dark:border-slate-700 text-xs"
-            >
-              {t.common.cancel}
-            </button>
+          <div className="space-y-3">
+            {needsPasswordReauth && (
+              <div className="max-w-sm space-y-1.5">
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  {t.auth.passwordLabel}
+                </label>
+                <input
+                  type="password"
+                  autoComplete="current-password"
+                  value={deletePassword}
+                  disabled={deletingAccount}
+                  onChange={(e) => setDeletePassword(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void handleConfirmDeleteAccount();
+                    }
+                  }}
+                  placeholder={t.auth.deleteAccountPasswordPlaceholder}
+                  className="w-full h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs sm:text-sm"
+                />
+              </div>
+            )}
+
+            {deleteAccountError && (
+              <p className="text-xs text-red-600 dark:text-red-400">{deleteAccountError}</p>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={deletingAccount}
+                onClick={() => void handleConfirmDeleteAccount()}
+                className="h-9 px-4 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+              >
+                <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                <span>{deletingAccount ? t.auth.deleteAccountDeleting : t.common.confirm}</span>
+              </button>
+              <button
+                type="button"
+                disabled={deletingAccount}
+                onClick={() => {
+                  setConfirmDeleteOpen(false);
+                  setDeletePassword('');
+                  setDeleteAccountError(null);
+                  setNeedsPasswordReauth(false);
+                }}
+                className="h-9 px-4 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap shrink-0"
+              >
+                {t.common.cancel}
+              </button>
+            </div>
           </div>
         ) : (
           <button
             type="button"
-            onClick={() => setConfirmDeleteOpen(true)}
-            className="h-9 px-4 rounded-lg border border-red-200 dark:border-red-900 text-red-600 dark:text-red-400 text-xs font-medium inline-flex items-center gap-1.5"
+            onClick={openDeleteConfirmation}
+            className="h-9 px-4 rounded-lg border border-red-200 dark:border-red-900 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
           >
-            <Trash2 className="w-3.5 h-3.5" />
+            <Trash2 className="w-3.5 h-3.5 shrink-0" />
             <span>{t.auth.deleteAccount}</span>
           </button>
         )}
