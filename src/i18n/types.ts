@@ -105,6 +105,12 @@ export interface TranslationDictionary {
     accountSettings: string;
     deleteAccount: string;
     deleteAccountConfirm: string;
+    deleteAccountReauthHint: string;
+    deleteAccountPasswordPlaceholder: string;
+    deleteAccountDeleting: string;
+    deleteAccountWrongPassword: string;
+    deleteAccountOfflineError: string;
+    deleteAccountCancelledError: string;
   };
   learning: {
     continueLearning: string;
