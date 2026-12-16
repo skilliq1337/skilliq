@@ -108,6 +108,12 @@ export const ar: TranslationDictionary = {
     accountSettings: 'الحساب والأمان',
     deleteAccount: 'حذف الحساب',
     deleteAccountConfirm: 'هل تريد حذف حسابك وسجلات التعلم نهائياً؟ لا يمكن التراجع عن هذا الإجراء.',
+    deleteAccountReauthHint: 'لأمانك، يرجى إدخال كلمة المرور الحالية لتأكيد حذف الحساب.',
+    deleteAccountPasswordPlaceholder: 'أدخل كلمة المرور الحالية',
+    deleteAccountDeleting: 'جاري الحذف...',
+    deleteAccountWrongPassword: 'كلمة المرور غير صحيحة. يرجى المحاولة مرة أخرى.',
+    deleteAccountOfflineError: 'أنت غير متصل بالإنترنت. يرجى الاتصال بالإنترنت لحذف حسابك.',
+    deleteAccountCancelledError: 'تم إلغاء التحقق. لم يتم حذف حسابك.',
   },
   learning: {
     continueLearning: 'متابعة التعلم',
