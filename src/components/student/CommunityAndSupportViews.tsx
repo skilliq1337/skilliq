@@ -265,13 +265,13 @@ export function CommunityView({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={() => onNavigate('settings')}
-            className="h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5"
+            className="h-9 px-2.5 sm:px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
           >
-            <Sliders className="w-3.5 h-3.5" />
+            <Sliders className="w-3.5 h-3.5 shrink-0" />
             <span>{t.settingsExt.tabPrivacy}</span>
           </button>
 
@@ -282,9 +282,9 @@ export function CommunityView({
               setDirectChatQuery('');
               setNewDirectChatOpen(true);
             }}
-            className="h-9 px-3.5 rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 hover:bg-blue-100 dark:hover:bg-blue-950/70 text-blue-700 dark:text-blue-300 text-xs font-semibold inline-flex items-center gap-1.5"
+            className="h-9 px-3 sm:px-3.5 rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 hover:bg-blue-100 dark:hover:bg-blue-950/70 text-blue-700 dark:text-blue-300 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
           >
-            <MessageCircle className="w-3.5 h-3.5" />
+            <MessageCircle className="w-3.5 h-3.5 shrink-0" />
             <span>{t.community.newChatButton}</span>
           </button>
 
@@ -294,26 +294,26 @@ export function CommunityView({
               setChatError(null);
               setNewGroupOpen(true);
             }}
-            className="h-9 px-3.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+            className="h-9 px-3 sm:px-3.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
           >
-            <Plus className="w-3.5 h-3.5" />
+            <Plus className="w-3.5 h-3.5 shrink-0" />
             <span>{t.community.newGroupButton}</span>
           </button>
         </div>
       </div>
 
       {/* Tab Switcher */}
-      <div className="inline-flex p-1 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700/70">
+      <div className="inline-flex flex-wrap max-w-full gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700/70">
         <button
           type="button"
           onClick={() => setActiveTab('learners')}
-          className={`h-8 px-3.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
+          className={`h-8 px-3 sm:px-3.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
             activeTab === 'learners'
               ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
               : 'text-slate-600 dark:text-slate-300'
           }`}
         >
-          <Users className="w-3.5 h-3.5" />
+          <Users className="w-3.5 h-3.5 shrink-0" />
           <span>
             {t.community.learnersTab} ({publicProfiles.length})
           </span>
@@ -322,13 +322,13 @@ export function CommunityView({
         <button
           type="button"
           onClick={() => setActiveTab('chats')}
-          className={`h-8 px-3.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
+          className={`h-8 px-3 sm:px-3.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
             activeTab === 'chats'
               ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
               : 'text-slate-600 dark:text-slate-300'
           }`}
         >
-          <MessageSquare className="w-3.5 h-3.5" />
+          <MessageSquare className="w-3.5 h-3.5 shrink-0" />
           <span>
             {t.community.chatsTab} ({chatRooms.length})
           </span>
@@ -507,11 +507,11 @@ export function CommunityView({
                     </div>
 
                     {/* Footer Buttons */}
-                    <div className="px-4 py-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
+                    <div className="px-4 py-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
                       <button
                         type="button"
                         onClick={() => setInspectPeer(peer)}
-                        className="h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                        className="h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
                       >
                         {t.community.viewPeerProfile}
                       </button>
@@ -522,13 +522,13 @@ export function CommunityView({
                           disabled={!canDm}
                           title={!canDm ? t.community.dmDisabledNotice : t.community.messagePeer}
                           onClick={() => void handleMessagePeer(peer)}
-                          className={`h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
+                          className={`h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
                             canDm
                               ? 'bg-blue-600 hover:bg-blue-700 text-white'
                               : 'bg-slate-100 dark:bg-slate-800 text-slate-400 cursor-not-allowed'
                           }`}
                         >
-                          <MessageCircle className="w-3.5 h-3.5" />
+                          <MessageCircle className="w-3.5 h-3.5 shrink-0" />
                           <span>
                             {canDm ? t.community.messagePeer : t.community.hiddenByLearner}
                           </span>
@@ -552,9 +552,11 @@ export function CommunityView({
               activeRoom ? 'hidden lg:flex' : 'flex'
             }`}
           >
-            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
-              <span className="font-display font-bold text-sm">{t.community.chatsTab}</span>
-              <div className="flex items-center gap-1.5">
+            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+              <span className="font-display font-bold text-sm truncate min-w-0">
+                {t.community.chatsTab}
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                 <button
                   type="button"
                   onClick={() => {
@@ -562,17 +564,17 @@ export function CommunityView({
                     setDirectChatQuery('');
                     setNewDirectChatOpen(true);
                   }}
-                  className="h-7 px-2.5 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 hover:bg-blue-100 dark:hover:bg-blue-950/70 text-blue-700 dark:text-blue-300 text-[11px] font-semibold inline-flex items-center gap-1"
+                  className="h-8 px-2.5 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 hover:bg-blue-100 dark:hover:bg-blue-950/70 text-blue-700 dark:text-blue-300 text-[11px] sm:text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
                 >
-                  <MessageCircle className="w-3 h-3" />
+                  <MessageCircle className="w-3 h-3 shrink-0" />
                   <span>{t.community.newChatButton}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setNewGroupOpen(true)}
-                  className="h-7 px-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold inline-flex items-center gap-1"
+                  className="h-8 px-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] sm:text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
                 >
-                  <Plus className="w-3 h-3" />
+                  <Plus className="w-3 h-3 shrink-0" />
                   <span>{t.community.newGroupButton}</span>
                 </button>
               </div>
@@ -590,9 +592,9 @@ export function CommunityView({
                         setDirectChatQuery('');
                         setNewDirectChatOpen(true);
                       }}
-                      className="h-8 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold inline-flex items-center gap-1"
+                      className="h-8 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
                     >
-                      <MessageCircle className="w-3 h-3" />
+                      <MessageCircle className="w-3.5 h-3.5 shrink-0" />
                       <span>{t.community.newChatButton}</span>
                     </button>
                   </div>
@@ -664,17 +666,17 @@ export function CommunityView({
                       setDirectChatQuery('');
                       setNewDirectChatOpen(true);
                     }}
-                    className="h-9 px-3.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                    className="h-9 px-3.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
                   >
-                    <MessageCircle className="w-3.5 h-3.5" />
+                    <MessageCircle className="w-3.5 h-3.5 shrink-0" />
                     <span>{t.community.newChatButton}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setNewGroupOpen(true)}
-                    className="h-9 px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-200"
+                    className="h-9 px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-200 whitespace-nowrap shrink-0"
                   >
-                    <Plus className="w-3.5 h-3.5" />
+                    <Plus className="w-3.5 h-3.5 shrink-0" />
                     <span>{t.community.newGroupButton}</span>
                   </button>
                 </div>
@@ -687,7 +689,7 @@ export function CommunityView({
                     <button
                       type="button"
                       onClick={() => setActiveRoomId(null)}
-                      className="lg:hidden w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-700 inline-flex items-center justify-center"
+                      className="lg:hidden w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-700 inline-flex items-center justify-center shrink-0"
                       aria-label={t.common.back}
                     >
                       <ArrowLeft className="w-4 h-4 rtl:rotate-180" />
@@ -704,24 +706,24 @@ export function CommunityView({
                   </div>
 
                   {activeRoom.type === 'group' && (
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                       <button
                         type="button"
                         onClick={() => {
                           setAddMemberIds([]);
                           setAddMembersOpen(true);
                         }}
-                        className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-medium inline-flex items-center gap-1 hover:bg-slate-50 dark:hover:bg-slate-800"
+                        className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] sm:text-xs font-medium inline-flex items-center gap-1.5 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
                       >
-                        <UserPlus className="w-3.5 h-3.5" />
+                        <UserPlus className="w-3.5 h-3.5 shrink-0" />
                         <span>{t.community.addMembers}</span>
                       </button>
                       <button
                         type="button"
                         onClick={() => void handleLeaveGroup(activeRoom)}
-                        className="h-8 px-2.5 rounded-lg border border-red-200 dark:border-red-900 text-red-600 dark:text-red-400 text-[11px] font-medium inline-flex items-center gap-1 hover:bg-red-50 dark:hover:bg-red-950/40"
+                        className="h-8 px-2.5 rounded-lg border border-red-200 dark:border-red-900 text-red-600 dark:text-red-400 text-[11px] sm:text-xs font-medium inline-flex items-center gap-1.5 hover:bg-red-50 dark:hover:bg-red-950/40 whitespace-nowrap shrink-0"
                       >
-                        <LeaveIcon className="w-3.5 h-3.5" />
+                        <LeaveIcon className="w-3.5 h-3.5 shrink-0" />
                         <span>{t.community.leaveGroup}</span>
                       </button>
                     </div>
@@ -791,9 +793,9 @@ export function CommunityView({
                   <button
                     type="submit"
                     disabled={!messageDraft.trim() || sendingMsg}
-                    className="h-10 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                    className="h-10 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
                   >
-                    <Send className="w-3.5 h-3.5" />
+                    <Send className="w-3.5 h-3.5 shrink-0" />
                     <span className="hidden sm:inline">{t.community.sendMessage}</span>
                   </button>
                 </form>
@@ -847,9 +849,9 @@ export function CommunityView({
                   <button
                     type="button"
                     onClick={() => void handleMessagePeer(inspectPeer)}
-                    className="min-h-[40px] px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                    className="min-h-[40px] px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
                   >
-                    <MessageCircle className="w-3.5 h-3.5" />
+                    <MessageCircle className="w-3.5 h-3.5 shrink-0" />
                     <span>{t.community.messagePeer}</span>
                   </button>
                 )
@@ -950,13 +952,13 @@ export function CommunityView({
                           setNewDirectChatOpen(false);
                           void handleMessagePeer(peer);
                         }}
-                        className={`h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors ${
+                        className={`h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
                           canDm
                             ? 'bg-blue-600 hover:bg-blue-700 text-white'
                             : 'bg-slate-100 dark:bg-slate-800 text-slate-400 cursor-not-allowed'
                         }`}
                       >
-                        <MessageCircle className="w-3.5 h-3.5" />
+                        <MessageCircle className="w-3.5 h-3.5 shrink-0" />
                         <span>{canDm ? t.community.messagePeer : t.community.hiddenByLearner}</span>
                       </button>
                     </div>
@@ -1052,18 +1054,18 @@ export function CommunityView({
               </div>
             </div>
 
-            <div className="flex items-center justify-end gap-2 pt-2">
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
               <button
                 type="button"
                 onClick={() => setNewGroupOpen(false)}
-                className="h-9 px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium"
+                className="h-9 px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium whitespace-nowrap shrink-0"
               >
                 {t.common.cancel}
               </button>
               <button
                 type="submit"
                 disabled={!groupName.trim() || selectedMemberIds.length === 0 || creatingGroup}
-                className="h-9 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white text-xs font-semibold"
+                className="h-9 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white text-xs font-semibold whitespace-nowrap shrink-0"
               >
                 {creatingGroup ? t.common.loading : t.community.createGroupSubmit}
               </button>
@@ -1122,11 +1124,11 @@ export function CommunityView({
                 })}
             </div>
 
-            <div className="flex items-center justify-end gap-2">
+            <div className="flex flex-wrap items-center justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setAddMembersOpen(false)}
-                className="h-9 px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium"
+                className="h-9 px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium whitespace-nowrap shrink-0"
               >
                 {t.common.cancel}
               </button>
@@ -1134,7 +1136,7 @@ export function CommunityView({
                 type="button"
                 disabled={addMemberIds.length === 0}
                 onClick={() => void handleAddMembers()}
-                className="h-9 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white text-xs font-semibold"
+                className="h-9 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white text-xs font-semibold whitespace-nowrap shrink-0"
               >
                 {t.common.confirm}
               </button>
