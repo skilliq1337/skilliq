@@ -108,6 +108,12 @@ export const fr: TranslationDictionary = {
     accountSettings: 'Compte et sécurité',
     deleteAccount: 'Supprimer le compte',
     deleteAccountConfirm: 'Supprimer définitivement votre compte et votre historique ? Action irréversible.',
+    deleteAccountReauthHint: 'Pour votre sécurité, veuillez saisir votre mot de passe actuel pour confirmer la suppression.',
+    deleteAccountPasswordPlaceholder: 'Mot de passe actuel',
+    deleteAccountDeleting: 'Suppression...',
+    deleteAccountWrongPassword: 'Mot de passe incorrect. Veuillez réessayer.',
+    deleteAccountOfflineError: 'Vous êtes hors ligne. Connectez-vous à Internet pour supprimer votre compte.',
+    deleteAccountCancelledError: 'La vérification a été annulée. Votre compte n’a pas été supprimé.',
   },
   learning: {
     continueLearning: 'Continuer l’apprentissage',
