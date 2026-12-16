@@ -2,8 +2,11 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import {
   createUserWithEmailAndPassword,
   deleteUser,
+  EmailAuthProvider,
   GoogleAuthProvider,
   onAuthStateChanged,
+  reauthenticateWithCredential,
+  reauthenticateWithPopup,
   sendEmailVerification,
   sendPasswordResetEmail,
   signInWithCredential,
@@ -13,7 +16,18 @@ import {
   updateProfile,
   type User,
 } from 'firebase/auth';
-import { deleteDoc, doc, getDoc, getDocFromCache, setDoc, updateDoc } from 'firebase/firestore';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocFromCache,
+  getDocs,
+  query,
+  setDoc,
+  updateDoc,
+  where,
+} from 'firebase/firestore';
 import { auth, db, INITIAL_ADMIN_EMAIL, testFirestoreConnection } from '../lib/firebase.ts';
 import { isElectronEnvironment } from '../lib/desktopBridge.ts';
 import { stripUndefinedDeep } from '../lib/firestoreService.ts';
@@ -64,7 +78,7 @@ interface AuthContextValue {
   updateStudentProfile: (updates: StudentProfileUpdates) => Promise<void>;
   contentLanguages: AppLanguage[];
   setContentLanguages: (languages: AppLanguage[]) => Promise<void>;
-  deleteStudentAccount: () => Promise<void>;
+  deleteStudentAccount: (options?: { password?: string }) => Promise<void>;
   logout: () => Promise<void>;
   refreshProfileFromDb: () => Promise<void>;
 }
@@ -541,19 +555,138 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [updateStudentProfile]
   );
 
-  const deleteStudentAccount = useCallback(async () => {
-    if (!auth.currentUser) return;
-    const uid = auth.currentUser.uid;
-    try {
-      await Promise.all([
-        deleteDoc(doc(db, 'publicProfiles', uid)),
-        deleteDoc(doc(db, 'userProfiles', uid)),
-        deleteDoc(doc(db, 'users', uid)),
-      ]);
-    } catch {
-      // ignore if doc missing
+  const deleteStudentAccount = useCallback(async (options?: { password?: string }) => {
+    const user = auth.currentUser;
+    if (!user) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      const offlineErr = new Error('Offline: unable to delete account.') as Error & { code?: string };
+      offlineErr.code = 'auth/network-request-failed';
+      throw offlineErr;
     }
-    await deleteUser(auth.currentUser);
+
+    const uid = user.uid;
+    const providerIds = user.providerData.map((p) => p.providerId).filter(Boolean);
+    const hasPasswordProvider = providerIds.includes('password');
+    const hasGoogleProvider = providerIds.includes('google.com');
+
+    const reauthenticateCurrentUser = async (password?: string) => {
+      if (password && user.email) {
+        const cred = EmailAuthProvider.credential(user.email, password);
+        await reauthenticateWithCredential(user, cred);
+        return;
+      }
+      if (hasGoogleProvider) {
+        if (isElectronEnvironment() && window.skilliqDesktop?.signInWithGoogle) {
+          const tokens = await window.skilliqDesktop.signInWithGoogle();
+          const cred = GoogleAuthProvider.credential(tokens.idToken, tokens.accessToken);
+          await reauthenticateWithCredential(user, cred);
+          return;
+        }
+        const provider = new GoogleAuthProvider();
+        provider.setCustomParameters({ prompt: 'select_account' });
+        await reauthenticateWithPopup(user, provider);
+        return;
+      }
+      const reauthErr = new Error('Recent authentication required.') as Error & { code?: string };
+      reauthErr.code = 'auth/requires-recent-login';
+      throw reauthErr;
+    };
+
+    const lastSignInMs = user.metadata?.lastSignInTime
+      ? Date.parse(user.metadata.lastSignInTime)
+      : 0;
+    const isRecentLogin =
+      Number.isFinite(lastSignInMs) && Date.now() - lastSignInMs < 4 * 60 * 1000;
+
+    if (options?.password) {
+      await reauthenticateCurrentUser(options.password);
+    } else if (!isRecentLogin) {
+      if (hasGoogleProvider && !hasPasswordProvider) {
+        await reauthenticateCurrentUser();
+      } else if (hasPasswordProvider) {
+        const reauthErr = new Error('Recent authentication required.') as Error & { code?: string };
+        reauthErr.code = 'auth/requires-recent-login';
+        throw reauthErr;
+      } else {
+        await reauthenticateCurrentUser();
+      }
+    }
+
+    // Snapshot core docs so we can restore them if deleteUser fails due to auth/requires-recent-login or popup cancellation
+    const [userSnap, profileSnap, publicProfileSnap] = await Promise.all([
+      getDoc(doc(db, 'users', uid)).catch(() => null),
+      getDoc(doc(db, 'userProfiles', uid)).catch(() => null),
+      getDoc(doc(db, 'publicProfiles', uid)).catch(() => null),
+    ]);
+
+    const restoreCoreDocs = async () => {
+      await Promise.allSettled([
+        userSnap?.exists() ? setDoc(doc(db, 'users', uid), userSnap.data()) : Promise.resolve(),
+        profileSnap?.exists()
+          ? setDoc(doc(db, 'userProfiles', uid), profileSnap.data())
+          : Promise.resolve(),
+        publicProfileSnap?.exists()
+          ? setDoc(doc(db, 'publicProfiles', uid), publicProfileSnap.data())
+          : Promise.resolve(),
+      ]);
+    };
+
+    const deleteOwnedDocsByQuery = async (collectionName: string) => {
+      try {
+        const snap = await getDocs(query(collection(db, collectionName), where('userId', '==', uid)));
+        if (!snap.empty) {
+          await Promise.allSettled(snap.docs.map((d) => deleteDoc(d.ref)));
+        }
+      } catch {
+        // ignore missing or restricted collections
+      }
+    };
+
+    await Promise.allSettled([
+      deleteDoc(doc(db, 'publicProfiles', uid)),
+      deleteDoc(doc(db, 'userProfiles', uid)),
+      deleteDoc(doc(db, 'users', uid)),
+      deleteDoc(doc(db, 'userTelemetry', uid)),
+      deleteOwnedDocsByQuery('enrollments'),
+      deleteOwnedDocsByQuery('bookmarks'),
+      deleteOwnedDocsByQuery('lessonNotes'),
+    ]);
+
+    try {
+      await deleteUser(user);
+    } catch (err) {
+      const code = (err as { code?: string } | null)?.code || '';
+      if (code === 'auth/requires-recent-login' && hasGoogleProvider && !options?.password) {
+        try {
+          await reauthenticateCurrentUser();
+          await deleteUser(user);
+        } catch (retryErr) {
+          await restoreCoreDocs();
+          throw retryErr;
+        }
+      } else {
+        await restoreCoreDocs();
+        throw err;
+      }
+    }
+
+    try {
+      localStorage.removeItem(`skilliq_cached_auth_snapshot_${uid}`);
+      localStorage.removeItem(`skilliq_content_languages_${uid}`);
+      localStorage.removeItem(`skilliq_certificates_${uid}`);
+      localStorage.removeItem(`skilliq_daily_activity_${uid}`);
+      localStorage.removeItem(`skilliq_daily_study_${uid}`);
+      localStorage.removeItem(`skilliq_seen_favorites_${uid}`);
+    } catch {
+      // ignore storage errors
+    }
+
+    profileRef.current = null;
+    setFirebaseUser(null);
+    setAccount(null);
+    setProfile(null);
+    setRole('student');
+    setContentLanguagesState(readGuestContentLanguages());
   }, []);
 
   const logout = useCallback(async () => {
