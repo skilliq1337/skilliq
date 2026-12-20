@@ -8,7 +8,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@skilliq/platform-adapters": "workspace:*",
-    "@skilliq/shared-core": "workspace:*"
+    "@skilliq/platform-adapters": "*",
+    "@skilliq/shared-core": "*"
   }
 }

@@ -16,6 +16,7 @@ import {
 import { useI18n } from '../../i18n/index.tsx';
 import { isWebBrowserEnvironment } from '../../lib/desktopBridge.ts';
 import { BrandLogo } from '../common/BrandLogo.tsx';
+import { TrustpilotBadge } from '../common/TrustpilotBadge.tsx';
 import type { AppRoute } from '../../shared/types.ts';
 
 interface SiteFooterProps {
@@ -124,6 +125,10 @@ export function SiteFooter({
                 </button>
               </div>
             )}
+
+            <div className="pt-1">
+              <TrustpilotBadge variant="compact" />
+            </div>
           </div>
 
           {/* Explore Links */}
@@ -195,7 +200,7 @@ export function SiteFooter({
             <p className="text-slate-500 dark:text-slate-400">
               built by :{' '}
               <a
-                href="https://atlasvcard.vercel.app/"
+                href="https://wolf1337.vercel.app/"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="font-semibold text-slate-800 dark:text-slate-200 hover:text-blue-600 dark:hover:text-blue-400 underline decoration-slate-300 dark:decoration-slate-700 underline-offset-4 hover:decoration-blue-600 dark:hover:decoration-blue-400 transition-colors"

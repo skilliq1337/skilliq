@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bell,
   Check,
+  CheckCircle2,
   ChevronDown,
   Download,
   Maximize2,
@@ -9,6 +10,7 @@ import {
   Minimize2,
   Minus,
   Moon,
+  RefreshCw,
   Search,
   Sparkles,
   Square,
@@ -58,6 +60,8 @@ export function WorkspaceHeader({
     notifications,
     courses,
     isOnline,
+    syncStatus,
+    syncNow,
     markNotificationRead,
     unreadNotificationsCount,
     acknowledgeNotifications,
@@ -202,7 +206,7 @@ export function WorkspaceHeader({
 
       {/* Right: Search + Theme + Language + Notifications + Electron Controls */}
       <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-        {!isOnline && (
+        {!isOnline ? (
           <span
             title={t.common.offlineBanner}
             className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 text-xs font-medium"
@@ -210,7 +214,25 @@ export function WorkspaceHeader({
             <WifiOff className="w-3.5 h-3.5" />
             <span className="hidden md:inline">{t.common.offline}</span>
           </span>
-        )}
+        ) : syncStatus === 'syncing' ? (
+          <span
+            title={t.common.syncing}
+            className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 text-xs font-medium"
+          >
+            <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+            <span className="hidden md:inline">{t.common.syncing}</span>
+          </span>
+        ) : syncStatus === 'synced' ? (
+          <button
+            type="button"
+            onClick={() => void syncNow()}
+            title={t.common.synced}
+            className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 text-xs font-medium"
+          >
+            <CheckCircle2 className="w-3.5 h-3.5" />
+            <span className="hidden md:inline">{t.common.synced}</span>
+          </button>
+        ) : null}
 
         {/* Spotlight Search Trigger */}
         <button

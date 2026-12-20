@@ -5,11 +5,13 @@
 
 import React, { useEffect, useState } from 'react';
 import { AnimatePresence } from 'motion/react';
+import { CheckCircle2, RefreshCw, WifiOff } from 'lucide-react';
 import { I18nProvider, useI18n } from './i18n/index.tsx';
 import { ThemeProvider } from './contexts/ThemeContext.tsx';
 import { AuthProvider, useAuth } from './contexts/AuthContext.tsx';
 import { PlatformProvider, usePlatform } from './contexts/PlatformContext.tsx';
 import { useViewport } from './hooks/useViewport.ts';
+import { applyDocumentSeo, resolveSeoMeta } from './lib/seo.ts';
 import { ErrorBoundary } from './components/common/ErrorBoundary.tsx';
 import { ModernNavbar } from './components/layout/ModernNavbar.tsx';
 import { Sidebar } from './components/layout/Sidebar.tsx';
@@ -58,7 +60,15 @@ import type { AppRoute } from './shared/types.ts';
 function SkillIqShell() {
   const { t } = useI18n();
   const { firebaseUser, isAuthReady, isStaff, isVerified, logout } = useAuth();
-  const { courses, masterclasses, platformSettings, trackTelemetryMovement } = usePlatform();
+  const {
+    courses,
+    masterclasses,
+    platformSettings,
+    isOnline,
+    syncStatus,
+    syncNow,
+    trackTelemetryMovement,
+  } = usePlatform();
   const viewport = useViewport();
 
   const [route, setRoute] = useState<AppRoute>(() => {
@@ -189,6 +199,32 @@ function SkillIqShell() {
       trackTelemetryMovement(route);
     }
   }, [courses, firebaseUser, masterclasses, route, selectedCourseId, selectedMasterclassId, trackTelemetryMovement]);
+
+  // Dynamic route-aware SEO meta tags (canonical defaults to https://skilliq1337.online)
+  useEffect(() => {
+    let customTitle: string | undefined;
+    let customDescription: string | undefined;
+    if (route === 'course-details' || route === 'learning-player') {
+      const course = courses.find((c) => c.id === selectedCourseId);
+      if (course) {
+        customTitle = `${course.title} — SKILLIQ`;
+        customDescription = course.description?.trim().slice(0, 155) || undefined;
+      }
+    } else if (route === 'masterclasses' && selectedMasterclassId) {
+      const mc = masterclasses.find((m) => m.id === selectedMasterclassId);
+      if (mc) {
+        customTitle = `${mc.title} — SKILLIQ Masterclass`;
+        customDescription = mc.description?.trim().slice(0, 155) || undefined;
+      }
+    }
+    const meta = resolveSeoMeta({
+      route,
+      customTitle,
+      customDescription,
+      origin: typeof window !== 'undefined' ? window.location.origin : undefined,
+    });
+    applyDocumentSeo(meta);
+  }, [courses, masterclasses, route, selectedCourseId, selectedMasterclassId]);
 
   const navigate = (nextRoute: AppRoute) => {
     const safeRoute: AppRoute =
@@ -341,6 +377,37 @@ function SkillIqShell() {
           onSelectTaxonomyCategory={handleSelectTaxonomyCategory}
           showDesktopControls={isElectronEnvironment()}
         />
+
+        {(!isOnline || syncStatus !== 'idle') && (
+          <div
+            role="status"
+            aria-live="polite"
+            className={`px-3 sm:px-6 py-2 text-xs font-medium flex items-center justify-center gap-2 border-b ${
+              !isOnline
+                ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-200 border-amber-200/80 dark:border-amber-900/60'
+                : syncStatus === 'syncing'
+                ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-800 dark:text-blue-200 border-blue-200/80 dark:border-blue-900/60'
+                : 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200 border-emerald-200/80 dark:border-emerald-900/60'
+            }`}
+          >
+            {!isOnline ? (
+              <>
+                <WifiOff className="w-3.5 h-3.5 shrink-0" />
+                <span>{t.common.offlineBanner}</span>
+              </>
+            ) : syncStatus === 'syncing' ? (
+              <>
+                <RefreshCw className="w-3.5 h-3.5 shrink-0 animate-spin" />
+                <span>{t.common.syncing}</span>
+              </>
+            ) : (
+              <>
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                <span>{t.common.synced}</span>
+              </>
+            )}
+          </div>
+        )}
 
         <main
           className={
@@ -553,6 +620,46 @@ function SkillIqShell() {
             showMobileBottomBar ? 'pb-20 md:pb-6 lg:pb-8' : ''
           }`}
         >
+          {(!isOnline || syncStatus !== 'idle') && (
+            <div
+              role="status"
+              aria-live="polite"
+              className={`mb-4 px-3.5 py-2 rounded-xl border text-xs font-medium flex flex-wrap items-center justify-between gap-2 ${
+                !isOnline
+                  ? 'bg-amber-50/90 dark:bg-amber-950/40 border-amber-200/80 dark:border-amber-900/60 text-amber-800 dark:text-amber-200'
+                  : syncStatus === 'syncing'
+                  ? 'bg-blue-50/90 dark:bg-blue-950/40 border-blue-200/80 dark:border-blue-900/60 text-blue-800 dark:text-blue-200'
+                  : 'bg-emerald-50/90 dark:bg-emerald-950/40 border-emerald-200/80 dark:border-emerald-900/60 text-emerald-800 dark:text-emerald-200'
+              }`}
+            >
+              <span className="inline-flex items-center gap-2 min-w-0">
+                {!isOnline ? (
+                  <WifiOff className="w-3.5 h-3.5 shrink-0" />
+                ) : syncStatus === 'syncing' ? (
+                  <RefreshCw className="w-3.5 h-3.5 shrink-0 animate-spin" />
+                ) : (
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span>
+                  {!isOnline
+                    ? t.common.offlineBanner
+                    : syncStatus === 'syncing'
+                    ? t.common.syncing
+                    : t.common.synced}
+                </span>
+              </span>
+              {isOnline && syncStatus === 'synced' && (
+                <button
+                  type="button"
+                  onClick={() => void syncNow()}
+                  className="text-[11px] underline underline-offset-2 hover:opacity-80"
+                >
+                  {t.common.syncNow}
+                </button>
+              )}
+            </div>
+          )}
+
           {platformSettings.featuredAnnouncement?.trim() && route !== 'learning-player' && (
             <div className="mb-5 px-4 py-2.5 rounded-xl bg-blue-50/90 dark:bg-blue-950/40 border border-blue-200/80 dark:border-blue-800/70 text-xs font-medium text-blue-800 dark:text-blue-200">
               {platformSettings.featuredAnnouncement}

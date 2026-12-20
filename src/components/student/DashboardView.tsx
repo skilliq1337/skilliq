@@ -21,6 +21,7 @@ import { StudyActivityHeatmap } from './StudyActivityHeatmap.tsx';
 import { RecentCoursesSection } from './RecentCoursesSection.tsx';
 import { SavedLibrarySection } from './SavedLibrarySection.tsx';
 import { ContentLanguageSelector } from '../common/ContentLanguageSelector.tsx';
+import { formatUnreadBadge } from '../../shared/chatUnread.ts';
 import type { AppRoute } from '../../shared/types.ts';
 
 interface DashboardViewProps {
@@ -53,6 +54,7 @@ export function DashboardView({
     platformSettings,
     publicProfiles,
     chatRooms,
+    unreadChatRoomsCount,
     supportTickets,
   } = usePlatform();
 
@@ -296,11 +298,16 @@ export function DashboardView({
               </span>
             </span>
             <span aria-hidden="true">·</span>
-            <span className="inline-flex items-center gap-1">
+            <span className="inline-flex items-center gap-1.5">
               <MessageSquare className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
               <span>
                 {chatRooms.length} {t.community.chatsTab}
               </span>
+              {unreadChatRoomsCount > 0 && (
+                <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold inline-flex items-center justify-center leading-none">
+                  {formatUnreadBadge(unreadChatRoomsCount)}
+                </span>
+              )}
             </span>
             <span aria-hidden="true">·</span>
             <span className="inline-flex items-center gap-1">
@@ -320,6 +327,11 @@ export function DashboardView({
           >
             <Users className="w-3.5 h-3.5" />
             <span>{t.community.openCommunityCta}</span>
+            {unreadChatRoomsCount > 0 && (
+              <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold inline-flex items-center justify-center leading-none">
+                {formatUnreadBadge(unreadChatRoomsCount)}
+              </span>
+            )}
           </button>
           <button
             type="button"

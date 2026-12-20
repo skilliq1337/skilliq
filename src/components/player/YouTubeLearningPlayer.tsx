@@ -126,13 +126,17 @@ function formatQualityLabel(q: string): string {
   return QUALITY_LABELS[q] || q.toUpperCase();
 }
 
-function loadYouTubeIframeApi(timeoutMs = 8000): Promise<void> {
+function loadYouTubeIframeApi(timeoutMs = 8000, forceRetry = false): Promise<void> {
   if (window.YT?.Player) return Promise.resolve();
-  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+  if (!forceRetry && typeof navigator !== 'undefined' && !navigator.onLine) {
     return Promise.reject(new Error('offline'));
   }
   return new Promise((resolve, reject) => {
     let settled = false;
+    const existing = document.querySelector<HTMLScriptElement>(
+      'script[src="https://www.youtube.com/iframe_api"]'
+    );
+
     const finishResolve = () => {
       if (settled) return;
       settled = true;
@@ -143,6 +147,13 @@ function loadYouTubeIframeApi(timeoutMs = 8000): Promise<void> {
       if (settled) return;
       settled = true;
       window.clearTimeout(timer);
+      // Remove broken/timed-out script tag so subsequent retries cleanly fetch again
+      const stale = document.querySelector<HTMLScriptElement>(
+        'script[src="https://www.youtube.com/iframe_api"]'
+      );
+      if (stale && !window.YT?.Player) {
+        stale.remove();
+      }
       reject(new Error(reason));
     };
 
@@ -150,27 +161,37 @@ function loadYouTubeIframeApi(timeoutMs = 8000): Promise<void> {
       finishReject('youtube_api_timeout');
     }, timeoutMs);
 
-    const existing = document.querySelector<HTMLScriptElement>(
-      'script[src="https://www.youtube.com/iframe_api"]'
-    );
     const prevReady = window.onYouTubeIframeAPIReady;
     window.onYouTubeIframeAPIReady = () => {
       prevReady?.();
       finishResolve();
     };
-    if (!existing) {
+
+    if (forceRetry && existing && !window.YT?.Player) {
+      existing.remove();
+    }
+
+    const activeScript = document.querySelector<HTMLScriptElement>(
+      'script[src="https://www.youtube.com/iframe_api"]'
+    );
+    if (!activeScript) {
       const tag = document.createElement('script');
       tag.src = 'https://www.youtube.com/iframe_api';
+      tag.async = true;
       tag.onerror = () => {
         tag.remove();
         finishReject('youtube_api_load_error');
       };
       document.head.appendChild(tag);
     } else {
-      existing.addEventListener('error', () => {
-        existing.remove();
-        finishReject('youtube_api_load_error');
-      }, { once: true });
+      activeScript.addEventListener(
+        'error',
+        () => {
+          activeScript.remove();
+          finishReject('youtube_api_load_error');
+        },
+        { once: true }
+      );
     }
   });
 }
@@ -217,6 +238,7 @@ export function YouTubeLearningPlayer({
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
   const [apiLoadFailed, setApiLoadFailed] = useState(false);
+  const [forceRetry, setForceRetry] = useState(false);
   const [retryNonce, setRetryNonce] = useState(0);
   const [controlsVisible, setControlsVisible] = useState(true);
   const hideControlsTimerRef = useRef<number | null>(null);
@@ -231,19 +253,32 @@ export function YouTubeLearningPlayer({
       setIsOnline(true);
       setApiLoadFailed(false);
       setVideoErrorCode(null);
+      setForceRetry(true);
       setRetryNonce((n) => n + 1);
     };
     const onOffline = () => {
       setIsOnline(false);
       setIsPlaying(false);
     };
+    // Electron desktop windows can report stale navigator.onLine after sleep/VPN switch
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible' && (apiLoadFailed || !isOnline)) {
+        if (typeof navigator === 'undefined' || navigator.onLine) {
+          onOnline();
+        }
+      }
+    };
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
     return () => {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
     };
-  }, []);
+  }, [apiLoadFailed, isOnline]);
 
   // Keep latest values/callbacks in refs so player is NEVER destroyed mid-playback when props update
   const onTimeUpdateRef = useRef(onTimeUpdate);
@@ -417,16 +452,18 @@ export function YouTubeLearningPlayer({
     setWatchedSeconds(initialSec);
     setError(null);
 
-    if (!isOnline) {
+    if (!isOnline && !forceRetry) {
       return;
     }
 
     let active = true;
     let pollTimer: number | null = null;
 
-    void loadYouTubeIframeApi()
+    void loadYouTubeIframeApi(8000, forceRetry)
       .then(() => {
         if (!active || !containerRef.current || !window.YT?.Player) return;
+        setIsOnline(true);
+        setForceRetry(false);
 
       containerRef.current.innerHTML = '';
       const mount = document.createElement('div');
@@ -650,6 +687,7 @@ export function YouTubeLearningPlayer({
       .catch(() => {
         if (!active) return;
         setIsPlaying(false);
+        setForceRetry(false);
         setApiLoadFailed(true);
       });
 
@@ -663,7 +701,7 @@ export function YouTubeLearningPlayer({
       }
       playerRef.current = null;
     };
-  }, [applyCaptionsState, isOnline, retryNonce, submitLessonCompletion, videoId]);
+  }, [applyCaptionsState, forceRetry, isOnline, retryNonce, submitLessonCompletion, videoId]);
 
   const togglePlayPause = () => {
     const p = playerRef.current;
@@ -770,7 +808,7 @@ export function YouTubeLearningPlayer({
         />
 
         {/* Protective Play/Pause Shield blocking native scrubbing, speed menu & overlays */}
-        {!isOnline || apiLoadFailed ? (
+        {(!isOnline && !forceRetry) || apiLoadFailed ? (
           <div className="absolute inset-0 z-20 bg-slate-950/95 text-white flex flex-col items-center justify-center p-4 sm:p-6 text-center space-y-2.5 sm:space-y-3 overflow-y-auto">
             <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl bg-blue-500/15 border border-blue-400/30 flex items-center justify-center text-blue-400 shrink-0">
               <WifiOff className="w-5 h-5 sm:w-6 sm:h-6" />
@@ -779,19 +817,23 @@ export function YouTubeLearningPlayer({
               {t.learning.offlineVideoTitle}
             </h3>
             <p className="text-xs sm:text-sm text-slate-300 max-w-md">{t.learning.offlineVideoHint}</p>
-            <button
-              type="button"
-              onClick={() => {
-                setIsOnline(typeof navigator !== 'undefined' ? navigator.onLine : true);
-                setApiLoadFailed(false);
-                setVideoErrorCode(null);
-                setRetryNonce((n) => n + 1);
-              }}
-              className="mt-1 h-8 sm:h-9 px-3.5 sm:px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center gap-2 transition-colors"
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-              <span>{t.learning.retryConnection}</span>
-            </button>
+            <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  // Bypass potentially stale desktop navigator.onLine flag and probe YouTube directly
+                  setIsOnline(true);
+                  setForceRetry(true);
+                  setApiLoadFailed(false);
+                  setVideoErrorCode(null);
+                  setRetryNonce((n) => n + 1);
+                }}
+                className="h-8 sm:h-9 px-3.5 sm:px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center gap-2 transition-colors"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>{t.learning.retryConnection}</span>
+              </button>
+            </div>
           </div>
         ) : videoErrorCode === null ? (
           <div
@@ -837,7 +879,7 @@ export function YouTubeLearningPlayer({
         )}
 
         {/* Locked Custom Control Bar: Auto-hides on playback for distraction-free learning */}
-        {isOnline && !apiLoadFailed && videoErrorCode === null && (
+        {(isOnline || forceRetry) && !apiLoadFailed && videoErrorCode === null && (
           <div
             onClick={(e) => e.stopPropagation()}
             onMouseMove={(e) => {

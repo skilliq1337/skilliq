@@ -1,0 +1,7 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /healthz
+Disallow: /downloads/
+
+Sitemap: https://skilliq1337.online/sitemap.xml

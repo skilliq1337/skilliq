@@ -10,8 +10,10 @@ import {
   deleteVideoReportDoc,
   fetchAdminDashboardData,
   sanitizeId,
+  saveUserUnlocksDoc,
   subscribeAllContactMessagesAdmin,
   subscribeAllSupportTicketsAdmin,
+  subscribeAllUserUnlocksAdmin,
   subscribeSupportTicketReplies,
   updateVideoReportDoc,
   writeAuditLog,
@@ -43,6 +45,7 @@ import type {
   SupportTicket,
   SupportTicketReply,
   UserAccount,
+  UserFeatureUnlocks,
   UserProfile,
   UserRole,
   UserTelemetry,
@@ -126,6 +129,9 @@ export function AdminDashboardView() {
   const [contactMessages, setContactMessages] = useState<ContactMessage[]>([]);
   const [selectedContactMessageId, setSelectedContactMessageId] = useState<string | null>(null);
 
+  // Admin-managed Feature Unlocks (VIP / Messages / Groups)
+  const [unlocksByUid, setUnlocksByUid] = useState<Record<string, UserFeatureUnlocks>>({});
+
   // Platform settings draft
   const [settingsDraft, setSettingsDraft] = useState<PlatformSettings>(platformSettings);
 
@@ -163,9 +169,11 @@ export function AdminDashboardView() {
     if (!isAdmin) return;
     const unsubTickets = subscribeAllSupportTicketsAdmin(setTickets);
     const unsubMessages = subscribeAllContactMessagesAdmin(setContactMessages);
+    const unsubUnlocks = subscribeAllUserUnlocksAdmin(setUnlocksByUid);
     return () => {
       unsubTickets();
       unsubMessages();
+      unsubUnlocks();
     };
   }, [isAdmin]);
 
@@ -291,6 +299,47 @@ export function AdminDashboardView() {
       setSuccess(`Updated user role to ${nextRole}.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Role update failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleUpdateUserUnlocks = async (
+    targetUid: string,
+    patch: { vip?: boolean; directMessages?: boolean; groupChats?: boolean }
+  ) => {
+    if (!isAdmin) return;
+    setBusy(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      const existing = unlocksByUid[targetUid];
+      const saved = await saveUserUnlocksDoc(targetUid, {
+        vip: patch.vip ?? existing?.vip ?? false,
+        directMessages: patch.directMessages ?? existing?.directMessages ?? false,
+        groupChats: patch.groupChats ?? existing?.groupChats ?? false,
+        updatedBy: firebaseUser?.uid || 'admin',
+      });
+      setUnlocksByUid((prev) => ({
+        ...prev,
+        [targetUid]: {
+          ...prev[targetUid],
+          ...saved,
+        },
+      }));
+      if (firebaseUser) {
+        await writeAuditLog({
+          actorUid: firebaseUser.uid,
+          actorEmail: firebaseUser.email || '',
+          action: 'Updated feature unlocks',
+          targetType: 'user',
+          targetId: targetUid,
+          details: `VIP=${Boolean(saved.vip)}, DM=${Boolean(saved.directMessages)}, Groups=${Boolean(saved.groupChats)}`,
+        });
+      }
+      setSuccess(t.admin.unlocksUpdatedSuccess);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unlock update failed');
     } finally {
       setBusy(false);
     }
@@ -635,8 +684,10 @@ export function AdminDashboardView() {
           enrollments={adminData.enrollments}
           courseProgress={adminData.courseProgress}
           courses={courses}
+          unlocksByUid={unlocksByUid}
           busy={busy}
           onSetUserRole={handleSetUserRole}
+          onUpdateUserUnlocks={handleUpdateUserUnlocks}
           onRefreshRecords={loadAdminRecords}
         />
       )}

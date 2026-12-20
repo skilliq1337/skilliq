@@ -31,6 +31,7 @@ import {
   subscribePublicLearnerProfiles,
   subscribeUserChatRooms,
   subscribeUserSupportTickets,
+  subscribeUserUnlocks,
   syncPublicLearnerProfileDoc,
   toggleBookmarkDoc,
   updateEnrollmentAccess,
@@ -38,6 +39,7 @@ import {
   upsertUserTelemetryDoc,
   writeAuditLog,
 } from '../lib/firestoreService.ts';
+import { countUnreadChatRooms } from '../shared/chatUnread.ts';
 import {
   DEV_FIXTURE_CATEGORIES,
   DEV_FIXTURE_COURSES,
@@ -52,6 +54,7 @@ import {
 } from '../shared/learning.ts';
 import { computeRecentCourseSummaries, computeSmartStudentMetrics } from '../shared/studyMetrics.ts';
 import { buildSanitizedPublicProfile } from '../shared/publicProfile.ts';
+import { computeUserUnlockStatus, type UserUnlockStatus } from '../shared/unlocks.ts';
 import { detectClientEnvironment, resolveEffectiveSaveStatus } from '../shared/telemetry.ts';
 import { APP_VERSION, getDesktopInfo, sendDesktopNotification } from '../lib/desktopBridge.ts';
 import { apiRequestJson } from '../lib/apiClient.ts';
@@ -78,6 +81,7 @@ import type {
   PublicLearnerProfile,
   PublishStatus,
   SupportTicket,
+  UserFeatureUnlocks,
   UserTelemetry,
   UserTelemetryCourseStats,
   VideoLesson,
@@ -117,6 +121,111 @@ function mergeCertificates(primary: Certificate[], secondary: Certificate[]): Ce
   return Array.from(byId.values()).sort(
     (a, b) => new Date(b.issuedAt).getTime() - new Date(a.issuedAt).getTime()
   );
+}
+
+interface OfflineCatalogSnapshot {
+  categories: Category[];
+  creators: CreatorChannel[];
+  courses: Course[];
+  masterclasses: Masterclass[];
+  platformSettings: PlatformSettings;
+  savedAt: string;
+}
+
+function getCatalogCacheKey(role: string, uid?: string): string {
+  if (uid && (role === 'admin' || role === 'partner')) {
+    return `skilliq_offline_catalog_${role}_${uid}`;
+  }
+  return 'skilliq_offline_catalog_public';
+}
+
+function readCachedCatalog(key: string): OfflineCatalogSnapshot | null {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<OfflineCatalogSnapshot>;
+    if (!parsed || typeof parsed !== 'object') return null;
+    return {
+      categories: Array.isArray(parsed.categories) ? parsed.categories : [],
+      creators: Array.isArray(parsed.creators) ? parsed.creators : [],
+      courses: Array.isArray(parsed.courses) ? parsed.courses : [],
+      masterclasses: Array.isArray(parsed.masterclasses) ? parsed.masterclasses : [],
+      platformSettings: parsed.platformSettings
+        ? { ...DEFAULT_PLATFORM_SETTINGS, ...parsed.platformSettings }
+        : DEFAULT_PLATFORM_SETTINGS,
+      savedAt: typeof parsed.savedAt === 'string' ? parsed.savedAt : new Date().toISOString(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedCatalog(key: string, snapshot: Omit<OfflineCatalogSnapshot, 'savedAt'>): void {
+  try {
+    localStorage.setItem(
+      key,
+      JSON.stringify({
+        ...snapshot,
+        savedAt: new Date().toISOString(),
+      })
+    );
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+interface OfflineLearningStateSnapshot {
+  uid: string;
+  enrollments: Enrollment[];
+  lessonProgress: LessonProgress[];
+  courseProgress: CourseProgress[];
+  xpTransactions: XpTransaction[];
+  achievements: Achievement[];
+  bookmarks: Bookmark[];
+  notifications: AppNotification[];
+  lessonNotes: LessonNote[];
+  savedAt: string;
+}
+
+function readCachedLearningState(uid: string): OfflineLearningStateSnapshot | null {
+  try {
+    const raw = localStorage.getItem(`skilliq_learning_state_${uid}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<OfflineLearningStateSnapshot>;
+    if (!parsed || parsed.uid !== uid) return null;
+    return {
+      uid,
+      enrollments: Array.isArray(parsed.enrollments) ? parsed.enrollments.filter((x) => x.userId === uid) : [],
+      lessonProgress: Array.isArray(parsed.lessonProgress) ? parsed.lessonProgress.filter((x) => x.userId === uid) : [],
+      courseProgress: Array.isArray(parsed.courseProgress) ? parsed.courseProgress.filter((x) => x.userId === uid) : [],
+      xpTransactions: Array.isArray(parsed.xpTransactions) ? parsed.xpTransactions.filter((x) => x.userId === uid) : [],
+      achievements: Array.isArray(parsed.achievements) ? parsed.achievements.filter((x) => x.userId === uid) : [],
+      bookmarks: Array.isArray(parsed.bookmarks) ? parsed.bookmarks.filter((x) => x.userId === uid) : [],
+      notifications: Array.isArray(parsed.notifications) ? parsed.notifications.filter((x) => x.userId === uid) : [],
+      lessonNotes: Array.isArray(parsed.lessonNotes) ? parsed.lessonNotes.filter((x) => x.userId === uid) : [],
+      savedAt: typeof parsed.savedAt === 'string' ? parsed.savedAt : new Date().toISOString(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedLearningState(
+  uid: string,
+  state: Omit<OfflineLearningStateSnapshot, 'uid' | 'savedAt'>
+): void {
+  try {
+    localStorage.setItem(
+      `skilliq_learning_state_${uid}`,
+      JSON.stringify({
+        uid,
+        ...state,
+        savedAt: new Date().toISOString(),
+      })
+    );
+  } catch {
+    // ignore storage quota errors
+  }
 }
 
 function getTodayKey(): string {
@@ -267,8 +376,13 @@ interface PlatformContextValue {
   publicProfiles: PublicLearnerProfile[];
   chatRooms: ChatRoom[];
   supportTickets: SupportTicket[];
+  userUnlocks: UserFeatureUnlocks | null;
+  unlockStatus: UserUnlockStatus;
   openDirectChat: (peer: { uid: string; fullName: string }) => Promise<ChatRoom>;
   isOnline: boolean;
+  syncStatus: 'idle' | 'syncing' | 'synced';
+  pendingSyncCount: number;
+  syncNow: () => Promise<void>;
   isLoadingCatalog: boolean;
   youtubeConfigured: boolean;
   catalogError: string | null;
@@ -294,6 +408,9 @@ interface PlatformContextValue {
   }>;
   toggleBookmark: (itemType: 'course' | 'masterclass', itemId: string) => Promise<void>;
   markNotificationRead: (notificationId: string) => Promise<void>;
+  chatLastReadByRoom: Record<string, string>;
+  unreadChatRoomsCount: number;
+  markChatRoomRead: (roomId: string, readAtIso?: string) => void;
   unseenFavoriteCoursesCount: number;
   unreadNotificationsCount: number;
   acknowledgeFavoriteCourses: () => void;
@@ -342,10 +459,14 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     refreshProfileFromDb,
   } = useAuth();
 
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [courses, setCourses] = useState<Course[]>([]);
-  const [masterclasses, setMasterclasses] = useState<Masterclass[]>([]);
-  const [creators, setCreators] = useState<CreatorChannel[]>([]);
+  const initialCatalog = useMemo(() => readCachedCatalog('skilliq_offline_catalog_public'), []);
+
+  const [categories, setCategories] = useState<Category[]>(() => initialCatalog?.categories || []);
+  const [courses, setCourses] = useState<Course[]>(() => initialCatalog?.courses || []);
+  const [masterclasses, setMasterclasses] = useState<Masterclass[]>(
+    () => initialCatalog?.masterclasses || []
+  );
+  const [creators, setCreators] = useState<CreatorChannel[]>(() => initialCatalog?.creators || []);
   const [lessonsByCourseId, setLessonsByCourseId] = useState<Record<string, VideoLesson[]>>({});
 
   const [enrollments, setEnrollments] = useState<Enrollment[]>([]);
@@ -358,24 +479,36 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [lessonNotes, setLessonNotes] = useState<LessonNote[]>([]);
   const [dailyStudyLog, setDailyStudyLog] = useState<Record<string, DailyStudyLogEntry>>({});
-  const [platformSettings, setPlatformSettings] = useState<PlatformSettings>(DEFAULT_PLATFORM_SETTINGS);
+  const [platformSettings, setPlatformSettings] = useState<PlatformSettings>(
+    () => initialCatalog?.platformSettings || DEFAULT_PLATFORM_SETTINGS
+  );
   const [publicProfiles, setPublicProfiles] = useState<PublicLearnerProfile[]>([]);
   const [chatRooms, setChatRooms] = useState<ChatRoom[]>([]);
   const [supportTickets, setSupportTickets] = useState<SupportTicket[]>([]);
+  const [userUnlocks, setUserUnlocks] = useState<UserFeatureUnlocks | null>(null);
   const lastPublicSyncSigRef = useRef<string>('');
   const telemetryRef = useRef<UserTelemetry | null>(null);
   const telemetrySyncTimerRef = useRef<number | null>(null);
+  const syncedResetTimerRef = useRef<number | null>(null);
 
   const [isOnline, setIsOnline] = useState<boolean>(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
-  const [isLoadingCatalog, setIsLoadingCatalog] = useState(true);
+  const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'synced'>('idle');
+  const [pendingSyncCount, setPendingSyncCount] = useState<number>(0);
+  const [isLoadingCatalog, setIsLoadingCatalog] = useState(() => !initialCatalog);
   const [youtubeConfigured, setYoutubeConfigured] = useState(false);
   const [catalogError, setCatalogError] = useState<string | null>(null);
+
+  const catalogCacheKey = useMemo(
+    () => getCatalogCacheKey(role, firebaseUser?.uid),
+    [firebaseUser?.uid, role]
+  );
 
   const seenScope = firebaseUser?.uid || 'guest';
   const seenFavoritesKey = `skilliq_seen_favorites_${seenScope}`;
   const seenCourseNotifsKey = `skilliq_seen_course_notifs_${seenScope}`;
+  const chatLastReadKey = `skilliq_chat_last_read_${seenScope}`;
 
   const [seenFavorites, setSeenFavorites] = useState<Record<string, string>>(() =>
     readSeenRecord(`skilliq_seen_favorites_${seenScope}`)
@@ -383,11 +516,15 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
   const [seenCourseNotifs, setSeenCourseNotifs] = useState<Record<string, string>>(() =>
     readSeenRecord(`skilliq_seen_course_notifs_${seenScope}`)
   );
+  const [chatLastReadByRoom, setChatLastReadByRoom] = useState<Record<string, string>>(() =>
+    readSeenRecord(`skilliq_chat_last_read_${seenScope}`)
+  );
 
   useEffect(() => {
     setSeenFavorites(readSeenRecord(seenFavoritesKey));
     setSeenCourseNotifs(readSeenRecord(seenCourseNotifsKey));
-  }, [seenFavoritesKey, seenCourseNotifsKey]);
+    setChatLastReadByRoom(readSeenRecord(chatLastReadKey));
+  }, [seenFavoritesKey, seenCourseNotifsKey, chatLastReadKey]);
 
   const lastLoadedUidRef = useRef<string | null>(null);
   const activeUidRef = useRef<string | null>(firebaseUser?.uid || null);
@@ -396,29 +533,50 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
   }, [firebaseUser?.uid]);
 
   useEffect(() => {
-    const onOnline = () => {
-      setIsOnline(true);
-      if (activeUidRef.current) {
-        void flushOfflineProgressQueue(activeUidRef.current);
-      }
-    };
-    const onOffline = () => setIsOnline(false);
-    window.addEventListener('online', onOnline);
-    window.addEventListener('offline', onOffline);
-    return () => {
-      window.removeEventListener('online', onOnline);
-      window.removeEventListener('offline', onOffline);
-    };
-  }, []);
-
-  useEffect(() => {
     void apiRequestJson<{ configured?: boolean }>('/api/youtube/status')
       .then((d) => setYoutubeConfigured(Boolean(d.configured)))
       .catch(() => setYoutubeConfigured(false));
   }, []);
 
+  const mergeQueuedProgress = useCallback(
+    (remote: LessonProgress[], queued: LessonProgress[]): LessonProgress[] => {
+      if (queued.length === 0) return remote;
+      const byId = new Map<string, LessonProgress>(remote.map((lp) => [lp.id, lp]));
+      for (const q of queued) {
+        const prev = byId.get(q.id);
+        if (!prev) {
+          byId.set(q.id, { ...q, completed: false });
+        } else {
+          byId.set(q.id, {
+            ...prev,
+            lastPositionSeconds:
+              Date.parse(q.updatedAt) >= Date.parse(prev.updatedAt)
+                ? q.lastPositionSeconds
+                : prev.lastPositionSeconds,
+            watchedSeconds: Math.max(prev.watchedSeconds, q.watchedSeconds),
+            watchedPercent: Math.max(prev.watchedPercent, q.watchedPercent),
+            completed: Boolean(prev.completed),
+            updatedAt:
+              Date.parse(q.updatedAt) >= Date.parse(prev.updatedAt) ? q.updatedAt : prev.updatedAt,
+          });
+        }
+      }
+      return Array.from(byId.values());
+    },
+    []
+  );
+
   const reloadCatalog = useCallback(async () => {
-    setIsLoadingCatalog(true);
+    const cached = readCachedCatalog(catalogCacheKey);
+    const hasExistingData = Boolean(
+      cached &&
+        (cached.categories.length > 0 ||
+          cached.courses.length > 0 ||
+          cached.masterclasses.length > 0)
+    );
+    if (!hasExistingData) {
+      setIsLoadingCatalog(true);
+    }
     setCatalogError(null);
     try {
       const [cats, crts, crs, mcs, settings] = await Promise.all([
@@ -428,21 +586,193 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
         fetchMasterclasses(role, firebaseUser?.uid),
         fetchPlatformSettings(),
       ]);
-      setCategories(cats);
-      setCreators(crts);
-      setCourses(crs);
-      setMasterclasses(mcs);
+      const clientOnline = typeof navigator === 'undefined' ? true : navigator.onLine;
+      const nextCats = cats.length > 0 || clientOnline ? cats : cached?.categories || [];
+      const nextCrts = crts.length > 0 || clientOnline ? crts : cached?.creators || [];
+      const nextCrs = crs.length > 0 || clientOnline ? crs : cached?.courses || [];
+      const nextMcs = mcs.length > 0 || clientOnline ? mcs : cached?.masterclasses || [];
+      setCategories(nextCats);
+      setCreators(nextCrts);
+      setCourses(nextCrs);
+      setMasterclasses(nextMcs);
       setPlatformSettings(settings);
+      if (nextCats.length > 0 || nextCrs.length > 0 || nextMcs.length > 0) {
+        writeCachedCatalog(catalogCacheKey, {
+          categories: nextCats,
+          creators: nextCrts,
+          courses: nextCrs,
+          masterclasses: nextMcs,
+          platformSettings: settings,
+        });
+      }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to load Firestore catalog';
-      setCatalogError(msg);
+      if (cached && hasExistingData) {
+        setCategories(cached.categories);
+        setCreators(cached.creators);
+        setCourses(cached.courses);
+        setMasterclasses(cached.masterclasses);
+        setPlatformSettings(cached.platformSettings);
+      } else {
+        const msg = err instanceof Error ? err.message : 'Unable to load Firestore catalog';
+        setCatalogError(msg);
+      }
     } finally {
       setIsLoadingCatalog(false);
     }
-  }, [firebaseUser?.uid, role]);
+  }, [catalogCacheKey, firebaseUser?.uid, role]);
+
+  const syncUserLearningState = useCallback(
+    async (uid: string) => {
+      const cachedCerts = readCachedCertificates(uid);
+      const cachedState = readCachedLearningState(uid);
+      await flushOfflineProgressQueue(uid);
+      const queuedAfterFlush = await readRuntimeOfflineProgressQueue(uid).catch(() => []);
+      setPendingSyncCount(queuedAfterFlush.length);
+
+      try {
+        const state = await fetchUserLearningState(uid);
+        const clientOnline = typeof navigator === 'undefined' ? true : navigator.onLine;
+        const resolvedEnrollments =
+          state.enrollments.length > 0 || clientOnline
+            ? state.enrollments
+            : cachedState?.enrollments || [];
+        const resolvedCourseProgress =
+          state.courseProgress.length > 0 || clientOnline
+            ? state.courseProgress
+            : cachedState?.courseProgress || [];
+        const resolvedXp =
+          state.xpTransactions.length > 0 || clientOnline
+            ? state.xpTransactions
+            : cachedState?.xpTransactions || [];
+        const resolvedAchievements =
+          state.achievements.length > 0 || clientOnline
+            ? state.achievements
+            : cachedState?.achievements || [];
+        const resolvedBookmarks =
+          state.bookmarks.length > 0 || clientOnline
+            ? state.bookmarks
+            : cachedState?.bookmarks || [];
+        const resolvedNotifications =
+          state.notifications.length > 0 || clientOnline
+            ? state.notifications
+            : cachedState?.notifications || [];
+        const resolvedNotes =
+          state.lessonNotes.length > 0 || clientOnline
+            ? state.lessonNotes
+            : cachedState?.lessonNotes || [];
+        const baseLessonProgress =
+          state.lessonProgress.length > 0 || clientOnline
+            ? state.lessonProgress
+            : cachedState?.lessonProgress || [];
+        const mergedLessonProgress = mergeQueuedProgress(baseLessonProgress, queuedAfterFlush);
+
+        setEnrollments(resolvedEnrollments);
+        setLessonProgress(mergedLessonProgress);
+        setCourseProgress(resolvedCourseProgress);
+        const mergedCerts = mergeCertificates(state.certificates, cachedCerts);
+        setCertificates(mergedCerts);
+        writeCachedCertificates(uid, mergedCerts);
+        setXpTransactions(resolvedXp);
+        setAchievements(resolvedAchievements);
+        setBookmarks(resolvedBookmarks);
+        setNotifications(resolvedNotifications);
+        setLessonNotes(resolvedNotes);
+
+        writeCachedLearningState(uid, {
+          enrollments: resolvedEnrollments,
+          lessonProgress: mergedLessonProgress,
+          courseProgress: resolvedCourseProgress,
+          xpTransactions: resolvedXp,
+          achievements: resolvedAchievements,
+          bookmarks: resolvedBookmarks,
+          notifications: resolvedNotifications,
+          lessonNotes: resolvedNotes,
+        });
+      } catch (err) {
+        if (cachedState) {
+          setEnrollments(cachedState.enrollments);
+          setLessonProgress(mergeQueuedProgress(cachedState.lessonProgress, queuedAfterFlush));
+          setCourseProgress(cachedState.courseProgress);
+          setXpTransactions(cachedState.xpTransactions);
+          setAchievements(cachedState.achievements);
+          setBookmarks(cachedState.bookmarks);
+          setNotifications(cachedState.notifications);
+          setLessonNotes(cachedState.lessonNotes);
+        } else {
+          setLessonProgress(mergeQueuedProgress([], queuedAfterFlush));
+        }
+        console.warn('Unable to load user learning state:', err);
+      }
+    },
+    [mergeQueuedProgress]
+  );
+
+  const syncNow = useCallback(async () => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setIsOnline(false);
+      return;
+    }
+    setSyncStatus('syncing');
+    if (syncedResetTimerRef.current !== null) {
+      window.clearTimeout(syncedResetTimerRef.current);
+      syncedResetTimerRef.current = null;
+    }
+    try {
+      const uid = activeUidRef.current;
+      await Promise.all([
+        reloadCatalog(),
+        uid ? syncUserLearningState(uid) : Promise.resolve(),
+        uid ? refreshProfileFromDb() : Promise.resolve(),
+      ]);
+      setSyncStatus('synced');
+      syncedResetTimerRef.current = window.setTimeout(() => {
+        setSyncStatus('idle');
+        syncedResetTimerRef.current = null;
+      }, 3500);
+    } catch {
+      setSyncStatus('idle');
+    }
+  }, [refreshProfileFromDb, reloadCatalog, syncUserLearningState]);
+
+  useEffect(() => {
+    const onOnline = () => {
+      setIsOnline(true);
+      void syncNow();
+    };
+    const onOffline = () => {
+      setIsOnline(false);
+      setSyncStatus('idle');
+    };
+    const onFocusCheck = () => {
+      if (document.visibilityState === 'visible' && navigator.onLine && !isOnline) {
+        onOnline();
+      }
+    };
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('focus', onFocusCheck);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('focus', onFocusCheck);
+      if (syncedResetTimerRef.current !== null) {
+        window.clearTimeout(syncedResetTimerRef.current);
+        syncedResetTimerRef.current = null;
+      }
+    };
+  }, [isOnline, syncNow]);
 
   useEffect(() => {
     if (!isAuthReady) return;
+    const cached = readCachedCatalog(catalogCacheKey);
+    if (cached && (cached.categories.length > 0 || cached.courses.length > 0 || cached.masterclasses.length > 0)) {
+      setCategories(cached.categories);
+      setCreators(cached.creators);
+      setCourses(cached.courses);
+      setMasterclasses(cached.masterclasses);
+      setPlatformSettings(cached.platformSettings);
+      setIsLoadingCatalog(false);
+    }
     void reloadCatalog();
 
     const unsubCategories = subscribeCategories(setCategories);
@@ -456,7 +786,23 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
       unsubCourses();
       unsubMasterclasses();
     };
-  }, [firebaseUser?.uid, isAuthReady, reloadCatalog, role]);
+  }, [catalogCacheKey, firebaseUser?.uid, isAuthReady, reloadCatalog, role]);
+
+  // Keep offline catalog snapshot continuously warm whenever live listeners push updates
+  useEffect(() => {
+    if (!isAuthReady || isLoadingCatalog) return;
+    if (categories.length === 0 && courses.length === 0 && masterclasses.length === 0) return;
+    const timer = window.setTimeout(() => {
+      writeCachedCatalog(catalogCacheKey, {
+        categories,
+        creators,
+        courses,
+        masterclasses,
+        platformSettings,
+      });
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, [catalogCacheKey, categories, courses, creators, isAuthReady, isLoadingCatalog, masterclasses, platformSettings]);
 
   const scheduleTelemetryFlush = useCallback((immediate = false) => {
     if (!telemetryRef.current) return;
@@ -656,71 +1002,64 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
       setCertificates([]);
     }
 
-    let cancelled = false;
-    const mergeQueuedProgress = (
-      remote: LessonProgress[],
-      queued: LessonProgress[]
-    ): LessonProgress[] => {
-      if (queued.length === 0) return remote;
-      const byId = new Map<string, LessonProgress>(remote.map((lp) => [lp.id, lp]));
-      for (const q of queued) {
-        const prev = byId.get(q.id);
-        if (!prev) {
-          byId.set(q.id, { ...q, completed: false });
-        } else {
-          byId.set(q.id, {
-            ...prev,
-            lastPositionSeconds:
-              Date.parse(q.updatedAt) >= Date.parse(prev.updatedAt)
-                ? q.lastPositionSeconds
-                : prev.lastPositionSeconds,
-            watchedSeconds: Math.max(prev.watchedSeconds, q.watchedSeconds),
-            watchedPercent: Math.max(prev.watchedPercent, q.watchedPercent),
-            completed: Boolean(prev.completed),
-            updatedAt:
-              Date.parse(q.updatedAt) >= Date.parse(prev.updatedAt) ? q.updatedAt : prev.updatedAt,
-          });
-        }
-      }
-      return Array.from(byId.values());
-    };
+    // Hydrate instantly from per-UID offline snapshot before network/IndexedDB completes
+    const cachedState = readCachedLearningState(uid);
+    if (cachedState) {
+      setEnrollments(cachedState.enrollments);
+      setLessonProgress(cachedState.lessonProgress);
+      setCourseProgress(cachedState.courseProgress);
+      setXpTransactions(cachedState.xpTransactions);
+      setAchievements(cachedState.achievements);
+      setBookmarks(cachedState.bookmarks);
+      setNotifications(cachedState.notifications);
+      setLessonNotes(cachedState.lessonNotes);
+    }
 
+    let cancelled = false;
     void (async () => {
-      await flushOfflineProgressQueue(uid);
+      await syncUserLearningState(uid);
       if (cancelled) return;
-      const queuedAfterFlush = await readRuntimeOfflineProgressQueue(uid).catch(() => []);
-      if (cancelled) return;
-      try {
-        const state = await fetchUserLearningState(uid);
-        if (cancelled) return;
-        setEnrollments(state.enrollments);
-        setLessonProgress(mergeQueuedProgress(state.lessonProgress, queuedAfterFlush));
-        setCourseProgress(state.courseProgress);
-        const mergedCerts = mergeCertificates(state.certificates, cachedCerts);
-        setCertificates(mergedCerts);
-        writeCachedCertificates(uid, mergedCerts);
-        setXpTransactions(state.xpTransactions);
-        setAchievements(state.achievements);
-        setBookmarks(state.bookmarks);
-        setNotifications(state.notifications);
-        setLessonNotes(state.lessonNotes);
-      } catch (err) {
-        if (!cancelled) {
-          setLessonProgress(mergeQueuedProgress([], queuedAfterFlush));
-          console.warn('Unable to load user learning state:', err);
-        }
-      }
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [firebaseUser]);
+  }, [firebaseUser, syncUserLearningState]);
+
+  // Keep per-UID offline learning state snapshot warm when bookmarks, progress, or notes change
+  useEffect(() => {
+    if (!firebaseUser) return;
+    const uid = firebaseUser.uid;
+    const timer = window.setTimeout(() => {
+      writeCachedLearningState(uid, {
+        enrollments,
+        lessonProgress,
+        courseProgress,
+        xpTransactions,
+        achievements,
+        bookmarks,
+        notifications,
+        lessonNotes,
+      });
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [
+    achievements,
+    bookmarks,
+    courseProgress,
+    enrollments,
+    firebaseUser,
+    lessonNotes,
+    lessonProgress,
+    notifications,
+    xpTransactions,
+  ]);
 
   // Real-time listeners for peer directory, peer/group chats, and student support tickets
   useEffect(() => {
     setChatRooms([]);
     setSupportTickets([]);
+    setUserUnlocks(null);
     lastPublicSyncSigRef.current = '';
     if (!firebaseUser) {
       setPublicProfiles([]);
@@ -729,12 +1068,24 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     const unsubPeers = subscribePublicLearnerProfiles(setPublicProfiles);
     const unsubRooms = subscribeUserChatRooms(firebaseUser.uid, setChatRooms);
     const unsubTickets = subscribeUserSupportTickets(firebaseUser.uid, setSupportTickets);
+    const unsubUnlocks = subscribeUserUnlocks(firebaseUser.uid, setUserUnlocks);
     return () => {
       unsubPeers();
       unsubRooms();
       unsubTickets();
+      unsubUnlocks();
     };
   }, [firebaseUser]);
+
+  const unlockStatus = useMemo(() => {
+    const validCerts = certificates.filter((c) => !c.revoked).length;
+    const completedCourseCount = courseProgress.filter((cp) => cp.completed).length;
+    return computeUserUnlockStatus({
+      isAdmin,
+      completedTracks: Math.max(completedCourseCount, validCerts),
+      unlocks: userUnlocks,
+    });
+  }, [certificates, courseProgress, isAdmin, userUnlocks]);
 
   // Keep privacy-filtered public learner profile synced in Firestore
   useEffect(() => {
@@ -806,6 +1157,9 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
           r.participantIds.includes(peer.uid)
       );
       if (existing) return existing;
+      if (!unlockStatus.canUseDirectMessages) {
+        throw new Error('Direct messages are locked until you complete 2 tracks or receive VIP access.');
+      }
       return createOrOpenDirectChatRoom({
         currentUser: {
           uid: firebaseUser.uid,
@@ -814,7 +1168,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
         peer,
       });
     },
-    [account?.displayName, chatRooms, firebaseUser, profile?.fullName]
+    [account?.displayName, chatRooms, firebaseUser, profile?.fullName, unlockStatus.canUseDirectMessages]
   );
 
   const ensureCourseLessons = useCallback(
@@ -1017,6 +1371,8 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
         upsertLessonPosition(updated),
         updateEnrollmentAccess(firebaseUser.uid, courseId, lessonId),
       ]);
+      const queuedNow = await readRuntimeOfflineProgressQueue(firebaseUser.uid).catch(() => []);
+      setPendingSyncCount(queuedNow.length);
     },
     [courses, firebaseUser, lessonProgress, scheduleTelemetryFlush]
   );
@@ -1266,6 +1622,31 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     ).length;
     return unreadNotifs + unseenCourses;
   }, [latestPublishedCourses, notifications, seenCourseNotifs]);
+
+  const unreadChatRoomsCount = useMemo(
+    () => countUnreadChatRooms(chatRooms, firebaseUser?.uid || '', chatLastReadByRoom),
+    [chatLastReadByRoom, chatRooms, firebaseUser?.uid]
+  );
+
+  const markChatRoomRead = useCallback(
+    (roomId: string, readAtIso?: string) => {
+      if (!roomId || !firebaseUser?.uid) return;
+      const nowIso = new Date().toISOString();
+      const targetMs = Math.max(
+        Date.parse(nowIso) || 0,
+        readAtIso ? Date.parse(readAtIso) || 0 : 0
+      );
+      const nextIso = new Date(targetMs).toISOString();
+      setChatLastReadByRoom((prev) => {
+        const prevMs = prev[roomId] ? Date.parse(prev[roomId]) || 0 : 0;
+        if (prevMs >= targetMs) return prev;
+        const next = { ...prev, [roomId]: nextIso };
+        writeSeenRecord(chatLastReadKey, next);
+        return next;
+      });
+    },
+    [chatLastReadKey, firebaseUser?.uid]
+  );
 
   const acknowledgeFavoriteCourses = useCallback(() => {
     setSeenFavorites((prev) => {
@@ -1651,8 +2032,13 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
       publicProfiles,
       chatRooms,
       supportTickets,
+      userUnlocks,
+      unlockStatus,
       openDirectChat,
       isOnline,
+      syncStatus,
+      pendingSyncCount,
+      syncNow,
       isLoadingCatalog,
       youtubeConfigured,
       catalogError,
@@ -1664,6 +2050,9 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
       completeLesson,
       toggleBookmark,
       markNotificationRead,
+      chatLastReadByRoom,
+      unreadChatRoomsCount,
+      markChatRoomRead,
       unseenFavoriteCoursesCount,
       unreadNotificationsCount,
       acknowledgeFavoriteCourses,
@@ -1703,8 +2092,13 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
       publicProfiles,
       chatRooms,
       supportTickets,
+      userUnlocks,
+      unlockStatus,
       openDirectChat,
       isOnline,
+      syncStatus,
+      pendingSyncCount,
+      syncNow,
       isLoadingCatalog,
       youtubeConfigured,
       catalogError,
@@ -1716,6 +2110,9 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
       completeLesson,
       toggleBookmark,
       markNotificationRead,
+      chatLastReadByRoom,
+      unreadChatRoomsCount,
+      markChatRoomRead,
       unseenFavoriteCoursesCount,
       unreadNotificationsCount,
       acknowledgeFavoriteCourses,

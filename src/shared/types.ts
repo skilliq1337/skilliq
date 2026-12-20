@@ -217,6 +217,16 @@ export interface ChatRoom {
   updatedAt: string;
 }
 
+export interface UserFeatureUnlocks {
+  uid: string;
+  vip?: boolean;
+  directMessages?: boolean;
+  groupChats?: boolean;
+  note?: string;
+  updatedBy?: string;
+  updatedAt: string;
+}
+
 export interface ChatMessage {
   id: string;
   roomId: string;
@@ -224,6 +234,12 @@ export interface ChatMessage {
   senderName: string;
   senderAvatarUrl?: string;
   text: string;
+  reactions?: Record<string, string[]>;
+  attachmentDataUrl?: string;
+  attachmentMimeType?: 'image/webp' | 'image/jpeg' | 'image/png';
+  attachmentExpiresAt?: string;
+  attachmentExpiresAtMs?: number;
+  attachmentExpired?: boolean;
   createdAt: string;
 }
 

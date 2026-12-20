@@ -32,6 +32,7 @@ import { BrandLogo } from '../common/BrandLogo.tsx';
 import { CountryFlag, LANGUAGE_OPTIONS } from '../common/LanguageFlag.tsx';
 import { computeSmartStudentMetrics } from '../../shared/studyMetrics.ts';
 import { sanitizePublicDisplayName } from '../../shared/publicProfile.ts';
+import { formatUnreadBadge } from '../../shared/chatUnread.ts';
 import type { AppLanguage, AppRoute } from '../../shared/types.ts';
 
 interface SidebarProps {
@@ -48,6 +49,7 @@ interface NavItem {
   label: string;
   icon: React.ReactNode;
   activeMatch?: boolean;
+  badge?: number;
 }
 
 export function Sidebar({
@@ -81,6 +83,7 @@ export function Sidebar({
     lessonNotes,
     dailyStudyLog,
     platformSettings,
+    unreadChatRoomsCount,
     isOnline,
   } = usePlatform();
 
@@ -230,6 +233,7 @@ export function Sidebar({
             route: 'community' as AppRoute,
             label: t.nav.community,
             icon: <Users className="w-[18px] h-[18px]" />,
+            badge: unreadChatRoomsCount,
           },
         ]
       : []),
@@ -279,7 +283,7 @@ export function Sidebar({
           }`}
         >
           <span
-            className={`shrink-0 transition-colors ${
+            className={`relative shrink-0 transition-colors ${
               active
                 ? isAdminAccent
                   ? 'text-white dark:text-blue-400'
@@ -288,8 +292,24 @@ export function Sidebar({
             }`}
           >
             {item.icon}
+            {isRail && (item.badge || 0) > 0 && (
+              <span
+                aria-label={`${item.badge} ${t.community.unreadMessagesLabel}`}
+                className="absolute -top-1.5 -end-1.5 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-bold flex items-center justify-center leading-none shadow-xs"
+              >
+                {formatUnreadBadge(item.badge || 0)}
+              </span>
+            )}
           </span>
-          {!isRail && <span className="truncate">{item.label}</span>}
+          {!isRail && <span className="truncate flex-1">{item.label}</span>}
+          {!isRail && (item.badge || 0) > 0 && (
+            <span
+              aria-label={`${item.badge} ${t.community.unreadMessagesLabel}`}
+              className="ms-auto min-w-[20px] h-5 px-1.5 rounded-full bg-rose-500 text-white text-[10px] font-bold inline-flex items-center justify-center leading-none shrink-0"
+            >
+              {formatUnreadBadge(item.badge || 0)}
+            </span>
+          )}
         </button>
       );
     };

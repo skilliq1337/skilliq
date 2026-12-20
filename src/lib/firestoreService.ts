@@ -1,6 +1,7 @@
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocFromCache,
@@ -25,6 +26,10 @@ import {
   type FlushOfflineQueueResult,
 } from './offlineProgressQueue.ts';
 import { isProjectCourse } from '../shared/learning.ts';
+import {
+  MAX_CHAT_IMAGE_DATA_URL_LENGTH,
+  SCREENSHOT_TTL_MS,
+} from '../shared/chatMedia.ts';
 import type {
   Achievement,
   AppNotification,
@@ -52,6 +57,7 @@ import type {
   SupportTicketReply,
   SupportTicketStatus,
   UserAccount,
+  UserFeatureUnlocks,
   UserProfile,
   UserRole,
   UserTelemetry,
@@ -1026,7 +1032,7 @@ export async function syncPublicLearnerProfileDoc(
 export function subscribePublicLearnerProfiles(
   onUpdate: (profiles: PublicLearnerProfile[]) => void
 ): Unsubscribe {
-  const q = query(collection(db, 'publicProfiles'), limit(200));
+  const q = query(collection(db, 'publicProfiles'), limit(500));
   return onSnapshot(
     q,
     (snap) => {
@@ -1060,11 +1066,40 @@ export function subscribeUserChatRooms(
   );
 }
 
+function sanitizeChatText(raw: string, maxLength: number): string {
+  // Strip ASCII control characters (except newline and tab) and bidirectional override spoofing chars
+  return raw
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u202A-\u202E\u2066-\u2069]/g, '')
+    .trim()
+    .slice(0, maxLength);
+}
+
+function sanitizeChatAvatarUrl(raw: string | undefined): string | undefined {
+  if (!raw || typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 118000) return undefined;
+  if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,[a-zA-Z0-9+/=]+$/.test(trimmed)) {
+    return trimmed;
+  }
+  if (/^https:\/\/[^\s]+$/.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === 'https:') return parsed.toString();
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
 export async function createOrOpenDirectChatRoom(params: {
   currentUser: { uid: string; fullName: string };
   peer: { uid: string; fullName: string };
 }): Promise<ChatRoom> {
   const { currentUser, peer } = params;
+  if (!currentUser.uid || !peer.uid || currentUser.uid === peer.uid) {
+    throw new Error('Select a different learner to start a direct conversation.');
+  }
   const sortedIds = [currentUser.uid, peer.uid].sort();
   const roomId = sanitizeId(`dm_${sortedIds[0]}_${sortedIds[1]}`);
   const ref = doc(db, 'chatRooms', roomId);
@@ -1075,18 +1110,29 @@ export async function createOrOpenDirectChatRoom(params: {
       return existingSnap.data() as ChatRoom;
     }
   } catch {
-    // Proceed to creation if snapshot read didn't exist yet
+    // Non-existent DM rooms deny `get` for privacy; proceed to verified creation
+  }
+
+  // Verify the recipient allows direct messages before creating the room
+  const peerProfileSnap = await getDoc(doc(db, 'publicProfiles', peer.uid));
+  const peerPrivacy = peerProfileSnap.exists()
+    ? (peerProfileSnap.data() as PublicLearnerProfile).privacy
+    : undefined;
+  if (!peerProfileSnap.exists() || peerPrivacy?.allowDirectMessages !== true) {
+    throw new Error('Direct messages are disabled by this learner.');
   }
 
   const now = new Date().toISOString();
+  const safeCurrentName = sanitizeChatText(currentUser.fullName, 120) || 'Student';
+  const safePeerName = sanitizeChatText(peer.fullName, 120) || 'Student';
   const room: ChatRoom = {
     id: roomId,
     type: 'direct',
-    name: `${currentUser.fullName} & ${peer.fullName}`.slice(0, 120),
+    name: `${safeCurrentName} & ${safePeerName}`.slice(0, 120),
     participantIds: sortedIds,
     participantNames: {
-      [currentUser.uid]: currentUser.fullName.slice(0, 120),
-      [peer.uid]: peer.fullName.slice(0, 120),
+      [currentUser.uid]: safeCurrentName,
+      [peer.uid]: safePeerName,
     },
     createdBy: currentUser.uid,
     createdAt: now,
@@ -1109,14 +1155,14 @@ export async function createGroupChatRoom(params: {
   members: Array<{ uid: string; fullName: string }>;
 }): Promise<ChatRoom> {
   const { creatorUid, creatorName, name, description, members } = params;
-  const roomId = sanitizeId(`grp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
+  const roomId = sanitizeId(`grp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
   const now = new Date().toISOString();
 
   const participantMap = new Map<string, string>();
-  participantMap.set(creatorUid, creatorName.slice(0, 120));
+  participantMap.set(creatorUid, sanitizeChatText(creatorName, 120) || 'Student');
   for (const m of members) {
     if (m.uid && m.uid !== creatorUid) {
-      participantMap.set(m.uid, (m.fullName || 'Student').slice(0, 120));
+      participantMap.set(m.uid, sanitizeChatText(m.fullName || 'Student', 120) || 'Student');
     }
   }
 
@@ -1130,11 +1176,12 @@ export async function createGroupChatRoom(params: {
     participantNames[pid] = participantMap.get(pid) || 'Student';
   }
 
+  const cleanDesc = description ? sanitizeChatText(description, 500) : '';
   const room: ChatRoom = {
     id: roomId,
     type: 'group',
-    name: name.trim().slice(0, 120) || 'Study Group',
-    ...(description?.trim() ? { description: description.trim().slice(0, 500) } : {}),
+    name: sanitizeChatText(name, 120) || 'Study Group',
+    ...(cleanDesc ? { description: cleanDesc } : {}),
     participantIds,
     participantNames,
     createdBy: creatorUid,
@@ -1152,14 +1199,18 @@ export async function createGroupChatRoom(params: {
 
 export async function addMembersToGroupChatRoom(
   room: ChatRoom,
+  actorUid: string,
   newMembers: Array<{ uid: string; fullName: string }>
 ): Promise<void> {
+  if (room.type !== 'group' || room.createdBy !== actorUid) {
+    throw new Error('Only the group creator can add members.');
+  }
   const nextNames: Record<string, string> = { ...(room.participantNames || {}) };
   const nextIds = new Set<string>(room.participantIds);
   for (const m of newMembers) {
     if (m.uid && nextIds.size < 50) {
       nextIds.add(m.uid);
-      nextNames[m.uid] = (m.fullName || 'Student').slice(0, 120);
+      nextNames[m.uid] = sanitizeChatText(m.fullName || 'Student', 120) || 'Student';
     }
   }
   try {
@@ -1173,18 +1224,64 @@ export async function addMembersToGroupChatRoom(
   }
 }
 
+export async function removeMemberFromGroupChatRoom(
+  room: ChatRoom,
+  actorUid: string,
+  targetUid: string
+): Promise<void> {
+  if (room.type !== 'group' || room.createdBy !== actorUid) {
+    throw new Error('Only the group creator can remove members.');
+  }
+  if (targetUid === room.createdBy) {
+    throw new Error('The group creator cannot be removed from the group.');
+  }
+  const remaining = room.participantIds.filter((id) => id !== targetUid);
+  if (remaining.length < 2) {
+    throw new Error('A group must have at least 2 members. Delete the group instead.');
+  }
+  const nextNames: Record<string, string> = { ...(room.participantNames || {}) };
+  delete nextNames[targetUid];
+  try {
+    await updateDoc(doc(db, 'chatRooms', room.id), {
+      participantIds: remaining,
+      participantNames: nextNames,
+      updatedAt: new Date().toISOString(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `chatRooms/${room.id}`);
+  }
+}
+
+export async function deleteGroupChatRoom(room: ChatRoom, actorUid: string): Promise<void> {
+  if (room.type !== 'group' || room.createdBy !== actorUid) {
+    throw new Error('Only the group creator can delete this group.');
+  }
+  try {
+    await deleteDoc(doc(db, 'chatRooms', room.id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `chatRooms/${room.id}`);
+  }
+}
+
 export async function leaveGroupChatRoom(room: ChatRoom, uid: string): Promise<void> {
+  if (room.type !== 'group') {
+    throw new Error('Only group conversations can be left.');
+  }
   const remaining = room.participantIds.filter((id) => id !== uid);
   try {
-    if (remaining.length < 2 && room.createdBy === uid) {
+    if (room.createdBy === uid) {
       await deleteDoc(doc(db, 'chatRooms', room.id));
       return;
     }
-    if (remaining.length < 2) {
-      throw new Error('Cannot leave when fewer than 2 members remain unless created by you.');
+    if (remaining.length < 1) {
+      await deleteDoc(doc(db, 'chatRooms', room.id));
+      return;
     }
+    const nextNames: Record<string, string> = { ...(room.participantNames || {}) };
+    delete nextNames[uid];
     await updateDoc(doc(db, 'chatRooms', room.id), {
       participantIds: remaining,
+      participantNames: nextNames,
       updatedAt: new Date().toISOString(),
     });
   } catch (error) {
@@ -1194,20 +1291,32 @@ export async function leaveGroupChatRoom(room: ChatRoom, uid: string): Promise<v
 
 export function subscribeChatRoomMessages(
   roomId: string,
-  onUpdate: (messages: ChatMessage[]) => void
+  onUpdate: (messages: ChatMessage[]) => void,
+  onError?: (err: unknown) => void
 ): Unsubscribe {
+  // Keep only the single equality filter matching security rules so Firestore
+  // never requires a composite index for `(roomId, createdAt)`.
   const q = query(
     collection(db, 'chatRooms', roomId, 'messages'),
-    orderBy('createdAt', 'asc'),
-    limit(200)
+    where('roomId', '==', roomId)
   );
   return onSnapshot(
     q,
     (snap) => {
-      onUpdate(snap.docs.map((d) => d.data() as ChatMessage));
+      const sorted = snap.docs
+        .map((d) => d.data() as ChatMessage)
+        .sort((a, b) => {
+          const ta = Date.parse(a.createdAt || '') || 0;
+          const tb = Date.parse(b.createdAt || '') || 0;
+          if (ta !== tb) return ta - tb;
+          return (a.id || '').localeCompare(b.id || '');
+        })
+        .slice(-200);
+      onUpdate(sorted);
     },
     (err) => {
       console.warn(`Unable to subscribe messages for ${roomId}:`, err);
+      if (onError) onError(err);
     }
   );
 }
@@ -1218,35 +1327,104 @@ export async function sendChatMessageDoc(params: {
   senderName: string;
   senderAvatarUrl?: string;
   text: string;
+  attachment?: {
+    dataUrl: string;
+    mimeType: 'image/webp' | 'image/jpeg' | 'image/png';
+  };
 }): Promise<void> {
-  const { roomId, senderId, senderName, senderAvatarUrl, text } = params;
-  const cleanText = text.trim().slice(0, 2000);
-  if (!cleanText) return;
+  const { roomId, senderId, senderName, senderAvatarUrl, text, attachment } = params;
+  const cleanText = sanitizeChatText(text, 2000);
+  const validAttachment =
+    attachment &&
+    /^data:image\/(png|jpeg|jpg|webp);base64,[a-zA-Z0-9+/=]+$/.test(attachment.dataUrl) &&
+    attachment.dataUrl.length <= MAX_CHAT_IMAGE_DATA_URL_LENGTH
+      ? attachment
+      : undefined;
 
-  const msgId = sanitizeId(`msg_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`);
-  const now = new Date().toISOString();
-  const safeName = senderName.trim().slice(0, 120) || 'Student';
+  if (!cleanText && !validAttachment) return;
+
+  const msgId = sanitizeId(`msg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
+  const nowMs = Date.now();
+  const now = new Date(nowMs).toISOString();
+  const expiresAtMs = nowMs + SCREENSHOT_TTL_MS;
+  const expiresAt = new Date(expiresAtMs).toISOString();
+  const safeName = sanitizeChatText(senderName, 120) || 'Student';
+  const safeAvatar = sanitizeChatAvatarUrl(senderAvatarUrl);
   const msg: ChatMessage = {
     id: msgId,
     roomId,
     senderId,
     senderName: safeName,
-    ...(senderAvatarUrl && senderAvatarUrl.length <= 118000 ? { senderAvatarUrl } : {}),
+    ...(safeAvatar ? { senderAvatarUrl: safeAvatar } : {}),
     text: cleanText,
+    ...(validAttachment
+      ? {
+          attachmentDataUrl: validAttachment.dataUrl,
+          attachmentMimeType: validAttachment.mimeType,
+          attachmentExpiresAt: expiresAt,
+          attachmentExpiresAtMs: expiresAtMs,
+          attachmentExpired: false,
+        }
+      : {}),
     createdAt: now,
   };
+  const previewText = cleanText || '📷 Screenshot (24h)';
 
   try {
-    await setDoc(doc(db, 'chatRooms', roomId, 'messages', msgId), msg);
-    await updateDoc(doc(db, 'chatRooms', roomId), {
-      lastMessageText: cleanText,
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'chatRooms', roomId, 'messages', msgId), msg);
+    batch.update(doc(db, 'chatRooms', roomId), {
+      lastMessageText: previewText.slice(0, 2000),
       lastMessageSenderId: senderId,
       lastMessageSenderName: safeName,
       lastMessageAt: now,
       updatedAt: now,
     });
+    await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `chatRooms/${roomId}/messages/${msgId}`);
+  }
+}
+
+export async function toggleChatMessageReactionDoc(params: {
+  roomId: string;
+  messageId: string;
+  reactions: Record<string, string[]>;
+}): Promise<void> {
+  const { roomId, messageId, reactions } = params;
+  try {
+    await updateDoc(doc(db, 'chatRooms', roomId, 'messages', messageId), {
+      reactions,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `chatRooms/${roomId}/messages/${messageId}`);
+  }
+}
+
+export async function expireChatMessageAttachmentDoc(params: {
+  roomId: string;
+  messageId: string;
+}): Promise<void> {
+  const { roomId, messageId } = params;
+  try {
+    await updateDoc(doc(db, 'chatRooms', roomId, 'messages', messageId), {
+      attachmentDataUrl: deleteField(),
+      attachmentExpired: true,
+    });
+  } catch {
+    // Non-fatal: UI still hides expired screenshots immediately even if cleanup awaits 24h server clock or rules publish
+  }
+}
+
+export async function deleteChatMessageDoc(params: {
+  roomId: string;
+  messageId: string;
+}): Promise<void> {
+  const { roomId, messageId } = params;
+  try {
+    await deleteDoc(doc(db, 'chatRooms', roomId, 'messages', messageId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `chatRooms/${roomId}/messages/${messageId}`);
   }
 }
 
@@ -1497,5 +1675,80 @@ export async function deleteContactMessageDoc(messageId: string): Promise<void> 
     await deleteDoc(doc(db, 'contactMessages', messageId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `contactMessages/${messageId}`);
+  }
+}
+
+export function subscribeUserUnlocks(
+  uid: string,
+  onUpdate: (unlocks: UserFeatureUnlocks | null) => void
+): Unsubscribe {
+  const safeUid = sanitizeId(uid);
+  return onSnapshot(
+    doc(db, 'userUnlocks', safeUid),
+    (snap) => {
+      if (!snap.exists()) {
+        onUpdate(null);
+        return;
+      }
+      onUpdate(snap.data() as UserFeatureUnlocks);
+    },
+    (err) => {
+      console.warn(`Unable to subscribe feature unlocks for ${safeUid}:`, err);
+      onUpdate(null);
+    }
+  );
+}
+
+export function subscribeAllUserUnlocksAdmin(
+  onUpdate: (unlocksByUid: Record<string, UserFeatureUnlocks>) => void
+): Unsubscribe {
+  const q = query(collection(db, 'userUnlocks'), limit(500));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const next: Record<string, UserFeatureUnlocks> = {};
+      snap.docs.forEach((d) => {
+        const data = d.data() as UserFeatureUnlocks;
+        next[data.uid || d.id] = data;
+      });
+      onUpdate(next);
+    },
+    (err) => {
+      console.warn('Unable to subscribe admin feature unlocks:', err);
+      onUpdate({});
+    }
+  );
+}
+
+export async function saveUserUnlocksDoc(
+  uid: string,
+  patch: {
+    vip?: boolean;
+    directMessages?: boolean;
+    groupChats?: boolean;
+    note?: string;
+    updatedBy?: string;
+  }
+): Promise<UserFeatureUnlocks> {
+  const safeUid = sanitizeId(uid);
+  const now = new Date().toISOString();
+  const payload: UserFeatureUnlocks = {
+    uid: safeUid,
+    ...(typeof patch.vip === 'boolean' ? { vip: patch.vip } : {}),
+    ...(typeof patch.directMessages === 'boolean'
+      ? { directMessages: patch.directMessages }
+      : {}),
+    ...(typeof patch.groupChats === 'boolean' ? { groupChats: patch.groupChats } : {}),
+    ...(typeof patch.note === 'string' && patch.note.trim()
+      ? { note: patch.note.trim().slice(0, 300) }
+      : {}),
+    ...(patch.updatedBy ? { updatedBy: patch.updatedBy.slice(0, 128) } : {}),
+    updatedAt: now,
+  };
+  try {
+    await setDoc(doc(db, 'userUnlocks', safeUid), payload, { merge: true });
+    return payload;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `userUnlocks/${safeUid}`);
   }
 }

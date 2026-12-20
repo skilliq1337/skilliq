@@ -17,6 +17,7 @@ import {
   Save,
   Share2,
   ShieldAlert,
+  ShieldCheck,
   Sliders,
   Sparkles,
   Trash2,
@@ -181,7 +182,8 @@ async function compressImageFile(
 export function SettingsView({ onOpenProfile }: { onOpenProfile?: () => void }) {
   const { t, language, setLanguage } = useI18n();
   const { theme, setTheme } = useTheme();
-  const { firebaseUser, account, profile, updateStudentProfile, deleteStudentAccount } = useAuth();
+  const { firebaseUser, account, profile, isAdmin, updateStudentProfile, deleteStudentAccount } =
+    useAuth();
 
   const [activeTab, setActiveTab] = useState<SettingsTab>('profile');
 
@@ -248,6 +250,7 @@ export function SettingsView({ onOpenProfile }: { onOpenProfile?: () => void }) 
   const [deleteAccountError, setDeleteAccountError] = useState<string | null>(null);
 
   const openDeleteConfirmation = () => {
+    if (isAdmin) return;
     const providerIds = firebaseUser?.providerData.map((p) => p.providerId) || [];
     const hasPassword = providerIds.includes('password');
     const hasGoogle = providerIds.includes('google.com');
@@ -264,7 +267,7 @@ export function SettingsView({ onOpenProfile }: { onOpenProfile?: () => void }) 
   };
 
   const handleConfirmDeleteAccount = async () => {
-    if (deletingAccount) return;
+    if (deletingAccount || isAdmin) return;
     if (needsPasswordReauth && !deletePassword) {
       setDeleteAccountError(t.auth.deleteAccountReauthHint);
       return;
@@ -2226,74 +2229,88 @@ export function SettingsView({ onOpenProfile }: { onOpenProfile?: () => void }) 
       </div>
 
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3">
-        <h2 className="font-display font-bold text-sm text-red-600 dark:text-red-400">
+        <h2
+          className={`font-display font-bold text-sm ${
+            isAdmin ? 'text-slate-900 dark:text-slate-100' : 'text-red-600 dark:text-red-400'
+          }`}
+        >
           {t.auth.accountSettings}
         </h2>
-        <p className="text-xs text-slate-500 dark:text-slate-400">{t.auth.deleteAccountConfirm}</p>
 
-        {confirmDeleteOpen ? (
-          <div className="space-y-3">
-            {needsPasswordReauth && (
-              <div className="max-w-sm space-y-1.5">
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                  {t.auth.passwordLabel}
-                </label>
-                <input
-                  type="password"
-                  autoComplete="current-password"
-                  value={deletePassword}
-                  disabled={deletingAccount}
-                  onChange={(e) => setDeletePassword(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      void handleConfirmDeleteAccount();
-                    }
-                  }}
-                  placeholder={t.auth.deleteAccountPasswordPlaceholder}
-                  className="w-full h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs sm:text-sm"
-                />
-              </div>
-            )}
-
-            {deleteAccountError && (
-              <p className="text-xs text-red-600 dark:text-red-400">{deleteAccountError}</p>
-            )}
-
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                disabled={deletingAccount}
-                onClick={() => void handleConfirmDeleteAccount()}
-                className="h-9 px-4 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
-              >
-                <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
-                <span>{deletingAccount ? t.auth.deleteAccountDeleting : t.common.confirm}</span>
-              </button>
-              <button
-                type="button"
-                disabled={deletingAccount}
-                onClick={() => {
-                  setConfirmDeleteOpen(false);
-                  setDeletePassword('');
-                  setDeleteAccountError(null);
-                  setNeedsPasswordReauth(false);
-                }}
-                className="h-9 px-4 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap shrink-0"
-              >
-                {t.common.cancel}
-              </button>
-            </div>
+        {isAdmin ? (
+          <div className="flex items-start gap-2.5 rounded-xl border border-blue-200 dark:border-blue-900 bg-blue-50/70 dark:bg-blue-950/30 p-3.5 text-xs text-blue-800 dark:text-blue-200">
+            <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5 text-blue-600 dark:text-blue-400" />
+            <p>{t.auth.adminDeleteBlockedNotice}</p>
           </div>
         ) : (
-          <button
-            type="button"
-            onClick={openDeleteConfirmation}
-            className="h-9 px-4 rounded-lg border border-red-200 dark:border-red-900 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
-          >
-            <Trash2 className="w-3.5 h-3.5 shrink-0" />
-            <span>{t.auth.deleteAccount}</span>
-          </button>
+          <>
+            <p className="text-xs text-slate-500 dark:text-slate-400">{t.auth.deleteAccountConfirm}</p>
+
+            {confirmDeleteOpen ? (
+              <div className="space-y-3">
+                {needsPasswordReauth && (
+                  <div className="max-w-sm space-y-1.5">
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                      {t.auth.passwordLabel}
+                    </label>
+                    <input
+                      type="password"
+                      autoComplete="current-password"
+                      value={deletePassword}
+                      disabled={deletingAccount}
+                      onChange={(e) => setDeletePassword(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          void handleConfirmDeleteAccount();
+                        }
+                      }}
+                      placeholder={t.auth.deleteAccountPasswordPlaceholder}
+                      className="w-full h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs sm:text-sm"
+                    />
+                  </div>
+                )}
+
+                {deleteAccountError && (
+                  <p className="text-xs text-red-600 dark:text-red-400">{deleteAccountError}</p>
+                )}
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={deletingAccount}
+                    onClick={() => void handleConfirmDeleteAccount()}
+                    className="h-9 px-4 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+                  >
+                    <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                    <span>{deletingAccount ? t.auth.deleteAccountDeleting : t.common.confirm}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={deletingAccount}
+                    onClick={() => {
+                      setConfirmDeleteOpen(false);
+                      setDeletePassword('');
+                      setDeleteAccountError(null);
+                      setNeedsPasswordReauth(false);
+                    }}
+                    className="h-9 px-4 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap shrink-0"
+                  >
+                    {t.common.cancel}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={openDeleteConfirmation}
+                className="h-9 px-4 rounded-lg border border-red-200 dark:border-red-900 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+              >
+                <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                <span>{t.auth.deleteAccount}</span>
+              </button>
+            )}
+          </>
         )}
       </div>
     </div>

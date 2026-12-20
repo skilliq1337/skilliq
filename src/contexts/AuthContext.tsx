@@ -34,6 +34,11 @@ import { stripUndefinedDeep } from '../lib/firestoreService.ts';
 import { useI18n } from '../i18n/index.tsx';
 import { useTheme } from './ThemeContext.tsx';
 import { normalizeContentLanguages } from '../shared/learning.ts';
+import {
+  createGmailOnlyError,
+  isAllowedGmailAddress,
+  normalizeEmailAddress,
+} from '../shared/authValidation.ts';
 import type { AppLanguage, UserAccount, UserProfile, UserRole } from '../shared/types.ts';
 
 export type StudentProfileUpdates = Partial<
@@ -160,7 +165,7 @@ function writeCachedAuthSnapshot(uid: string, snapshot: CachedAuthSnapshot): voi
 }
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const { language, setLanguage } = useI18n();
+  const { language, setLanguage, t } = useI18n();
   const { theme, setTheme } = useTheme();
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [account, setAccount] = useState<UserAccount | null>(null);
@@ -175,6 +180,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const themeRef = useRef(theme);
   const languageRef = useRef(language);
   const profileRef = useRef<UserProfile | null>(null);
+  const roleRef = useRef<UserRole>('student');
   useEffect(() => {
     themeRef.current = theme;
   }, [theme]);
@@ -184,6 +190,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     profileRef.current = profile;
   }, [profile]);
+  useEffect(() => {
+    roleRef.current = role;
+  }, [role]);
 
   const resolveUserData = useCallback(
     async (user: User) => {
@@ -325,7 +334,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             setLanguage(existingProf.preferredLanguage);
           }
           if (existingProf.preferredTheme) {
-            setTheme(existingProf.preferredTheme);
+            const currentExplicitTheme = themeRef.current;
+            if (currentExplicitTheme === 'dark' || currentExplicitTheme === 'light') {
+              if (isOnline && existingProf.preferredTheme !== currentExplicitTheme) {
+                resolvedProf = { ...existingProf, preferredTheme: currentExplicitTheme, updatedAt: now };
+                setProfile(resolvedProf);
+                void updateDoc(profileRef, {
+                  preferredTheme: currentExplicitTheme,
+                  updatedAt: now,
+                }).catch(() => {
+                  // non-fatal preference sync failure
+                });
+              }
+            } else {
+              setTheme(existingProf.preferredTheme);
+            }
           }
         }
 
@@ -347,7 +370,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             setLanguage(cachedSnapshot.profile.preferredLanguage);
           }
           if (cachedSnapshot.profile.preferredTheme) {
-            setTheme(cachedSnapshot.profile.preferredTheme);
+            if (themeRef.current === 'system') {
+              setTheme(cachedSnapshot.profile.preferredTheme);
+            }
           }
           return;
         }
@@ -410,15 +435,31 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return auth.currentUser.getIdToken();
   }, []);
 
-  const loginWithEmail = useCallback(async (email: string, password: string) => {
-    await signInWithEmailAndPassword(auth, email.trim(), password);
-  }, []);
+  const loginWithEmail = useCallback(
+    async (email: string, password: string) => {
+      if (!isAllowedGmailAddress(email)) {
+        throw createGmailOnlyError(t.auth.gmailOnlyError);
+      }
+      await signInWithEmailAndPassword(auth, normalizeEmailAddress(email), password);
+    },
+    [t.auth.gmailOnlyError]
+  );
 
-  const registerWithEmail = useCallback(async (fullName: string, email: string, password: string) => {
-    const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
-    await updateProfile(cred.user, { displayName: fullName.trim() });
-    await sendEmailVerification(cred.user);
-  }, []);
+  const registerWithEmail = useCallback(
+    async (fullName: string, email: string, password: string) => {
+      if (!isAllowedGmailAddress(email)) {
+        throw createGmailOnlyError(t.auth.gmailOnlyError);
+      }
+      const cred = await createUserWithEmailAndPassword(
+        auth,
+        normalizeEmailAddress(email),
+        password
+      );
+      await updateProfile(cred.user, { displayName: fullName.trim() });
+      await sendEmailVerification(cred.user);
+    },
+    [t.auth.gmailOnlyError]
+  );
 
   const loginWithGoogle = useCallback(async () => {
     if (isElectronEnvironment() && window.skilliqDesktop?.signInWithGoogle) {
@@ -432,9 +473,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     await signInWithPopup(auth, provider);
   }, []);
 
-  const sendResetPassword = useCallback(async (email: string) => {
-    await sendPasswordResetEmail(auth, email.trim());
-  }, []);
+  const sendResetPassword = useCallback(
+    async (email: string) => {
+      if (!isAllowedGmailAddress(email)) {
+        throw createGmailOnlyError(t.auth.gmailOnlyError);
+      }
+      await sendPasswordResetEmail(auth, normalizeEmailAddress(email));
+    },
+    [t.auth.gmailOnlyError]
+  );
 
   const resendVerificationEmail = useCallback(async () => {
     if (!auth.currentUser) return;
@@ -558,6 +605,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const deleteStudentAccount = useCallback(async (options?: { password?: string }) => {
     const user = auth.currentUser;
     if (!user) return;
+    const isInitialAdminEmail =
+      Boolean(user.email) &&
+      user.email!.toLowerCase() === INITIAL_ADMIN_EMAIL.toLowerCase();
+    if (isInitialAdminEmail || roleRef.current === 'admin') {
+      const blockedErr = new Error('Primary admin account cannot be deleted.') as Error & {
+        code?: string;
+      };
+      blockedErr.code = 'auth/admin-delete-protected';
+      throw blockedErr;
+    }
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       const offlineErr = new Error('Offline: unable to delete account.') as Error & { code?: string };
       offlineErr.code = 'auth/network-request-failed';

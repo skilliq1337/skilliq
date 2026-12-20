@@ -1,4 +1,4 @@
-﻿name: Release â€” Cross-Platform Desktop Installers
+name: Release â€” Cross-Platform Desktop Installers
 
 on:
   push:

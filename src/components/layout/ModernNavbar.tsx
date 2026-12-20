@@ -4,6 +4,7 @@ import {
   Bell,
   BookOpen,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   CornerDownRight,
@@ -24,6 +25,7 @@ import {
   MonitorDown,
   Moon,
   PlaySquare,
+  RefreshCw,
   Search,
   Settings,
   ShieldCheck,
@@ -121,6 +123,7 @@ export function ModernNavbar({
     platformSettings,
     notifications,
     isOnline,
+    syncStatus,
     markNotificationRead,
     unseenFavoriteCoursesCount,
     unreadNotificationsCount,
@@ -555,7 +558,7 @@ export function ModernNavbar({
 
         {/* Zone 3: Search, Web Download, Theme Switch, Multi-Language Flag Dropdown, Favorites, Notifications, User/Login Dropdown */}
         <div className="flex items-center gap-1.5 xl:gap-2 shrink-0">
-          {!isOnline && (
+          {!isOnline ? (
             <span
               title={t.common.offlineBanner}
               className="hidden 2xl:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 text-xs font-medium"
@@ -563,7 +566,23 @@ export function ModernNavbar({
               <WifiOff className="w-3.5 h-3.5" />
               <span>{t.common.offline}</span>
             </span>
-          )}
+          ) : syncStatus === 'syncing' ? (
+            <span
+              title={t.common.syncing}
+              className="hidden 2xl:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 text-xs font-medium"
+            >
+              <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+              <span>{t.common.syncing}</span>
+            </span>
+          ) : syncStatus === 'synced' ? (
+            <span
+              title={t.common.synced}
+              className="hidden 2xl:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 text-xs font-medium"
+            >
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              <span>{t.common.synced}</span>
+            </span>
+          ) : null}
 
           {showNavbarSearch && (
             <button

@@ -10,9 +10,10 @@
 6. **Electron Renderer Isolation**: `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, strict CSP, IPC sender origin verification, and external `https://` URL allowlist enforcement.
 7. **Secret Hygiene**: `YOUTUBE_API_KEY` and Firebase Admin credentials stay exclusively in the backend Node.js server process and are never bundled into Electron renderer or Vite client assets.
 8. **Peer Privacy Minimization**: Public learner profiles in `/publicProfiles/{uid}` never contain emails and strip hidden fields (`progress`, `currentCourse`, `certificates`, `schoolInfo`, `careerInfo`, `socialLinks`) before syncing when disabled in student Settings.
-9. **Participant-Gated Conversations**: `/chatRooms/{roomId}` and subcollection `/messages/{messageId}` strictly require membership in `participantIds` via `get()` Master Gate rules.
+9. **Zero-Trust Participant-Gated Conversations**: `/chatRooms/{roomId}` and subcollection `/messages/{messageId}` strictly require email-verified membership in `participantIds` via `get()` Master Gate rules (no non-participant admin read/delete bypass). Direct rooms require deterministic `dm_<uidA>_<uidB>` IDs, exactly 2 distinct participants, and verified peer `privacy.allowDirectMessages == true`. Group metadata, adding/removing members, and room deletion are strictly restricted to `createdBy`; non-owner members can only remove themselves when leaving. Messages enforce immutable content, `incoming().id == messageId`, safe `senderAvatarUrl` schemes, and sender-only deletion.
 10. **Ticket Isolation & Terminal State**: `/supportTickets/{ticketId}` and subcollection `/replies/{replyId}` are readable/writable only by the owning student or verified Admin, and closed tickets block further student replies.
 11. **Contact Inbox PII Isolation**: `/contactMessages/{messageId}` allows validated creation (`status == 'new'`, strict lengths and schema) from Contact Us visitors/users, while `get`, `list`, `update`, and `delete` are strictly restricted to verified Admin (`skilliq1337@gmail.com`).
+12. **Protected Primary Admin Account**: Normal users (students/partners) can delete their own account from Account & Security, while the primary admin account is protected from self-deletion in the UI, `AuthContext`, and Firestore rules.
 
 ## 2. Adversarial Test Payloads ("Dirty Dozen")
 

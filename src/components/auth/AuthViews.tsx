@@ -54,6 +54,11 @@ import {
 } from '../../lib/desktopBridge.ts';
 import { validateDesktopRuntimeConfig } from '../../lib/runtimeConfig.ts';
 import {
+  GMAIL_ONLY_ERROR_CODE,
+  extractFirebaseErrorCode,
+  isAllowedGmailAddress,
+} from '../../shared/authValidation.ts';
+import {
   countPublishedActiveCreators,
   isProjectCourse,
   matchesContentLanguages,
@@ -427,14 +432,29 @@ export function AuthViews({
     el.scrollBy({ left: delta, behavior: 'smooth' });
   };
 
+  const formatAuthError = (err: unknown, fallback: string): string => {
+    const code = extractFirebaseErrorCode(err);
+    if (code === GMAIL_ONLY_ERROR_CODE) {
+      return t.auth.gmailOnlyError;
+    }
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      return t.auth.googlePopupClosed;
+    }
+    return err instanceof Error ? err.message : fallback;
+  };
+
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (!isAllowedGmailAddress(email)) {
+      setError(t.auth.gmailOnlyError);
+      return;
+    }
     setBusy(true);
     try {
       await loginWithEmail(email, password);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to sign in');
+      setError(formatAuthError(err, 'Unable to sign in'));
     } finally {
       setBusy(false);
     }
@@ -449,12 +469,16 @@ export function AuthViews({
       return;
     }
     setError(null);
+    if (!isAllowedGmailAddress(email)) {
+      setError(t.auth.gmailOnlyError);
+      return;
+    }
     setBusy(true);
     try {
       await registerWithEmail(fullName, email, password);
       setNotice(t.auth.verificationSent);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to register');
+      setError(formatAuthError(err, 'Unable to register'));
     } finally {
       setBusy(false);
     }
@@ -464,12 +488,16 @@ export function AuthViews({
     e.preventDefault();
     setError(null);
     setNotice(null);
+    if (!isAllowedGmailAddress(email)) {
+      setError(t.auth.gmailOnlyError);
+      return;
+    }
     setBusy(true);
     try {
       await sendResetPassword(email);
       setNotice(t.auth.resetSent);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to send reset email');
+      setError(formatAuthError(err, 'Unable to send reset email'));
     } finally {
       setBusy(false);
     }
@@ -493,7 +521,7 @@ export function AuthViews({
     try {
       await loginWithGoogle();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Google sign-in failed');
+      setError(formatAuthError(err, 'Google sign-in failed'));
     } finally {
       setBusy(false);
     }
@@ -1857,11 +1885,15 @@ export function AuthViews({
                       type="email"
                       required
                       autoComplete="email"
+                      placeholder="name@gmail.com"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       className="w-full h-11 ps-10 pe-3.5 rounded-xl border border-slate-200/90 dark:border-slate-700/80 bg-white/75 dark:bg-slate-800/75 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/80 focus:border-blue-500 transition-all"
                     />
                   </div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {t.auth.gmailOnlyHint}
+                  </p>
                 </motion.div>
 
                 {route !== 'forgot-password' && (

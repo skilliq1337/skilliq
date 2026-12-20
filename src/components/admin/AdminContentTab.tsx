@@ -2,7 +2,10 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   FolderGit2,
+  GripVertical,
   Image as ImageIcon,
   Loader2,
   Pencil,
@@ -21,6 +24,7 @@ import { db } from '../../lib/firebase.ts';
 import { useI18n } from '../../i18n/index.tsx';
 import { isProjectCourse } from '../../shared/learning.ts';
 import { sanitizeId } from '../../lib/firestoreService.ts';
+import { moveItemByDelta, reindexLessons, reorderList } from '../../shared/syllabusOrder.ts';
 import {
   categorySupportsSection,
   flattenTaxonomyTree,
@@ -244,6 +248,175 @@ function ManualThumbnailControl({
   );
 }
 
+function SyllabusLessonEditor<T extends { orderIndex: number; title: string; durationSeconds: number; isAvailable: boolean }>({
+  items,
+  getKey,
+  onChange,
+  onResetOrder,
+  canResetOrder = false,
+}: {
+  items: T[];
+  getKey: (item: T) => string;
+  onChange: (nextItems: T[]) => void;
+  onResetOrder?: () => void;
+  canResetOrder?: boolean;
+}) {
+  const { t } = useI18n();
+  const [draggingIndex, setDraggingIndex] = useState<number | null>(null);
+  const [dropTargetIndex, setDropTargetIndex] = useState<number | null>(null);
+
+  const handleDropAt = (targetIdx: number) => {
+    if (draggingIndex === null || draggingIndex === targetIdx) {
+      setDraggingIndex(null);
+      setDropTargetIndex(null);
+      return;
+    }
+    onChange(reindexLessons(reorderList(items, draggingIndex, targetIdx)));
+    setDraggingIndex(null);
+    setDropTargetIndex(null);
+  };
+
+  const handleMove = (index: number, delta: number) => {
+    const nextIdx = index + delta;
+    if (nextIdx < 0 || nextIdx >= items.length) return;
+    onChange(reindexLessons(moveItemByDelta(items, index, delta)));
+  };
+
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+        <span>{t.admin.syllabusDragHint}</span>
+        {onResetOrder && canResetOrder && (
+          <button
+            type="button"
+            onClick={onResetOrder}
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+          >
+            <RotateCcw className="w-3 h-3" />
+            <span>{t.admin.resetLessonOrder}</span>
+          </button>
+        )}
+      </div>
+
+      <div className="max-h-72 overflow-y-auto border border-slate-200 dark:border-slate-800 rounded-lg divide-y divide-slate-100 dark:divide-slate-800">
+        {items.map((item, i) => {
+          const isDragging = draggingIndex === i;
+          const isDropTarget = dropTargetIndex === i && draggingIndex !== null && draggingIndex !== i;
+          const rowKey = getKey(item);
+          return (
+            <div
+              key={rowKey}
+              draggable
+              onDragStart={(e) => {
+                setDraggingIndex(i);
+                e.dataTransfer.effectAllowed = 'move';
+                try {
+                  e.dataTransfer.setData('text/plain', String(i));
+                } catch {
+                  // ignore unsupported dataTransfer contexts
+                }
+              }}
+              onDragOver={(e) => {
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'move';
+                if (dropTargetIndex !== i) {
+                  setDropTargetIndex(i);
+                }
+              }}
+              onDragLeave={() => {
+                if (dropTargetIndex === i) {
+                  setDropTargetIndex(null);
+                }
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                handleDropAt(i);
+              }}
+              onDragEnd={() => {
+                setDraggingIndex(null);
+                setDropTargetIndex(null);
+              }}
+              className={`px-2.5 sm:px-3 py-2 flex items-center justify-between gap-1.5 sm:gap-2 text-xs transition-colors ${
+                isDragging
+                  ? 'opacity-45 bg-blue-50/70 dark:bg-blue-950/40'
+                  : isDropTarget
+                  ? 'bg-blue-50 dark:bg-blue-950/60 ring-2 ring-inset ring-blue-500'
+                  : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/40'
+              }`}
+            >
+              <span
+                className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-grab active:cursor-grabbing shrink-0 p-0.5"
+                title={t.admin.syllabusDragHint}
+                aria-hidden="true"
+              >
+                <GripVertical className="w-3.5 h-3.5" />
+              </span>
+
+              <span className="font-mono tabular-nums text-slate-400 w-6 shrink-0 text-end">
+                {i + 1}.
+              </span>
+
+              <input
+                type="text"
+                value={item.title}
+                onChange={(e) => {
+                  const next = [...items];
+                  next[i] = { ...next[i], title: e.target.value };
+                  onChange(next);
+                }}
+                className="flex-1 min-w-0 h-8 px-2 rounded border border-transparent hover:border-slate-200 dark:hover:border-slate-700 focus:border-blue-500 bg-transparent focus:bg-white dark:focus:bg-slate-900 text-xs"
+              />
+
+              <div className="flex items-center gap-0.5 shrink-0">
+                <button
+                  type="button"
+                  disabled={i === 0}
+                  onClick={() => handleMove(i, -1)}
+                  title={t.admin.moveLessonUp}
+                  aria-label={t.admin.moveLessonUp}
+                  className="w-6 h-6 rounded inline-flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-700/60 disabled:opacity-25 disabled:pointer-events-none transition-colors"
+                >
+                  <ChevronUp className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={i === items.length - 1}
+                  onClick={() => handleMove(i, 1)}
+                  title={t.admin.moveLessonDown}
+                  aria-label={t.admin.moveLessonDown}
+                  className="w-6 h-6 rounded inline-flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-700/60 disabled:opacity-25 disabled:pointer-events-none transition-colors"
+                >
+                  <ChevronDown className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <label className="inline-flex items-center gap-1 text-[11px] text-slate-500 shrink-0 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={item.isAvailable}
+                  onChange={(e) => {
+                    const next = [...items];
+                    next[i] = { ...next[i], isAvailable: e.target.checked };
+                    onChange(next);
+                  }}
+                  className="rounded border-slate-300"
+                />
+                <span className="hidden sm:inline">
+                  {item.isAvailable ? 'Active' : t.common.unavailable}
+                </span>
+              </label>
+
+              <span className="font-mono tabular-nums text-slate-500 shrink-0 w-12 text-end">
+                {formatDuration(item.durationSeconds)}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 export function AdminContentTab({
   mode,
   role,
@@ -322,6 +495,7 @@ export function AdminContentTab({
   const [editThumbUrl, setEditThumbUrl] = useState('');
   const [editDefaultThumbUrl, setEditDefaultThumbUrl] = useState('');
   const [editLessons, setEditLessons] = useState<VideoLesson[]>([]);
+  const [originalEditLessonOrder, setOriginalEditLessonOrder] = useState<string[]>([]);
   const [loadingEditLessons, setLoadingEditLessons] = useState(false);
 
   const [editingMc, setEditingMc] = useState<Masterclass | null>(null);
@@ -452,12 +626,13 @@ export function AdminContentTab({
         updatedAt: now,
       };
 
-      const lessons: VideoLesson[] = sourceVideos.map((v, idx) => ({
-        id: sanitizeId(`${courseId}_v_${v.videoId}_${v.orderIndex ?? idx}`),
+      const orderedVideos = reindexLessons(sourceVideos);
+      const lessons: VideoLesson[] = orderedVideos.map((v, idx) => ({
+        id: sanitizeId(`${courseId}_v_${v.videoId}_${idx}`),
         courseId,
         playlistId: playlistPreview.playlist.playlistId,
         videoId: v.videoId,
-        orderIndex: v.orderIndex ?? idx,
+        orderIndex: idx,
         title: v.title.trim() || `Lesson ${idx + 1}`,
         description: v.description,
         thumbnailUrl: v.thumbnailUrl,
@@ -511,12 +686,15 @@ export function AdminContentTab({
     setTimeout(() => editCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 50);
     try {
       const loadedLessons = await ensureCourseLessons(course.id);
-      setEditLessons([...loadedLessons].sort((a, b) => a.orderIndex - b.orderIndex));
+      const sorted = reindexLessons([...loadedLessons].sort((a, b) => a.orderIndex - b.orderIndex));
+      setEditLessons(sorted);
+      setOriginalEditLessonOrder(sorted.map((l) => l.id));
       if (loadedLessons[0]?.thumbnailUrl && !course.thumbnailUrl) {
         setEditDefaultThumbUrl(loadedLessons[0].thumbnailUrl);
       }
     } catch {
       setEditLessons([]);
+      setOriginalEditLessonOrder([]);
     } finally {
       setLoadingEditLessons(false);
     }
@@ -546,7 +724,9 @@ export function AdminContentTab({
         commentCount: v.commentCount ?? null,
         isAvailable: v.isAvailable,
       }));
-      setEditLessons(syncedLessons);
+      const reindexedSynced = reindexLessons(syncedLessons);
+      setEditLessons(reindexedSynced);
+      setOriginalEditLessonOrder(reindexedSynced.map((l) => l.id));
       setEditDefaultThumbUrl(result.playlist.thumbnailUrl);
       if (!editThumbUrl.trim()) {
         setEditThumbUrl(result.playlist.thumbnailUrl);
@@ -580,8 +760,10 @@ export function AdminContentTab({
           syncedAt: editingCourse.updatedAt || new Date().toISOString(),
         };
 
-      const updatedLessons =
+      const rawUpdatedLessons =
         editLessons.length > 0 ? editLessons : await ensureCourseLessons(editingCourse.id);
+      // Preserve existing lesson IDs so student progress stays linked, while saving new orderIndex
+      const updatedLessons = reindexLessons(rawUpdatedLessons);
       const totalDuration =
         updatedLessons.length > 0
           ? updatedLessons.reduce((acc, l) => acc + l.durationSeconds, 0)
@@ -1014,46 +1196,21 @@ export function AdminContentTab({
                   </p>
                   <span className="text-[11px] text-slate-500">{t.admin.syllabusEditorHint}</span>
                 </div>
-                <div className="max-h-64 overflow-y-auto border border-slate-200 dark:border-slate-800 rounded-lg divide-y divide-slate-100 dark:divide-slate-800">
-                  {importLessonDrafts.map((v, i) => (
-                    <div
-                      key={v.videoId + i}
-                      className="px-3 py-2 flex items-center justify-between gap-2 text-xs"
-                    >
-                      <span className="font-mono tabular-nums text-slate-400 w-6 shrink-0">
-                        {i + 1}.
-                      </span>
-                      <input
-                        type="text"
-                        value={v.title}
-                        onChange={(e) => {
-                          const next = [...importLessonDrafts];
-                          next[i] = { ...next[i], title: e.target.value };
-                          setImportLessonDrafts(next);
-                        }}
-                        className="flex-1 min-w-0 h-8 px-2 rounded border border-transparent hover:border-slate-200 dark:hover:border-slate-700 focus:border-blue-500 bg-transparent focus:bg-slate-50 dark:focus:bg-slate-800 text-xs"
-                      />
-                      <label className="inline-flex items-center gap-1 text-[11px] text-slate-500 shrink-0 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={v.isAvailable}
-                          onChange={(e) => {
-                            const next = [...importLessonDrafts];
-                            next[i] = { ...next[i], isAvailable: e.target.checked };
-                            setImportLessonDrafts(next);
-                          }}
-                          className="rounded border-slate-300"
-                        />
-                        <span className="hidden sm:inline">
-                          {v.isAvailable ? 'Active' : t.common.unavailable}
-                        </span>
-                      </label>
-                      <span className="font-mono tabular-nums text-slate-500 shrink-0">
-                        {formatDuration(v.durationSeconds)}
-                      </span>
-                    </div>
-                  ))}
-                </div>
+                <SyllabusLessonEditor
+                  items={importLessonDrafts}
+                  getKey={(v) => v.videoId}
+                  onChange={setImportLessonDrafts}
+                  canResetOrder={
+                    importLessonDrafts.map((v) => v.videoId).join(',') !==
+                    playlistPreview.videos.map((v) => v.videoId).join(',')
+                  }
+                  onResetOrder={() => {
+                    const byVideoId = new Map(importLessonDrafts.map((v) => [v.videoId, v]));
+                    const restored = playlistPreview.videos
+                      .map((orig) => byVideoId.get(orig.videoId) || { ...orig });
+                    setImportLessonDrafts(reindexLessons(restored));
+                  }}
+                />
               </div>
 
               <div className="flex flex-wrap items-center gap-3">
@@ -1331,46 +1488,22 @@ export function AdminContentTab({
                 <span>{t.common.loading}</span>
               </div>
             ) : (
-              <div className="max-h-64 overflow-y-auto border border-slate-200 dark:border-slate-800 rounded-lg divide-y divide-slate-100 dark:divide-slate-800">
-                {editLessons.map((lesson, idx) => (
-                  <div
-                    key={lesson.id}
-                    className="px-3 py-2 flex items-center justify-between gap-2 text-xs"
-                  >
-                    <span className="font-mono tabular-nums text-slate-400 w-6 shrink-0">
-                      {idx + 1}.
-                    </span>
-                    <input
-                      type="text"
-                      value={lesson.title}
-                      onChange={(e) => {
-                        const next = [...editLessons];
-                        next[idx] = { ...next[idx], title: e.target.value };
-                        setEditLessons(next);
-                      }}
-                      className="flex-1 min-w-0 h-8 px-2 rounded border border-transparent hover:border-slate-200 dark:hover:border-slate-700 focus:border-blue-500 bg-transparent focus:bg-slate-50 dark:focus:bg-slate-800 text-xs"
-                    />
-                    <label className="inline-flex items-center gap-1 text-[11px] text-slate-500 shrink-0 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={lesson.isAvailable}
-                        onChange={(e) => {
-                          const next = [...editLessons];
-                          next[idx] = { ...next[idx], isAvailable: e.target.checked };
-                          setEditLessons(next);
-                        }}
-                        className="rounded border-slate-300"
-                      />
-                      <span className="hidden sm:inline">
-                        {lesson.isAvailable ? 'Active' : t.common.unavailable}
-                      </span>
-                    </label>
-                    <span className="font-mono tabular-nums text-slate-500 shrink-0">
-                      {formatDuration(lesson.durationSeconds)}
-                    </span>
-                  </div>
-                ))}
-              </div>
+              <SyllabusLessonEditor
+                items={editLessons}
+                getKey={(lesson) => lesson.id}
+                onChange={setEditLessons}
+                canResetOrder={
+                  originalEditLessonOrder.length === editLessons.length &&
+                  editLessons.map((l) => l.id).join(',') !== originalEditLessonOrder.join(',')
+                }
+                onResetOrder={() => {
+                  const byId = new Map(editLessons.map((l) => [l.id, l]));
+                  const restored = originalEditLessonOrder
+                    .map((id) => byId.get(id))
+                    .filter((l): l is VideoLesson => Boolean(l));
+                  setEditLessons(reindexLessons(restored));
+                }}
+              />
             )}
           </div>
 

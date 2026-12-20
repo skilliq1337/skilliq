@@ -5,20 +5,24 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  Crown,
   FolderGit2,
   Globe,
   Laptop,
   Lock,
+  MessageSquare,
   Monitor,
   Route,
   Search,
   ShieldCheck,
+  Unlock,
   Users,
 } from 'lucide-react';
 import { doc, updateDoc } from 'firebase/firestore';
 import { db } from '../../lib/firebase.ts';
 import { useI18n } from '../../i18n/index.tsx';
 import { resolveCertificateType } from '../../shared/learning.ts';
+import { computeUserUnlockStatus } from '../../shared/unlocks.ts';
 import {
   formatStudySecondsCompact,
   isPrimaryAdminEmail,
@@ -30,6 +34,7 @@ import type {
   CourseProgress,
   Enrollment,
   UserAccount,
+  UserFeatureUnlocks,
   UserProfile,
   UserRole,
   UserTelemetry,
@@ -43,8 +48,13 @@ export interface AdminStudentsPanelProps {
   enrollments: Enrollment[];
   courseProgress: CourseProgress[];
   courses: Course[];
+  unlocksByUid: Record<string, UserFeatureUnlocks>;
   busy: boolean;
   onSetUserRole: (uid: string, nextRole: UserRole) => Promise<void>;
+  onUpdateUserUnlocks: (
+    uid: string,
+    patch: { vip?: boolean; directMessages?: boolean; groupChats?: boolean }
+  ) => Promise<void>;
   onRefreshRecords: () => Promise<void>;
 }
 
@@ -74,8 +84,10 @@ export function AdminStudentsPanel({
   enrollments,
   courseProgress,
   courses,
+  unlocksByUid,
   busy,
   onSetUserRole,
+  onUpdateUserUnlocks,
   onRefreshRecords,
 }: AdminStudentsPanelProps) {
   const { t } = useI18n();
@@ -100,10 +112,10 @@ export function AdminStudentsPanel({
     () => ({
       total: students.length,
       partners: students.filter((s) => getEffectiveAccountRole(s) === 'partner').length,
-      admins: students.filter((s) => getEffectiveAccountRole(s) === 'admin').length,
+      vipUsers: students.filter((s) => Boolean(unlocksByUid[s.uid]?.vip)).length,
       activeTracked: telemetries.length,
     }),
-    [students, telemetries.length]
+    [students, telemetries.length, unlocksByUid]
   );
 
   const filteredStudents = useMemo(() => {
@@ -142,11 +154,12 @@ export function AdminStudentsPanel({
           </p>
         </div>
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 sm:p-4">
-          <p className="text-[11px] sm:text-xs text-blue-600 dark:text-blue-400">
-            {t.admin.roleAdmin}
+          <p className="text-[11px] sm:text-xs text-amber-600 dark:text-amber-400 flex items-center gap-1">
+            <Crown className="w-3.5 h-3.5" />
+            <span>{t.admin.vipUsersLabel}</span>
           </p>
           <p className="font-mono tabular-nums text-xl sm:text-2xl font-bold mt-0.5">
-            {roleCounts.admins}
+            {roleCounts.vipUsers}
           </p>
         </div>
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 sm:p-4">
@@ -218,6 +231,15 @@ export function AdminStudentsPanel({
               );
               const studentCourseProgress = courseProgress.filter((cp) => cp.userId === stu.uid);
               const studentEnrollments = enrollments.filter((en) => en.userId === stu.uid);
+              const studentUnlocks = unlocksByUid[stu.uid] || null;
+              const unlockStatus = computeUserUnlockStatus({
+                isAdmin: isOwnerAdmin,
+                completedTracks: Math.max(
+                  studentCourseProgress.filter((cp) => cp.completed).length,
+                  studentCerts.length
+                ),
+                unlocks: studentUnlocks,
+              });
 
               const projectEntries = tm?.projectStudySeconds
                 ? Object.entries(tm.projectStudySeconds).sort((a, b) => b[1].seconds - a[1].seconds)
@@ -249,6 +271,12 @@ export function AdminStudentsPanel({
                             ? t.admin.rolePartner
                             : t.admin.roleStudent}
                         </span>
+                        {unlockStatus.isVip && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold uppercase bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300">
+                            <Crown className="w-3 h-3" />
+                            <span>{t.admin.vipBadge}</span>
+                          </span>
+                        )}
                       </div>
                       <p className="font-mono tabular-nums text-slate-500 break-all">
                         {stu.email} · {prof?.totalXp || 0} XP · {studentCerts.length} certs
@@ -283,7 +311,26 @@ export function AdminStudentsPanel({
                           <span>{t.admin.primaryAdminBadge}</span>
                         </span>
                       ) : (
-                        <div className="inline-flex items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              void onUpdateUserUnlocks(stu.uid, {
+                                vip: !unlockStatus.isVip,
+                              })
+                            }
+                            className={`h-9 px-3 rounded-lg text-xs font-semibold border inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                              unlockStatus.isVip
+                                ? 'bg-amber-500 border-amber-500 text-slate-950 hover:bg-amber-400'
+                                : 'border-amber-300 dark:border-amber-800 text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/40'
+                            }`}
+                          >
+                            <Crown className="w-3.5 h-3.5" />
+                            <span>
+                              {unlockStatus.isVip ? t.admin.vipRevokeBtn : t.admin.vipUnlockBtn}
+                            </span>
+                          </button>
                           {(['student', 'partner'] as const).map((r) => (
                             <button
                               key={r}
@@ -319,6 +366,74 @@ export function AdminStudentsPanel({
                           </span>
                         )}
                       </div>
+
+                      {/* Admin Feature Unlocks Control Bar */}
+                      {!isOwnerAdmin && (
+                        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                          <div className="space-y-0.5 min-w-0">
+                            <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100">
+                              <Unlock className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                              <span>{t.admin.featureUnlocksTitle}</span>
+                            </div>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                              {t.admin.featureUnlocksHint}
+                            </p>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() =>
+                                void onUpdateUserUnlocks(stu.uid, {
+                                  vip: !unlockStatus.isVip,
+                                })
+                              }
+                              className={`h-8 px-3 rounded-lg text-[11px] font-semibold border inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                                unlockStatus.isVip
+                                  ? 'bg-amber-500 border-amber-500 text-slate-950'
+                                  : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                              }`}
+                            >
+                              <Crown className="w-3 h-3" />
+                              <span>{t.admin.vipBadge}</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy || unlockStatus.isVip}
+                              onClick={() =>
+                                void onUpdateUserUnlocks(stu.uid, {
+                                  directMessages: !studentUnlocks?.directMessages,
+                                })
+                              }
+                              className={`h-8 px-3 rounded-lg text-[11px] font-semibold border inline-flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-60 ${
+                                unlockStatus.canUseDirectMessages
+                                  ? 'bg-emerald-600 border-emerald-600 text-white'
+                                  : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                              }`}
+                            >
+                              <MessageSquare className="w-3 h-3" />
+                              <span>{t.admin.unlockMessagesBtn}</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy || unlockStatus.isVip}
+                              onClick={() =>
+                                void onUpdateUserUnlocks(stu.uid, {
+                                  groupChats: !studentUnlocks?.groupChats,
+                                })
+                              }
+                              className={`h-8 px-3 rounded-lg text-[11px] font-semibold border inline-flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-60 ${
+                                unlockStatus.canCreateGroups
+                                  ? 'bg-blue-600 border-blue-600 text-white'
+                                  : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                              }`}
+                            >
+                              <Users className="w-3 h-3" />
+                              <span>{t.admin.unlockGroupsBtn}</span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
 
                       {!tm && studentCourseProgress.length === 0 && studentEnrollments.length === 0 ? (
                         <p className="text-xs text-slate-500">{t.admin.noTelemetryYet}</p>

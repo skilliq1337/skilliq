@@ -1,0 +1,25 @@
+{
+  "name": "SKILLIQ — Structured Digital Learning Platform",
+  "short_name": "SKILLIQ",
+  "description": "Structured virtual school transforming educational playlists and masterclasses into sequential courses with offline browsing and automatic sync.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0B1120",
+  "theme_color": "#2563EB",
+  "icons": [
+    {
+      "src": "/img/favicon.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/img/favicon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

@@ -699,7 +699,7 @@ export function DesktopWelcomeOnboarding({
                           <div dir="ltr" className="ml-auto text-right text-xs font-medium">
                             <span className={mutedTextClass}>built by : </span>
                             <a
-                              href="https://atlasvcard.vercel.app/"
+                              href="https://wolf1337.vercel.app/"
                               target="_blank"
                               rel="noopener noreferrer"
                               className={`font-semibold transition-colors hover:underline ${accentTextClass}`}

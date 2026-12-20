@@ -40,6 +40,7 @@ const MIME_TYPES: Record<string, string> = {
   '.mjs': 'application/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
@@ -281,6 +282,7 @@ export async function startLoopbackAssetServer(
 
     const mimeType = getMimeTypeForPath(resolved.filePath);
     const isHtml = mimeType.startsWith('text/html');
+    const isServiceWorker = path.basename(resolved.filePath) === 'sw.js';
     const isHashedAsset = resolved.filePath.startsWith(path.join(realDistDir, 'assets') + path.sep);
 
     res.statusCode = 200;
@@ -294,6 +296,8 @@ export async function startLoopbackAssetServer(
       'Cache-Control',
       isHtml
         ? 'no-store'
+        : isServiceWorker
+        ? 'no-cache'
         : isHashedAsset
         ? 'private, max-age=31536000, immutable'
         : 'private, max-age=3600'

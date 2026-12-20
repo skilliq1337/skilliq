@@ -208,10 +208,10 @@ describe('Offline & Security Hardening Verification', () => {
   });
 
   it('blocks cleartext HTTP, loopback, private-network, and script URLs via isSafeHttpsUrl', () => {
-    expect(isSafeHttpsUrl('https://atlasvcard.vercel.app/')).toBe(true);
+    expect(isSafeHttpsUrl('https://wolf1337.vercel.app/')).toBe(true);
     expect(isSafeHttpsUrl('https://www.youtube.com/watch?v=d56mG7DezGs')).toBe(true);
 
-    expect(isSafeHttpsUrl('http://atlasvcard.vercel.app/')).toBe(false);
+    expect(isSafeHttpsUrl('http://wolf1337.vercel.app/')).toBe(false);
     expect(isSafeHttpsUrl('http://169.254.169.254/latest/meta-data/')).toBe(false);
     expect(isSafeHttpsUrl('https://127.0.0.1:8080/')).toBe(false);
     expect(isSafeHttpsUrl('https://10.0.0.1/internal')).toBe(false);
@@ -505,8 +505,8 @@ describe('Offline & Security Hardening Verification', () => {
     expect(fs.existsSync(path.join(ROOT_DIR, 'render.yaml'))).toBe(false);
 
     const siteFooter = readRepoFile('src/components/layout/SiteFooter.tsx');
-    expect(siteFooter).toContain('https://atlasvcard.vercel.app/');
-    expect(siteFooter).not.toContain('http://atlasvcard.vercel.app/');
+    expect(siteFooter).toContain('https://wolf1337.vercel.app/');
+    expect(siteFooter).not.toContain('http://wolf1337.vercel.app/');
 
     const firestoreRules = readRepoFile('firestore.rules');
     expect(firestoreRules).toContain('function isValidPlaylist(data)');

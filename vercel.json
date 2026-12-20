@@ -38,7 +38,7 @@
       "destination": "/api/index"
     },
     {
-      "source": "/((?!api(?:/|$)|healthz(?:/|$)|downloads(?:/|$)).*)",
+      "source": "/((?!api(?:/|$)|healthz(?:/|$)|downloads(?:/|$)|robots\\.txt$|sitemap\\.xml$|manifest\\.webmanifest$|sw\\.js$).*)",
       "destination": "/index.html"
     }
   ]

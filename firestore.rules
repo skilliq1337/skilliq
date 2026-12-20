@@ -55,6 +55,16 @@ service cloud.firestore {
     // -------------------------------------------------------------------------
     // Entity Validation Blueprints
     // -------------------------------------------------------------------------
+    function isGmailEmail(email) {
+      return email is string &&
+        email.size() >= 11 &&
+        email.size() <= 254 &&
+        email.lower().matches('^[a-z0-9._%+-]+@gmail\\.com$') &&
+        !email.matches('^\\..*') &&
+        !email.matches('.*\\.@.*') &&
+        !email.matches('.*\\.\\..*');
+    }
+
     function isValidUserAccount(data) {
       return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'createdAt']) &&
         data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'emailVerified', 'role', 'createdAt', 'updatedAt']) &&
@@ -110,6 +120,38 @@ service cloud.firestore {
         (!('role' in data) || data.role in ['student', 'partner', 'admin']);
     }
 
+    function isSafeChatAvatarUrl(url) {
+      return url is string &&
+        url.size() <= 120000 &&
+        (
+          url.matches('^https://[^\\s]+$') ||
+          url.matches('^data:image/(png|jpeg|jpg|webp|gif);base64,[a-zA-Z0-9+/=]+$')
+        );
+    }
+
+    function isValidDirectRoomId(roomId, ids) {
+      return ids.size() == 2 &&
+        ids[0] != ids[1] &&
+        isValidId(ids[0]) &&
+        isValidId(ids[1]) &&
+        (
+          roomId == 'dm_' + ids[0] + '_' + ids[1] ||
+          roomId == 'dm_' + ids[1] + '_' + ids[0]
+        );
+    }
+
+    function allowsDirectMessageFromPeer(peerUid) {
+      return isValidId(peerUid) &&
+        exists(/databases/$(database)/documents/publicProfiles/$(peerUid)) &&
+        get(/databases/$(database)/documents/publicProfiles/$(peerUid)).data.privacy.allowDirectMessages == true;
+    }
+
+    function isSafeChatAttachmentDataUrl(url) {
+      return url is string &&
+        url.size() <= 400000 &&
+        url.matches('^data:image/(png|jpeg|jpg|webp);base64,[a-zA-Z0-9+/=]+$');
+    }
+
     function isValidChatRoom(data) {
       return data.keys().hasAll(['id', 'type', 'name', 'participantIds', 'createdBy', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly([
@@ -121,27 +163,49 @@ service cloud.firestore {
         data.type in ['direct', 'group'] &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
         data.participantIds is list &&
-        data.participantIds.size() >= 2 && data.participantIds.size() <= 50 &&
-        data.participantIds[0] is string &&
+        data.participantIds.size() >= 1 && data.participantIds.size() <= 50 &&
+        isValidId(data.participantIds[0]) &&
+        (data.participantIds.size() < 2 || isValidId(data.participantIds[1])) &&
+        (
+          data.type != 'direct' ||
+          (data.participantIds.size() == 2 && data.participantIds[0] != data.participantIds[1])
+        ) &&
         isValidId(data.createdBy) &&
-        (!('participantNames' in data) || data.participantNames is map) &&
+        (!('participantNames' in data) || (data.participantNames is map && data.participantNames.size() <= 50)) &&
         (!('description' in data) || (data.description is string && data.description.size() <= 500)) &&
         (!('lastMessageText' in data) || (data.lastMessageText is string && data.lastMessageText.size() <= 2000)) &&
         (!('lastMessageSenderId' in data) || isValidId(data.lastMessageSenderId)) &&
         (!('lastMessageSenderName' in data) || (data.lastMessageSenderName is string && data.lastMessageSenderName.size() <= 120)) &&
+        (!('lastMessageAt' in data) || (data.lastMessageAt is string && data.lastMessageAt.size() <= 64)) &&
         data.createdAt is string && data.createdAt.size() <= 64 &&
         data.updatedAt is string && data.updatedAt.size() <= 64;
     }
 
     function isValidChatMessage(data) {
       return data.keys().hasAll(['id', 'roomId', 'senderId', 'senderName', 'text', 'createdAt']) &&
-        data.keys().hasOnly(['id', 'roomId', 'senderId', 'senderName', 'senderAvatarUrl', 'text', 'createdAt']) &&
+        data.keys().hasOnly([
+          'id', 'roomId', 'senderId', 'senderName', 'senderAvatarUrl', 'text',
+          'reactions', 'attachmentDataUrl', 'attachmentMimeType',
+          'attachmentExpiresAt', 'attachmentExpiresAtMs', 'attachmentExpired',
+          'createdAt'
+        ]) &&
         isValidId(data.id) &&
         isValidId(data.roomId) &&
         isValidId(data.senderId) &&
         data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 120 &&
-        (!('senderAvatarUrl' in data) || (data.senderAvatarUrl is string && data.senderAvatarUrl.size() <= 120000)) &&
-        data.text is string && data.text.size() >= 1 && data.text.size() <= 2000 &&
+        (!('senderAvatarUrl' in data) || isSafeChatAvatarUrl(data.senderAvatarUrl)) &&
+        data.text is string && data.text.size() <= 2000 &&
+        (
+          data.text.size() >= 1 ||
+          ('attachmentDataUrl' in data) ||
+          (('attachmentExpired' in data) && data.attachmentExpired == true)
+        ) &&
+        (!('reactions' in data) || (data.reactions is map && data.reactions.size() <= 16)) &&
+        (!('attachmentDataUrl' in data) || isSafeChatAttachmentDataUrl(data.attachmentDataUrl)) &&
+        (!('attachmentMimeType' in data) || data.attachmentMimeType in ['image/webp', 'image/jpeg', 'image/png']) &&
+        (!('attachmentExpiresAt' in data) || (data.attachmentExpiresAt is string && data.attachmentExpiresAt.size() <= 64)) &&
+        (!('attachmentExpiresAtMs' in data) || (data.attachmentExpiresAtMs is number && data.attachmentExpiresAtMs > 0)) &&
+        (!('attachmentExpired' in data) || data.attachmentExpired is bool) &&
         data.createdAt is string && data.createdAt.size() <= 64;
     }
 
@@ -395,6 +459,21 @@ service cloud.firestore {
         isValidId(data.itemId);
     }
 
+    function isValidUserUnlocks(data, userId) {
+      return data.keys().hasAll(['uid', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'uid', 'vip', 'directMessages', 'groupChats', 'note', 'updatedBy', 'updatedAt'
+        ]) &&
+        data.uid == userId &&
+        isValidId(data.uid) &&
+        (!('vip' in data) || data.vip is bool) &&
+        (!('directMessages' in data) || data.directMessages is bool) &&
+        (!('groupChats' in data) || data.groupChats is bool) &&
+        (!('note' in data) || (data.note is string && data.note.size() <= 300)) &&
+        (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 128)) &&
+        data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
     function isValidLessonNote(data) {
       return data.keys().hasAll(['id', 'userId', 'courseId', 'lessonId', 'videoId', 'timestampSeconds', 'content', 'tag', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly([
@@ -450,7 +529,14 @@ service cloud.firestore {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
       allow create: if isValidId(userId) && isOwner(userId) && isValidUserAccount(incoming()) &&
-        incoming().uid == userId && incoming().role == 'student';
+        incoming().uid == userId && incoming().role == 'student' &&
+        (
+          request.auth.token.firebase.sign_in_provider != 'password' ||
+          (
+            isGmailEmail(request.auth.token.email) &&
+            isGmailEmail(incoming().email)
+          )
+        );
       allow update: if isValidId(userId) && isValidUserAccount(incoming()) && (
         (
           isAdmin() &&
@@ -464,7 +550,9 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'emailVerified', 'updatedAt'])
         )
       );
-      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow delete: if isValidId(userId) &&
+        existing().email != 'skilliq1337@gmail.com' &&
+        ((isOwner(userId) && !isAdmin()) || (isAdmin() && !isOwner(userId)));
     }
 
     match /userProfiles/{userId} {
@@ -488,7 +576,8 @@ service cloud.firestore {
           ])
         )
       );
-      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow delete: if isValidId(userId) &&
+        ((isOwner(userId) && !isAdmin()) || (isAdmin() && !isOwner(userId)));
     }
 
     match /publicProfiles/{userId} {
@@ -498,17 +587,38 @@ service cloud.firestore {
         isValidPublicProfile(incoming()) &&
         incoming().uid == userId &&
         (!('role' in incoming()) || incoming().role == 'student' || isAdmin() || (isPartner() && incoming().role == 'partner'));
-      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow delete: if isValidId(userId) &&
+        ((isOwner(userId) && !isAdmin()) || (isAdmin() && !isOwner(userId)));
     }
 
     match /chatRooms/{roomId} {
-      allow get: if isValidId(roomId) && isSignedIn() && (resource == null || request.auth.uid in existing().participantIds || isAdmin());
-      allow list: if isSignedIn() && request.auth.uid in resource.data.participantIds;
-      allow create: if isValidId(roomId) && isSignedIn() && isValidChatRoom(incoming()) &&
+      // Strictly participant-only access: non-participants (including non-participant admins) cannot read or probe rooms.
+      allow get: if isValidId(roomId) && isVerified() && request.auth.uid in existing().participantIds;
+      allow list: if isVerified() && request.auth.uid in resource.data.participantIds;
+      allow create: if isValidId(roomId) && isVerified() && isValidChatRoom(incoming()) &&
         incoming().id == roomId &&
         incoming().createdBy == request.auth.uid &&
-        request.auth.uid in incoming().participantIds;
-      allow update: if isValidId(roomId) && isSignedIn() && isValidChatRoom(incoming()) &&
+        incoming().participantIds.size() >= 2 &&
+        request.auth.uid in incoming().participantIds &&
+        !('lastMessageText' in incoming()) &&
+        !('lastMessageSenderId' in incoming()) &&
+        !('lastMessageSenderName' in incoming()) &&
+        !('lastMessageAt' in incoming()) &&
+        (
+          (
+            incoming().type == 'direct' &&
+            isValidDirectRoomId(roomId, incoming().participantIds) &&
+            (
+              (incoming().participantIds[0] == request.auth.uid && allowsDirectMessageFromPeer(incoming().participantIds[1])) ||
+              (incoming().participantIds[1] == request.auth.uid && allowsDirectMessageFromPeer(incoming().participantIds[0]))
+            )
+          ) ||
+          (
+            incoming().type == 'group' &&
+            roomId.matches('^grp_[a-zA-Z0-9_\\-]+$')
+          )
+        );
+      allow update: if isValidId(roomId) && isVerified() && isValidChatRoom(incoming()) &&
         request.auth.uid in existing().participantIds &&
         incoming().id == existing().id &&
         incoming().createdBy == existing().createdBy &&
@@ -519,35 +629,70 @@ service cloud.firestore {
           incoming().lastMessageSenderId == request.auth.uid
         ) &&
         (
+          // Action 1: Any current participant updates the room preview metadata when sending a message
           (
-            existing().type == 'direct' &&
             incoming().participantIds == existing().participantIds &&
+            incoming().lastMessageSenderId == request.auth.uid &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'lastMessageText', 'lastMessageSenderId', 'lastMessageSenderName', 'lastMessageAt', 'updatedAt'
             ])
           ) ||
+          // Action 2: Group owner manages group metadata and membership
           (
             existing().type == 'group' &&
+            existing().createdBy == request.auth.uid &&
             existing().createdBy in incoming().participantIds &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'name', 'description', 'participantIds', 'participantNames',
-              'lastMessageText', 'lastMessageSenderId', 'lastMessageSenderName', 'lastMessageAt', 'updatedAt'
+              'name', 'description', 'participantIds', 'participantNames', 'updatedAt'
+            ])
+          ) ||
+          // Action 3: Non-owner group member can only remove themselves (leave group)
+          (
+            existing().type == 'group' &&
+            existing().createdBy != request.auth.uid &&
+            existing().createdBy in incoming().participantIds &&
+            !(request.auth.uid in incoming().participantIds) &&
+            incoming().participantIds.size() == existing().participantIds.size() - 1 &&
+            incoming().participantIds.hasOnly(existing().participantIds) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'participantIds', 'participantNames', 'updatedAt'
             ])
           )
         );
-      allow delete: if isValidId(roomId) && (isAdmin() || (isSignedIn() && existing().createdBy == request.auth.uid));
+      allow delete: if isValidId(roomId) && isVerified() &&
+        existing().type == 'group' &&
+        existing().createdBy == request.auth.uid &&
+        request.auth.uid in existing().participantIds;
 
       match /messages/{messageId} {
-        allow get, list: if isValidId(roomId) && isValidId(messageId) && isSignedIn() && isChatParticipant(roomId);
-        allow create: if isValidId(roomId) && isValidId(messageId) && isSignedIn() &&
+        allow get: if isValidId(roomId) && isValidId(messageId) && isVerified() && isChatParticipant(roomId);
+        allow list: if isValidId(roomId) && isVerified() && isChatParticipant(roomId) && resource.data.roomId == roomId;
+        allow create: if isValidId(roomId) && isValidId(messageId) && isVerified() &&
           isChatParticipant(roomId) &&
           isValidChatMessage(incoming()) &&
+          incoming().id == messageId &&
           incoming().roomId == roomId &&
           incoming().senderId == request.auth.uid;
-        allow update: if false;
-        allow delete: if isValidId(roomId) && isValidId(messageId) && (
-          isAdmin() || (isSignedIn() && existing().senderId == request.auth.uid && isChatParticipant(roomId))
-        );
+        allow update: if isValidId(roomId) && isValidId(messageId) && isVerified() &&
+          isChatParticipant(roomId) &&
+          isValidChatMessage(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().roomId == existing().roomId &&
+          incoming().senderId == existing().senderId &&
+          incoming().createdAt == existing().createdAt &&
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['reactions']) ||
+            (
+              'attachmentExpiresAtMs' in existing() &&
+              request.time.toMillis() >= existing().attachmentExpiresAtMs &&
+              !('attachmentDataUrl' in incoming()) &&
+              incoming().attachmentExpired == true &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['attachmentDataUrl', 'attachmentExpired'])
+            )
+          );
+        allow delete: if isValidId(roomId) && isValidId(messageId) && isVerified() &&
+          existing().senderId == request.auth.uid &&
+          isChatParticipant(roomId);
       }
     }
 
@@ -573,7 +718,10 @@ service cloud.firestore {
       allow delete: if isValidId(ticketId) && isAdmin();
 
       match /replies/{replyId} {
-        allow get, list: if isValidId(ticketId) && isValidId(replyId) && isSignedIn() && (
+        allow get: if isValidId(ticketId) && isValidId(replyId) && isSignedIn() && (
+          get(/databases/$(database)/documents/supportTickets/$(ticketId)).data.userId == request.auth.uid || isAdmin()
+        );
+        allow list: if isValidId(ticketId) && isSignedIn() && (
           get(/databases/$(database)/documents/supportTickets/$(ticketId)).data.userId == request.auth.uid || isAdmin()
         );
         allow create: if isValidId(ticketId) && isValidId(replyId) && isSignedIn() &&
@@ -829,7 +977,8 @@ service cloud.firestore {
       allow create, update: if isValidId(userId) && isOwner(userId) &&
         isValidUserTelemetry(incoming()) &&
         incoming().uid == userId;
-      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow delete: if isValidId(userId) &&
+        ((isOwner(userId) && !isAdmin()) || (isAdmin() && !isOwner(userId)));
     }
 
     match /lessonNotes/{noteId} {
@@ -862,6 +1011,13 @@ service cloud.firestore {
         existing().createdAt == incoming().createdAt &&
         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt']);
       allow delete: if isValidId(reportId) && isAdmin();
+    }
+
+    match /userUnlocks/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isValidId(userId) && isAdmin() && isValidUserUnlocks(incoming(), userId);
+      allow delete: if isValidId(userId) && isAdmin();
     }
   }
 }
