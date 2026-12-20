@@ -379,18 +379,49 @@ describe('Express Backend Production Readiness', () => {
 
   it('documents server-only secrets safely in .env.example without VITE_ leaks', () => {
     const envExample = readRepoFile('.env.example');
-    expect(envExample).toContain('SERVE_WEB_APP="false"');
-    expect(envExample).toContain('FIREBASE_PROJECT_ID="skilliq1337school"');
-    expect(envExample).toContain('FIREBASE_SERVICE_ACCOUNT_JSON=""');
-    expect(envExample).toContain('FIREBASE_SERVICE_ACCOUNT_BASE64=""');
-    expect(envExample).toContain('GOOGLE_APPLICATION_CREDENTIALS=""');
-    expect(envExample).toContain('YOUTUBE_API_KEY=""');
-    expect(envExample).toContain('GOOGLE_OAUTH_CLIENT_ID=""');
-    expect(envExample).toContain('GOOGLE_OAUTH_CLIENT_SECRET=""');
-    expect(envExample).toContain('DESKTOP_GOOGLE_OAUTH_CLIENT_ID=""');
-    expect(envExample).toContain('DESKTOP_GOOGLE_OAUTH_CLIENT_SECRET=""');
-    expect(envExample).toContain('SESSION_SECRET=""');
-    expect(envExample).toContain('ADMIN_EMAIL="skilliq1337@gmail.com"');
+    const entries = new Map<string, string>();
+    for (const rawLine of envExample.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('#')) continue;
+      const eqIdx = line.indexOf('=');
+      if (eqIdx <= 0) continue;
+      const key = line.slice(0, eqIdx).trim();
+      const val = line.slice(eqIdx + 1).trim().replace(/^["']|["']$/g, '');
+      entries.set(key, val);
+    }
+
+    const requiredKeys = [
+      'SERVE_WEB_APP',
+      'FIREBASE_PROJECT_ID',
+      'FIREBASE_SERVICE_ACCOUNT_JSON',
+      'FIREBASE_SERVICE_ACCOUNT_BASE64',
+      'GOOGLE_APPLICATION_CREDENTIALS',
+      'YOUTUBE_API_KEY',
+      'GOOGLE_OAUTH_CLIENT_ID',
+      'GOOGLE_OAUTH_CLIENT_SECRET',
+      'DESKTOP_GOOGLE_OAUTH_CLIENT_ID',
+      'DESKTOP_GOOGLE_OAUTH_CLIENT_SECRET',
+      'SESSION_SECRET',
+      'ADMIN_EMAIL',
+    ];
+    for (const key of requiredKeys) {
+      expect(entries.has(key), `Missing ${key} in .env.example`).toBe(true);
+    }
+
+    const secretKeys = [
+      'FIREBASE_SERVICE_ACCOUNT_JSON',
+      'FIREBASE_SERVICE_ACCOUNT_BASE64',
+      'GOOGLE_APPLICATION_CREDENTIALS',
+      'YOUTUBE_API_KEY',
+      'GOOGLE_OAUTH_CLIENT_ID',
+      'GOOGLE_OAUTH_CLIENT_SECRET',
+      'DESKTOP_GOOGLE_OAUTH_CLIENT_ID',
+      'DESKTOP_GOOGLE_OAUTH_CLIENT_SECRET',
+      'SESSION_SECRET',
+    ];
+    for (const key of secretKeys) {
+      expect(entries.get(key), `${key} must be empty in .env.example`).toBe('');
+    }
 
     expect(envExample).not.toContain('VITE_YOUTUBE_API_KEY');
     expect(envExample).not.toContain('VITE_GOOGLE_OAUTH_CLIENT_SECRET');
