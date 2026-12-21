@@ -1,4 +1,3 @@
-import { jsPDF } from 'jspdf';
 import { CERTIFICATE_LOCALE_STRINGS } from '../shared/certificateLocales.ts';
 import { resolveCertificateType } from '../shared/learning.ts';
 import type { AppLanguage, Certificate } from '../shared/types.ts';
@@ -102,6 +101,7 @@ export async function downloadCertificatePdf(
   certLanguage: AppLanguage = 'en',
   lessonCount?: number
 ): Promise<void> {
+  const { jsPDF } = await import('jspdf');
   const doc = new jsPDF({
     orientation: 'landscape',
     unit: 'mm',

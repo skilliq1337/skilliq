@@ -8,7 +8,6 @@ import {
   Bookmark,
   CheckCircle2,
   Clock,
-  ExternalLink,
   Eye,
   Flag,
   ListVideo,
@@ -21,7 +20,7 @@ import {
   RotateCcw,
   StickyNote,
   ThumbsUp,
-  UserCheck,
+  Users,
 } from 'lucide-react';
 import { useI18n } from '../../i18n/index.tsx';
 import { useAuth } from '../../contexts/AuthContext.tsx';
@@ -48,10 +47,10 @@ import { validateDesktopRuntimeConfig } from '../../lib/runtimeConfig.ts';
 import { YouTubeLearningPlayer } from '../player/YouTubeLearningPlayer.tsx';
 import { SmartNotesPanel } from '../player/SmartNotesPanel.tsx';
 import { ReportIssueModal } from '../player/ReportIssueModal.tsx';
-import { CourseCard } from './CourseCard.tsx';
 import { CategoryFilterSidebar } from './CategoryFilterSidebar.tsx';
 import { PaginationControls } from '../common/PaginationControls.tsx';
 import { ContentLanguageSelector } from '../common/ContentLanguageSelector.tsx';
+import { usePublicYouTubeStats } from '../../hooks/usePublicYouTubeStats.ts';
 import type {
   AppLanguage,
   AppRoute,
@@ -121,6 +120,46 @@ export function CourseDetailsView({
       .then(setLessons)
       .catch(() => setLessons([]));
   }, [courseId, ensureCourseLessons]);
+
+  // Automatic background playlist sync when opening a course (server enforces 5-min cooldown)
+  useEffect(() => {
+    if (!courseId || !course || course.isFixture || !course.playlistId) return;
+    let cancelled = false;
+    void apiRequestJson<{
+      updated?: boolean;
+      addedCount?: number;
+      updatedCount?: number;
+      removedCount?: number;
+    }>(`/api/youtube/sync-course/${encodeURIComponent(courseId)}`, { method: 'POST' })
+      .then((res) => {
+        if (cancelled || !res?.updated) return;
+        if (
+          (res.addedCount || 0) > 0 ||
+          (res.updatedCount || 0) > 0 ||
+          (res.removedCount || 0) > 0
+        ) {
+          void ensureCourseLessons(courseId, { force: true })
+            .then((fresh) => {
+              if (!cancelled) setLessons(fresh);
+            })
+            .catch(() => {});
+        }
+      })
+      .catch(() => {
+        // Non-blocking: falls back to current Firestore syllabus
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [courseId, course?.id, course?.isFixture, course?.playlistId, ensureCourseLessons]);
+
+  const detailStats = usePublicYouTubeStats({
+    playlistIds: course && !course.isFixture && course.playlistId ? [course.playlistId] : [],
+    channelIds: course && !course.isFixture && course.channelId ? [course.channelId] : [],
+    enabled: Boolean(course && !course.isFixture),
+  });
+  const liveCreator =
+    (course?.channelId ? detailStats.channels?.[course.channelId] : undefined) || creator;
 
   const progressMap = useMemo(() => {
     const map: Record<string, (typeof lessonProgress)[number]> = {};
@@ -199,7 +238,7 @@ export function CourseDetailsView({
               <span className="uppercase font-mono">{course.language}</span>
               <span aria-hidden="true">·</span>
               <span className="font-mono tabular-nums">
-                {lessons.length || course.lessonCount}{' '}
+                {lessons.length || detailStats.playlists[course.playlistId]?.lessonCount || course.lessonCount}{' '}
                 {isProject ? t.projects.practiceVideosLabel : t.common.lessons}
               </span>
             </div>
@@ -207,6 +246,36 @@ export function CourseDetailsView({
             <h1 className="font-display text-xl sm:text-3xl font-bold text-slate-900 dark:text-slate-100 break-words">
               {course.title}
             </h1>
+
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs font-mono tabular-nums text-slate-600 dark:text-slate-300">
+              <span className="inline-flex items-center gap-1.5" title={t.learning.views}>
+                <Eye className="w-4 h-4 text-slate-400 shrink-0" />
+                <span>
+                  {formatCompactMetric(
+                    detailStats.playlists[course.playlistId]?.viewCount ?? course.viewCount
+                  )}{' '}
+                  {t.learning.views}
+                </span>
+              </span>
+              <span className="inline-flex items-center gap-1.5" title={t.learning.likes}>
+                <ThumbsUp className="w-4 h-4 text-slate-400 shrink-0" />
+                <span>
+                  {formatCompactMetric(
+                    detailStats.playlists[course.playlistId]?.likeCount ?? course.likeCount
+                  )}{' '}
+                  {t.learning.likes}
+                </span>
+              </span>
+              <span className="inline-flex items-center gap-1.5" title={t.learning.comments}>
+                <MessageSquare className="w-4 h-4 text-slate-400 shrink-0" />
+                <span>
+                  {formatCompactMetric(
+                    detailStats.playlists[course.playlistId]?.commentCount ?? course.commentCount
+                  )}{' '}
+                  {t.learning.comments}
+                </span>
+              </span>
+            </div>
 
             <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-line">
               {course.description}
@@ -300,22 +369,22 @@ export function CourseDetailsView({
             <div className="flex items-center gap-3">
               <div className="w-12 h-12 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden shrink-0">
                 <img
-                  src={creator?.thumbnailUrl || course.thumbnailUrl}
-                  alt={course.channelName}
+                  src={liveCreator?.thumbnailUrl || course.thumbnailUrl}
+                  alt={liveCreator?.channelName || course.channelName}
                   referrerPolicy="no-referrer"
                   className="w-full h-full object-cover"
                 />
               </div>
               <div className="min-w-0">
                 <h3 className="font-display font-bold text-sm text-slate-900 dark:text-slate-100 flex items-center gap-1.5 truncate">
-                  <span className="truncate">{creator?.channelName || course.channelName}</span>
+                  <span className="truncate">{liveCreator?.channelName || course.channelName}</span>
                   <BadgeCheck className="w-4 h-4 text-blue-500 shrink-0" aria-label={t.learning.verifiedCreator} />
                 </h3>
                 <p className="text-xs text-slate-500 font-mono tabular-nums">
-                  {creator
-                    ? creator.subscriberCountHidden || creator.subscriberCount === null
+                  {liveCreator
+                    ? liveCreator.subscriberCountHidden || liveCreator.subscriberCount === null
                       ? t.common.hiddenByCreator
-                      : `${formatCompactMetric(creator.subscriberCount)} ${t.learning.subscribersLabel}`
+                      : `${formatCompactMetric(liveCreator.subscriberCount)} ${t.learning.subscribersLabel}`
                     : t.learning.originalCreator}
                 </p>
               </div>
@@ -438,6 +507,37 @@ export function LearningPlayerView({
       active = false;
     };
   }, [courseId, ensureCourseLessons, selectedLessonId]);
+
+  useEffect(() => {
+    if (!courseId) return;
+    let cancelled = false;
+    void apiRequestJson<{
+      updated?: boolean;
+      addedCount?: number;
+      updatedCount?: number;
+      removedCount?: number;
+    }>(`/api/youtube/sync-course/${encodeURIComponent(courseId)}`, { method: 'POST' })
+      .then((res) => {
+        if (cancelled || !res?.updated) return;
+        if (
+          (res.addedCount || 0) > 0 ||
+          (res.updatedCount || 0) > 0 ||
+          (res.removedCount || 0) > 0
+        ) {
+          void ensureCourseLessons(courseId, { force: true })
+            .then((fresh) => {
+              if (!cancelled) setLessons(fresh);
+            })
+            .catch(() => {});
+        }
+      })
+      .catch(() => {
+        // Non-blocking
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [courseId, ensureCourseLessons]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1178,140 +1278,47 @@ export function LearningPlayerView({
 }
 
 interface MasterclassesViewProps {
+  onOpenMasterclass: (masterclassId: string) => void;
   onOpenCreator: (channelId: string) => void;
-  onRequireLogin?: () => void;
-  initialMasterclassId?: string | null;
-  onClearInitialMasterclass?: () => void;
   initialCategoryFilter?: { categoryId: string; nonce: number } | null;
 }
 
 const MASTERCLASSES_PAGE_SIZE = 12;
 
 export function MasterclassesView({
+  onOpenMasterclass,
   onOpenCreator,
-  onRequireLogin,
-  initialMasterclassId,
-  onClearInitialMasterclass,
   initialCategoryFilter,
 }: MasterclassesViewProps) {
   const { t } = useI18n();
-  const { firebaseUser, profile, contentLanguages, setContentLanguages } = useAuth();
+  const { firebaseUser, contentLanguages, setContentLanguages } = useAuth();
   const {
     masterclasses,
     categories,
     creators,
     bookmarks,
     toggleBookmark,
-    recordMasterclassStudyTick,
     isLoadingCatalog,
   } = usePlatform();
-  const [activeMasterclass, setActiveMasterclass] = useState<Masterclass | null>(null);
-  const [mcDetails, setMcDetails] = useState<YouTubeVideoDetailsResponse | null>(null);
-  const [mcFocusMode, setMcFocusMode] = useState(false);
-  const [mcReportOpen, setMcReportOpen] = useState(false);
+
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [selectedLanguage, setSelectedLanguage] = useState<'all' | AppLanguage>('all');
   const [sortBy, setSortBy] = useState<'recent' | 'popular' | 'duration'>('recent');
   const [currentPage, setCurrentPage] = useState(1);
+  const [failedAvatarIds, setFailedAvatarIds] = useState<Record<string, boolean>>({});
   const gridTopRef = useRef<HTMLDivElement | null>(null);
-  const lastMcWatchedRef = useRef<{ id: string; seconds: number }>({ id: '', seconds: 0 });
-  const enteredMcFullscreenRef = useRef(false);
-  const mcFullscreenActiveRef = useRef(false);
 
-  const setMcFocusState = (next: boolean) => {
-    setMcFocusMode(next);
-    if (next) {
-      if (!document.fullscreenElement) {
-        enteredMcFullscreenRef.current = true;
-        mcFullscreenActiveRef.current = false;
-      }
-      void enterDesktopFullscreen();
-    } else if (enteredMcFullscreenRef.current) {
-      enteredMcFullscreenRef.current = false;
-      mcFullscreenActiveRef.current = false;
-      void exitDesktopFullscreen();
-    }
-  };
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && mcFocusMode) {
-        setMcFocusState(false);
-      }
-    };
-    const onFullscreenChange = () => {
-      if (document.fullscreenElement) {
-        if (enteredMcFullscreenRef.current) {
-          mcFullscreenActiveRef.current = true;
-        }
-      } else if (
-        mcFocusMode &&
-        enteredMcFullscreenRef.current &&
-        mcFullscreenActiveRef.current
-      ) {
-        enteredMcFullscreenRef.current = false;
-        mcFullscreenActiveRef.current = false;
-        setMcFocusMode(false);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    document.addEventListener('fullscreenchange', onFullscreenChange);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      document.removeEventListener('fullscreenchange', onFullscreenChange);
-    };
-  }, [mcFocusMode]);
-
-  useEffect(() => {
-    return () => {
-      if (enteredMcFullscreenRef.current) {
-        enteredMcFullscreenRef.current = false;
-        mcFullscreenActiveRef.current = false;
-        void exitDesktopFullscreen();
-      }
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!initialMasterclassId) return;
-    const found = masterclasses.find(
-      (m) => m.id === initialMasterclassId && m.status === 'published'
-    );
-    if (found) {
-      setActiveMasterclass(found);
-      lastMcWatchedRef.current = { id: found.id, seconds: 0 };
-      onClearInitialMasterclass?.();
-    }
-  }, [initialMasterclassId, masterclasses, onClearInitialMasterclass]);
-
-  useEffect(() => {
-    if (!activeMasterclass?.videoId) {
-      setMcDetails(null);
-      return;
-    }
-    let active = true;
-    void apiRequestJson<YouTubeVideoDetailsResponse>(
-      `/api/youtube/video-details/${encodeURIComponent(activeMasterclass.videoId)}`
-    )
-      .then((data) => {
-        if (active && data) setMcDetails(data);
-      })
-      .catch(() => {
-        // fallback cleanly
-      });
-    return () => {
-      active = false;
-    };
-  }, [activeMasterclass?.videoId]);
+  const creatorById = useMemo(
+    () => new Map(creators.map((c) => [c.channelId, c])),
+    [creators]
+  );
 
   const activeContentLangs = contentLanguages;
 
   useEffect(() => {
-    if (initialCategoryFilter) {
-      setSelectedCategory(initialCategoryFilter.categoryId || 'all');
-    }
-  }, [initialCategoryFilter?.nonce]);
+    setSelectedCategory(initialCategoryFilter?.categoryId || 'all');
+  }, [initialCategoryFilter?.categoryId, initialCategoryFilter?.nonce]);
 
   useEffect(() => {
     if (
@@ -1413,6 +1420,19 @@ export function MasterclassesView({
     setCurrentPage(1);
   }, [searchQuery, selectedCategory, selectedLanguage, sortBy]);
 
+  // Safety guard: never stay trapped on an empty stale category filter
+  useEffect(() => {
+    if (
+      !isLoadingCatalog &&
+      selectedCategory !== 'all' &&
+      published.length > 0 &&
+      categoryOptions.length > 0 &&
+      !categoryOptions.some((o) => o.id === selectedCategory)
+    ) {
+      setSelectedCategory('all');
+    }
+  }, [isLoadingCatalog, selectedCategory, published.length, categoryOptions]);
+
   const totalPages = Math.max(1, Math.ceil(filtered.length / MASTERCLASSES_PAGE_SIZE));
   const safePage = Math.min(Math.max(1, currentPage), totalPages);
   const paginatedMasterclasses = useMemo(
@@ -1423,6 +1443,20 @@ export function MasterclassesView({
       ),
     [filtered, safePage]
   );
+
+  const visibleVideoIds = useMemo(
+    () => paginatedMasterclasses.filter((m) => !m.isFixture && m.videoId).map((m) => m.videoId),
+    [paginatedMasterclasses]
+  );
+  const visibleChannelIds = useMemo(
+    () => paginatedMasterclasses.filter((m) => !m.isFixture && m.channelId).map((m) => m.channelId),
+    [paginatedMasterclasses]
+  );
+  const publicStats = usePublicYouTubeStats({
+    videoIds: visibleVideoIds,
+    channelIds: visibleChannelIds,
+    enabled: visibleVideoIds.length > 0 || visibleChannelIds.length > 0,
+  });
 
   const handlePageChange = (nextPage: number) => {
     setCurrentPage(nextPage);
@@ -1436,18 +1470,6 @@ export function MasterclassesView({
     setSortBy('recent');
     setCurrentPage(1);
   };
-
-  const handleOpenMasterclass = (mc: Masterclass) => {
-    if (!firebaseUser) {
-      onRequireLogin?.();
-      return;
-    }
-    setActiveMasterclass(mc);
-  };
-
-  const activeMcCreator = activeMasterclass
-    ? mcDetails?.channel || creators.find((c) => c.channelId === activeMasterclass.channelId) || null
-    : null;
 
   const activeBreadcrumb = useMemo(
     () => (selectedCategory !== 'all' ? getCategoryBreadcrumb(categories, selectedCategory) : []),
@@ -1469,7 +1491,7 @@ export function MasterclassesView({
               <button
                 type="button"
                 onClick={() => setSelectedCategory('all')}
-                className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
+                className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer"
               >
                 {t.common.all}
               </button>
@@ -1481,7 +1503,7 @@ export function MasterclassesView({
                     <button
                       type="button"
                       onClick={() => setSelectedCategory(crumb.id)}
-                      className={`transition-colors ${
+                      className={`transition-colors cursor-pointer ${
                         isLast
                           ? 'font-semibold text-blue-600 dark:text-blue-400'
                           : 'hover:text-blue-600 dark:hover:text-blue-400'
@@ -1494,9 +1516,6 @@ export function MasterclassesView({
               })}
             </nav>
           )}
-          <p className="text-sm text-slate-600 dark:text-slate-400">
-            {t.learning.masterclassNoCertNote}
-          </p>
         </div>
         <span className="font-mono tabular-nums text-xs text-slate-500 dark:text-slate-400">
           {filtered.length} / {published.length} {t.learning.matchingResults}
@@ -1504,193 +1523,6 @@ export function MasterclassesView({
       </div>
 
       <ContentLanguageSelector variant="compact" />
-
-      {activeMasterclass && (
-        <div
-          className={
-            mcFocusMode
-              ? 'fixed inset-0 z-50 overflow-y-auto bg-slate-50 dark:bg-[#0B1120] px-3.5 sm:px-6 lg:px-10 py-4 sm:py-6'
-              : ''
-          }
-        >
-        <div
-          className={`bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4 ${
-            mcFocusMode ? 'max-w-7xl mx-auto' : ''
-          }`}
-        >
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="font-display text-base sm:text-lg font-bold min-w-0 break-words">
-              {activeMasterclass.title}
-            </h2>
-            <div className="flex flex-wrap items-center gap-2">
-              {firebaseUser && (
-                <button
-                  type="button"
-                  onClick={() => void toggleBookmark('masterclass', activeMasterclass.id)}
-                  className="h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium inline-flex items-center gap-1.5 hover:text-blue-600"
-                >
-                  <Bookmark
-                    className={`w-3.5 h-3.5 ${
-                      bookmarks.some(
-                        (b) => b.itemType === 'masterclass' && b.itemId === activeMasterclass.id
-                      )
-                        ? 'fill-blue-600 text-blue-600'
-                        : ''
-                    }`}
-                  />
-                  <span>{t.nav.bookmarks}</span>
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setMcFocusState(!mcFocusMode)}
-                className={`h-8 px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors ${
-                  mcFocusMode
-                    ? 'border-blue-600 bg-blue-600 text-white'
-                    : 'border-slate-200 dark:border-slate-700'
-                }`}
-              >
-                {mcFocusMode ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-                <span>{mcFocusMode ? t.learning.exitFocusMode : t.learning.focusMode}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setMcReportOpen(true)}
-                className="h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium inline-flex items-center gap-1.5 hover:text-amber-600"
-              >
-                <Flag className="w-3.5 h-3.5" />
-                <span>{t.learning.reportIssue}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  if (mcFocusMode) {
-                    setMcFocusState(false);
-                  }
-                  setActiveMasterclass(null);
-                }}
-                className="h-8 px-3 rounded-lg text-xs font-medium text-slate-500 hover:text-slate-900 dark:hover:text-white"
-              >
-                {t.common.close}
-              </button>
-            </div>
-          </div>
-
-          {!validateDesktopRuntimeConfig().readyForLearningSession ? (
-            <div className="aspect-video w-full rounded-2xl border border-red-200 dark:border-red-900/70 bg-slate-950 text-white flex flex-col items-center justify-center p-8 text-center space-y-3">
-              <AlertCircle className="w-10 h-10 text-red-400" />
-              <h2 className="font-display text-lg font-semibold">Desktop Configuration Error</h2>
-              <p className="text-sm text-slate-300 max-w-lg">
-                {validateDesktopRuntimeConfig().blockingError}
-              </p>
-            </div>
-          ) : (
-            <YouTubeLearningPlayer
-              key={activeMasterclass.id}
-              videoId={activeMasterclass.videoId}
-            durationSeconds={activeMasterclass.durationSeconds}
-            initialPositionSeconds={0}
-            requiredWatchPercent={100}
-            isCompleted={false}
-            allowCompletion={false}
-            isFocusMode={mcFocusMode}
-            onToggleFocusMode={() => setMcFocusState(!mcFocusMode)}
-            onReportIssue={() => setMcReportOpen(true)}
-            onProgressTick={(_pos, watchedSeconds) => {
-              const prev =
-                lastMcWatchedRef.current.id === activeMasterclass.id
-                  ? lastMcWatchedRef.current.seconds
-                  : 0;
-              const delta = Math.max(0, Math.floor(watchedSeconds) - prev);
-              if (delta > 0) {
-                lastMcWatchedRef.current = {
-                  id: activeMasterclass.id,
-                  seconds: Math.floor(watchedSeconds),
-                };
-                recordMasterclassStudyTick(activeMasterclass, delta);
-              }
-            }}
-          />
-          )}
-
-          <div className="flex flex-wrap items-center justify-between gap-4 pt-2">
-            <button
-              type="button"
-              onClick={() => onOpenCreator(activeMasterclass.channelId)}
-              className="flex items-center gap-3 text-start group"
-            >
-              <img
-                src={activeMcCreator?.thumbnailUrl || activeMasterclass.thumbnailUrl}
-                alt={activeMcCreator?.channelName || activeMasterclass.channelName}
-                referrerPolicy="no-referrer"
-                className="w-10 h-10 rounded-full object-cover bg-slate-100 dark:bg-slate-800"
-              />
-              <div>
-                <div className="flex items-center gap-1.5">
-                  <span className="font-display font-bold text-sm group-hover:text-blue-600">
-                    {activeMcCreator?.channelName || activeMasterclass.channelName}
-                  </span>
-                  <BadgeCheck className="w-4 h-4 text-blue-500" />
-                </div>
-                <p className="text-xs font-mono tabular-nums text-slate-500">
-                  {activeMcCreator
-                    ? activeMcCreator.subscriberCountHidden || activeMcCreator.subscriberCount === null
-                      ? t.common.hiddenByCreator
-                      : `${formatCompactMetric(activeMcCreator.subscriberCount)} ${t.learning.subscribersLabel}`
-                    : t.learning.originalCreator}
-                </p>
-              </div>
-            </button>
-
-            <div className="flex flex-wrap items-center gap-4 text-xs font-mono tabular-nums text-slate-600 dark:text-slate-300">
-              <span className="inline-flex items-center gap-1.5">
-                <Eye className="w-3.5 h-3.5 text-slate-400" />
-                <span>
-                  {formatCompactMetric(mcDetails?.stats.viewCount ?? activeMasterclass.viewCount)}{' '}
-                  {t.learning.views}
-                </span>
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <ThumbsUp className="w-3.5 h-3.5 text-slate-400" />
-                <span>
-                  {formatCompactMetric(mcDetails?.stats.likeCount ?? activeMasterclass.likeCount)}{' '}
-                  {t.learning.likes}
-                </span>
-              </span>
-              <button
-                type="button"
-                onClick={() =>
-                  void openSafeExternalUrl(
-                    `https://www.youtube.com/channel/${encodeURIComponent(
-                      activeMasterclass.channelId
-                    )}?sub_confirmation=1`
-                  )
-                }
-                className="h-9 px-3.5 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-950 font-sans text-xs font-semibold inline-flex items-center gap-2"
-              >
-                <YouTubePlayIcon className="w-4 h-4" />
-                <span>{t.learning.subscribeOnYouTube}</span>
-              </button>
-            </div>
-          </div>
-
-          <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-            {activeMasterclass.description}
-          </p>
-
-          <ReportIssueModal
-            open={mcReportOpen}
-            onClose={() => setMcReportOpen(false)}
-            itemType="masterclass"
-            courseTitle={activeMasterclass.title}
-            lessonTitle={activeMasterclass.title}
-            videoId={activeMasterclass.videoId}
-            channelId={activeMasterclass.channelId}
-            channelName={activeMcCreator?.channelName || activeMasterclass.channelName}
-          />
-        </div>
-        </div>
-      )}
 
       <div className="flex flex-col lg:flex-row gap-6 lg:gap-8 items-start">
         <CategoryFilterSidebar
@@ -1722,7 +1554,7 @@ export function MasterclassesView({
               {[1, 2, 3, 4].map((n) => (
                 <div
                   key={n}
-                  className="h-72 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 animate-pulse"
+                  className="h-72 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 animate-pulse"
                 />
               ))}
             </div>
@@ -1734,7 +1566,7 @@ export function MasterclassesView({
                   <button
                     type="button"
                     onClick={() => void setContentLanguages([])}
-                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline"
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
                   >
                     <span>{t.settingsExt.contentLanguageReset}</span>
                   </button>
@@ -1743,7 +1575,7 @@ export function MasterclassesView({
                   <button
                     type="button"
                     onClick={resetFilters}
-                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline"
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
                     <span>{t.learning.clearFilters}</span>
@@ -1758,73 +1590,162 @@ export function MasterclassesView({
                   const isBookmarked = bookmarks.some(
                     (b) => b.itemType === 'masterclass' && b.itemId === mc.id
                   );
+                  const creator =
+                    publicStats.channels?.[mc.channelId] || creatorById.get(mc.channelId);
+                  const stats = publicStats.videos[mc.videoId];
+                  const views = stats?.viewCount ?? mc.viewCount;
+                  const likes = stats?.likeCount ?? mc.likeCount;
+                  const comments = stats?.commentCount ?? mc.commentCount;
+                  const subscriberLabel = creator
+                    ? creator.subscriberCountHidden || creator.subscriberCount === null
+                      ? null
+                      : formatCompactMetric(creator.subscriberCount)
+                    : null;
+                  const avatarBroken =
+                    failedAvatarIds[`creator:${mc.channelId}`] || !creator?.thumbnailUrl;
+
                   return (
                     <article
                       key={mc.id}
-                      className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden flex flex-col"
+                      className="group bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden flex flex-col transition-all duration-200 hover:border-slate-300 dark:hover:border-slate-700 hover:shadow-sm"
                     >
-                      <div className="relative aspect-video bg-slate-100 dark:bg-slate-800 overflow-hidden group">
+                      <div className="relative aspect-video bg-slate-100 dark:bg-slate-800 overflow-hidden">
                         <button
                           type="button"
-                          onClick={() => handleOpenMasterclass(mc)}
+                          onClick={() => onOpenMasterclass(mc.id)}
                           aria-label={mc.title}
                           className="block w-full h-full cursor-pointer text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
                         >
                           <img
                             src={resolveAssetUrl(
                               mc.thumbnailUrl ||
-                              '/src/assets/images/masterclass_cover_architecture_1796138655318.jpg'
+                                '/src/assets/images/masterclass_cover_architecture_1796138655318.jpg'
                             )}
                             alt={mc.title}
                             referrerPolicy="no-referrer"
                             className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
                           />
                         </button>
+
+                        <div className="pointer-events-none absolute bottom-2 end-2 px-2 py-0.5 rounded-md bg-slate-950/75 text-white text-[11px] font-mono tabular-nums inline-flex items-center gap-1 backdrop-blur-xs">
+                          <Clock className="w-3 h-3 opacity-80" />
+                          <span>{formatDuration(mc.durationSeconds)}</span>
+                        </div>
+
                         {firebaseUser && (
                           <button
                             type="button"
                             onClick={() => void toggleBookmark('masterclass', mc.id)}
                             aria-label={t.nav.bookmarks}
-                            className="absolute top-2.5 end-2.5 w-8 h-8 rounded-lg bg-white/90 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-700 flex items-center justify-center"
+                            className="absolute top-2.5 end-2.5 w-8 h-8 rounded-lg bg-white/90 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:text-blue-600 transition-colors cursor-pointer"
                           >
-                            <Bookmark className={`w-4 h-4 ${isBookmarked ? 'fill-blue-600 text-blue-600' : ''}`} />
+                            <Bookmark
+                              className={`w-4 h-4 ${isBookmarked ? 'fill-blue-600 text-blue-600' : ''}`}
+                            />
                           </button>
                         )}
                       </div>
+
                       <div className="p-4 flex-1 flex flex-col justify-between gap-3">
-                        <div className="space-y-1.5">
-                          <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
-                            <span>{mc.categoryName}</span>
+                        <div className="space-y-2">
+                          <div className="flex items-center flex-wrap gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                            <span className="truncate max-w-[160px]">{mc.categoryName}</span>
                             <span aria-hidden="true">·</span>
-                            <span className="font-mono tabular-nums">
-                              {formatDuration(mc.durationSeconds)}
+                            <span className="uppercase font-mono">{mc.language}</span>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => onOpenMasterclass(mc.id)}
+                            className="text-start block w-full cursor-pointer"
+                          >
+                            <h3 className="font-display text-[15px] font-semibold text-slate-900 dark:text-slate-100 leading-snug group-hover:text-blue-600 dark:group-hover:text-blue-400 line-clamp-2 transition-colors">
+                              {mc.title}
+                            </h3>
+                          </button>
+
+                          {/* Creator row with avatar, verified badge & real subscriber count */}
+                          <div className="flex items-center gap-2 min-w-0">
+                            <button
+                              type="button"
+                              onClick={() => onOpenCreator(mc.channelId)}
+                              className="flex items-center gap-2 min-w-0 text-start group/creator cursor-pointer"
+                            >
+                              <span className="w-6 h-6 rounded-full overflow-hidden bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-center text-[10px] font-bold text-slate-600 dark:text-slate-300 shrink-0">
+                                {!avatarBroken ? (
+                                  <img
+                                    src={resolveAssetUrl(creator!.thumbnailUrl)}
+                                    alt={mc.channelName}
+                                    referrerPolicy="no-referrer"
+                                    onError={() =>
+                                      setFailedAvatarIds((prev) => ({
+                                        ...prev,
+                                        [`creator:${mc.channelId}`]: true,
+                                      }))
+                                    }
+                                    className="w-full h-full object-cover"
+                                  />
+                                ) : (
+                                  mc.channelName.charAt(0).toUpperCase()
+                                )}
+                              </span>
+                              <span className="text-xs font-medium text-slate-700 dark:text-slate-300 group-hover/creator:text-blue-600 dark:group-hover/creator:text-blue-400 truncate">
+                                {mc.channelName}
+                              </span>
+                              <BadgeCheck className="w-3.5 h-3.5 text-blue-500 shrink-0" />
+                            </button>
+
+                            {subscriberLabel && (
+                              <span
+                                className="ms-auto inline-flex items-center gap-1 text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 shrink-0"
+                                title={t.learning.subscribersLabel}
+                              >
+                                <Users className="w-3 h-3 text-slate-400 shrink-0" />
+                                <span>{subscriberLabel}</span>
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Engagement Metrics Row + Watch CTA */}
+                        <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800/80 space-y-2.5">
+                          <div className="grid grid-cols-3 gap-1.5 text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                            <span
+                              className="inline-flex items-center gap-1 truncate"
+                              title={t.learning.views}
+                            >
+                              <Eye className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                              <span>{formatCompactMetric(views)}</span>
+                            </span>
+                            <span
+                              className="inline-flex items-center gap-1 truncate"
+                              title={t.learning.likes}
+                            >
+                              <ThumbsUp className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                              <span>{formatCompactMetric(likes)}</span>
+                            </span>
+                            <span
+                              className="inline-flex items-center gap-1 truncate"
+                              title={t.learning.comments}
+                            >
+                              <MessageSquare className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                              <span>{formatCompactMetric(comments)}</span>
                             </span>
                           </div>
+
                           <button
                             type="button"
-                            onClick={() => handleOpenMasterclass(mc)}
-                            className="text-start font-display text-base font-semibold hover:text-blue-600 dark:hover:text-blue-400 line-clamp-2"
+                            onClick={() => onOpenMasterclass(mc.id)}
+                            className="w-full h-9 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                           >
-                            {mc.title}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onOpenCreator(mc.channelId)}
-                            className="text-xs text-slate-500 hover:text-blue-600 inline-flex items-center gap-1"
-                          >
-                            <span>{mc.channelName}</span>
-                            <BadgeCheck className="w-3.5 h-3.5 text-blue-500" />
-                          </button>
-                        </div>
-                        <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500">
-                          <span>{t.learning.masterclassNoCertNote.split('.')[0]}</span>
-                          <button
-                            type="button"
-                            onClick={() => handleOpenMasterclass(mc)}
-                            className="font-medium text-blue-600 dark:text-blue-400 hover:underline inline-flex items-center gap-1 shrink-0"
-                          >
-                            {firebaseUser ? <Play className="w-3 h-3" /> : <Lock className="w-3 h-3" />}
-                            <span>{firebaseUser ? t.learning.startCourse : t.learning.signInToLearn}</span>
+                            {firebaseUser ? (
+                              <Play className="w-3.5 h-3.5" />
+                            ) : (
+                              <Lock className="w-3.5 h-3.5" />
+                            )}
+                            <span>
+                              {firebaseUser ? t.learning.startCourse : t.learning.signInToLearn}
+                            </span>
                           </button>
                         </div>
                       </div>
@@ -1843,163 +1764,6 @@ export function MasterclassesView({
           )}
         </div>
       </div>
-    </div>
-  );
-}
-
-interface CreatorProfileViewProps {
-  channelId: string;
-  onBack: () => void;
-  onOpenCourse: (courseId: string) => void;
-}
-
-export function CreatorProfileView({
-  channelId,
-  onBack,
-  onOpenCourse,
-}: CreatorProfileViewProps) {
-  const { t } = useI18n();
-  const { creators, courses, masterclasses } = usePlatform();
-
-  const creator = creators.find((c) => c.channelId === channelId);
-  const creatorCourses = courses.filter(
-    (c) => c.channelId === channelId && c.status === 'published'
-  );
-  const creatorMasterclasses = masterclasses.filter(
-    (m) => m.channelId === channelId && m.status === 'published'
-  );
-
-  return (
-    <div className="space-y-8">
-      <button
-        type="button"
-        onClick={onBack}
-        className="inline-flex items-center gap-2 text-sm font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900"
-      >
-        <ArrowLeft className="w-4 h-4 rtl:rotate-180" />
-        <span>{t.common.back}</span>
-      </button>
-
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 sm:gap-6">
-        <div className="flex items-start gap-3.5 sm:gap-4 min-w-0">
-          <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden shrink-0">
-            <img
-              src={resolveAssetUrl(creator?.thumbnailUrl || '/src/assets/images/course_cover_systems_1796138655640.jpg')}
-              alt={creator?.channelName || channelId}
-              referrerPolicy="no-referrer"
-              className="w-full h-full object-cover"
-            />
-          </div>
-          <div className="space-y-1.5 min-w-0">
-            <div className="flex items-center gap-2 text-xs text-slate-500">
-              <UserCheck className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-              <span>{t.learning.originalCreator}</span>
-            </div>
-            <h1 className="font-display text-xl sm:text-2xl font-bold flex items-center gap-2 flex-wrap">
-              <span className="break-words">{creator?.channelName || creatorCourses[0]?.channelName || channelId}</span>
-              <BadgeCheck className="w-5 h-5 text-blue-500 shrink-0" />
-            </h1>
-            <p className="text-xs font-mono tabular-nums text-slate-500 break-all">
-              Channel ID: {channelId} ·{' '}
-              {creator
-                ? creator.subscriberCountHidden || creator.subscriberCount === null
-                  ? t.common.hiddenByCreator
-                  : `${formatCompactMetric(creator.subscriberCount)} ${t.learning.subscribersLabel}`
-                : t.common.unavailable}
-            </p>
-            {creator?.description && (
-              <p className="text-sm text-slate-600 dark:text-slate-300 max-w-2xl pt-1">
-                {creator.description}
-              </p>
-            )}
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() =>
-              void openSafeExternalUrl(
-                `https://www.youtube.com/channel/${encodeURIComponent(channelId)}?sub_confirmation=1`
-              )
-            }
-            className="h-10 px-4 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-950 text-xs font-semibold inline-flex items-center gap-2 shrink-0"
-          >
-            <YouTubePlayIcon className="w-4 h-4" />
-            <span>{t.learning.subscribeOnYouTube}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() =>
-              void openSafeExternalUrl(
-                creator?.channelUrl || `https://www.youtube.com/channel/${encodeURIComponent(channelId)}`
-              )
-            }
-            className="h-10 px-4 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium inline-flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 shrink-0"
-          >
-            <span>{t.common.openInYouTube}</span>
-            <ExternalLink className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      </div>
-
-      {(() => {
-        const creatorRegularCourses = creatorCourses.filter((c) => !isProjectCourse(c));
-        const creatorProjectCourses = creatorCourses.filter((c) => isProjectCourse(c));
-        return (
-          <>
-            {creatorRegularCourses.length > 0 && (
-              <section className="space-y-4">
-                <h2 className="font-display text-lg font-bold">
-                  {t.nav.explore} ({creatorRegularCourses.length})
-                </h2>
-                <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
-                  {creatorRegularCourses.map((c) => (
-                    <CourseCard key={c.id} course={c} onOpenCourse={onOpenCourse} />
-                  ))}
-                </div>
-              </section>
-            )}
-
-            {creatorProjectCourses.length > 0 && (
-              <section className="space-y-4">
-                <h2 className="font-display text-lg font-bold">
-                  {t.nav.projects} ({creatorProjectCourses.length})
-                </h2>
-                <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
-                  {creatorProjectCourses.map((c) => (
-                    <CourseCard key={c.id} course={c} onOpenCourse={onOpenCourse} />
-                  ))}
-                </div>
-              </section>
-            )}
-          </>
-        );
-      })()}
-
-      {creatorMasterclasses.length > 0 && (
-        <section className="space-y-4">
-          <h2 className="font-display text-lg font-bold">
-            {t.nav.masterclasses} ({creatorMasterclasses.length})
-          </h2>
-          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {creatorMasterclasses.map((mc) => (
-              <div
-                key={mc.id}
-                className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-1.5"
-              >
-                <p className="text-xs text-slate-500">{mc.categoryName}</p>
-                <h3 className="font-display font-semibold text-sm">{mc.title}</h3>
-                <p className="text-xs font-mono tabular-nums text-slate-500">
-                  <Clock className="w-3 h-3 inline me-1" />
-                  {formatDuration(mc.durationSeconds)}
-                </p>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
     </div>
   );
 }

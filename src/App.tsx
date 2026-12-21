@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { AnimatePresence } from 'motion/react';
 import { CheckCircle2, RefreshCw, WifiOff } from 'lucide-react';
 import { I18nProvider, useI18n } from './i18n/index.tsx';
@@ -18,44 +18,133 @@ import { Sidebar } from './components/layout/Sidebar.tsx';
 import { WorkspaceHeader } from './components/layout/WorkspaceHeader.tsx';
 import { MobileBottomNav } from './components/layout/MobileBottomNav.tsx';
 import { AuthViews } from './components/auth/AuthViews.tsx';
-import { DashboardView } from './components/student/DashboardView.tsx';
-import { ExploreView } from './components/student/ExploreView.tsx';
-import { ProjectsView } from './components/student/ProjectsView.tsx';
-import {
-  CourseDetailsView,
-  CreatorProfileView,
-  LearningPlayerView,
-  MasterclassesView,
-} from './components/student/CourseLearningViews.tsx';
-import { StudentPersonalViews } from './components/student/CertificatesAndProfileViews.tsx';
-import { CommunityView, SupportTicketsView } from './components/student/CommunityAndSupportViews.tsx';
-import { AdminDashboardView } from './components/admin/AdminDashboardView.tsx';
-import { SearchCommandModal } from './components/common/SearchCommandModal.tsx';
 import {
   AppBootLoader,
   DesktopReloadOverlay,
-  MIN_RELOAD_DISPLAY_MS,
   triggerDesktopReload,
   wasRecentlyReloaded,
 } from './components/common/AppBootLoader.tsx';
-import { AboutPage } from './components/public/AboutPage.tsx';
-import { CreatorProgramPage } from './components/public/CreatorProgramPage.tsx';
-import { CopyrightPage } from './components/public/CopyrightPage.tsx';
-import { SupportHelpDeskPage } from './components/public/SupportHelpDeskPage.tsx';
-import { ContactPage, type ContactTopic } from './components/public/ContactPage.tsx';
-import { DesktopLandingPage } from './components/desktop/DesktopLandingPage.tsx';
-import { DesktopWelcomeOnboarding } from './components/desktop/DesktopWelcomeOnboarding.tsx';
 import { SiteFooter } from './components/layout/SiteFooter.tsx';
-import { UpdateWhatsNewSystem } from './components/common/UpdateWhatsNewSystem.tsx';
+import { SlowCustomCursor } from './components/common/SlowCustomCursor.tsx';
+import type { ContactTopic } from './components/public/ContactPage.tsx';
 import { isElectronEnvironment, isNativeAppEnvironment } from './lib/desktopBridge.ts';
 import { isProjectCourse } from './shared/learning.ts';
 import {
+  getPathForCourse,
+  getPathForCreator,
+  getPathForMasterclass,
   getPathForRoute,
   isGuestAllowedRoute,
   isPublicInfoRoute,
-  resolveRouteFromLocation,
+  resolveRouteTargetFromLocation,
 } from './shared/routes.ts';
 import type { AppRoute } from './shared/types.ts';
+
+// Route-level code splitting: load heavy views & overlays strictly on demand
+const DashboardView = lazy(() =>
+  import('./components/student/DashboardView.tsx').then((m) => ({ default: m.DashboardView }))
+);
+const ExploreView = lazy(() =>
+  import('./components/student/ExploreView.tsx').then((m) => ({ default: m.ExploreView }))
+);
+const ProjectsView = lazy(() =>
+  import('./components/student/ProjectsView.tsx').then((m) => ({ default: m.ProjectsView }))
+);
+const CourseDetailsView = lazy(() =>
+  import('./components/student/CourseLearningViews.tsx').then((m) => ({
+    default: m.CourseDetailsView,
+  }))
+);
+const LearningPlayerView = lazy(() =>
+  import('./components/student/CourseLearningViews.tsx').then((m) => ({
+    default: m.LearningPlayerView,
+  }))
+);
+const MasterclassesView = lazy(() =>
+  import('./components/student/CourseLearningViews.tsx').then((m) => ({
+    default: m.MasterclassesView,
+  }))
+);
+const MasterclassDetailsView = lazy(() =>
+  import('./components/student/MasterclassDetailsView.tsx').then((m) => ({
+    default: m.MasterclassDetailsView,
+  }))
+);
+const CreatorProfileView = lazy(() =>
+  import('./components/student/CreatorProfileView.tsx').then((m) => ({
+    default: m.CreatorProfileView,
+  }))
+);
+const StudentPersonalViews = lazy(() =>
+  import('./components/student/CertificatesAndProfileViews.tsx').then((m) => ({
+    default: m.StudentPersonalViews,
+  }))
+);
+const CommunityView = lazy(() =>
+  import('./components/student/CommunityAndSupportViews.tsx').then((m) => ({
+    default: m.CommunityView,
+  }))
+);
+const SupportTicketsView = lazy(() =>
+  import('./components/student/CommunityAndSupportViews.tsx').then((m) => ({
+    default: m.SupportTicketsView,
+  }))
+);
+const AdminDashboardView = lazy(() =>
+  import('./components/admin/AdminDashboardView.tsx').then((m) => ({
+    default: m.AdminDashboardView,
+  }))
+);
+const SearchCommandModal = lazy(() =>
+  import('./components/common/SearchCommandModal.tsx').then((m) => ({
+    default: m.SearchCommandModal,
+  }))
+);
+const AboutPage = lazy(() =>
+  import('./components/public/AboutPage.tsx').then((m) => ({ default: m.AboutPage }))
+);
+const CreatorProgramPage = lazy(() =>
+  import('./components/public/CreatorProgramPage.tsx').then((m) => ({
+    default: m.CreatorProgramPage,
+  }))
+);
+const CopyrightPage = lazy(() =>
+  import('./components/public/CopyrightPage.tsx').then((m) => ({ default: m.CopyrightPage }))
+);
+const SupportHelpDeskPage = lazy(() =>
+  import('./components/public/SupportHelpDeskPage.tsx').then((m) => ({
+    default: m.SupportHelpDeskPage,
+  }))
+);
+const ContactPage = lazy(() =>
+  import('./components/public/ContactPage.tsx').then((m) => ({ default: m.ContactPage }))
+);
+const LegalPolicyPage = lazy(() =>
+  import('./components/public/LegalPolicyPage.tsx').then((m) => ({ default: m.LegalPolicyPage }))
+);
+const DesktopLandingPage = lazy(() =>
+  import('./components/desktop/DesktopLandingPage.tsx').then((m) => ({
+    default: m.DesktopLandingPage,
+  }))
+);
+const DesktopWelcomeOnboarding = lazy(() =>
+  import('./components/desktop/DesktopWelcomeOnboarding.tsx').then((m) => ({
+    default: m.DesktopWelcomeOnboarding,
+  }))
+);
+const UpdateWhatsNewSystem = lazy(() =>
+  import('./components/common/UpdateWhatsNewSystem.tsx').then((m) => ({
+    default: m.UpdateWhatsNewSystem,
+  }))
+);
+
+function RouteLoadingFallback() {
+  return (
+    <div className="w-full min-h-[40vh] flex items-center justify-center p-8" aria-busy="true">
+      <div className="w-7 h-7 rounded-full border-2 border-slate-200 dark:border-slate-700 border-t-blue-600 animate-spin" />
+    </div>
+  );
+}
 
 function SkillIqShell() {
   const { t } = useI18n();
@@ -63,6 +152,7 @@ function SkillIqShell() {
   const {
     courses,
     masterclasses,
+    creators,
     platformSettings,
     isOnline,
     syncStatus,
@@ -71,19 +161,29 @@ function SkillIqShell() {
   } = usePlatform();
   const viewport = useViewport();
 
+  const initialTarget =
+    typeof window !== 'undefined'
+      ? resolveRouteTargetFromLocation(window.location.pathname, window.location.search)
+      : null;
+
   const [route, setRoute] = useState<AppRoute>(() => {
-    const resolved =
-      resolveRouteFromLocation(window.location.pathname, window.location.search) || 'welcome';
+    const resolved = initialTarget?.route || 'welcome';
     if (resolved === 'desktop-app' && isNativeAppEnvironment()) {
       return 'welcome';
     }
     return resolved;
   });
   const [lastBrowseRoute, setLastBrowseRoute] = useState<AppRoute>('welcome');
-  const [selectedCourseId, setSelectedCourseId] = useState<string>('');
-  const [selectedMasterclassId, setSelectedMasterclassId] = useState<string | null>(null);
+  const [selectedCourseId, setSelectedCourseId] = useState<string>(
+    () => initialTarget?.courseId || ''
+  );
+  const [selectedMasterclassId, setSelectedMasterclassId] = useState<string | null>(
+    () => initialTarget?.masterclassId || null
+  );
   const [selectedLessonId, setSelectedLessonId] = useState<string | undefined>(undefined);
-  const [selectedCreatorId, setSelectedCreatorId] = useState<string>('');
+  const [selectedCreatorId, setSelectedCreatorId] = useState<string>(
+    () => initialTarget?.creatorId || ''
+  );
   const [pendingCourseId, setPendingCourseId] = useState<string | null>(null);
   const [selectedTaxonomyFilter, setSelectedTaxonomyFilter] = useState<{
     categoryId: string;
@@ -97,14 +197,21 @@ function SkillIqShell() {
     nonce: number;
   } | null>(null);
 
-  // Support browser back/forward history across clean web paths (/about, /copyright, /contact, /support, /creator)
+  // Support browser back/forward history across clean web paths and dynamic course/masterclass/creator URLs
   useEffect(() => {
     if (!window.location.protocol.startsWith('http')) return;
     const onPopState = () => {
-      const matched = resolveRouteFromLocation(window.location.pathname, window.location.search);
-      if (matched) {
-        setRoute(matched === 'desktop-app' && isNativeAppEnvironment() ? 'welcome' : matched);
-      }
+      const matched = resolveRouteTargetFromLocation(
+        window.location.pathname,
+        window.location.search
+      );
+      if (!matched) return;
+      if (matched.courseId) setSelectedCourseId(matched.courseId);
+      if (matched.masterclassId) setSelectedMasterclassId(matched.masterclassId);
+      if (matched.creatorId) setSelectedCreatorId(matched.creatorId);
+      setRoute(
+        matched.route === 'desktop-app' && isNativeAppEnvironment() ? 'welcome' : matched.route
+      );
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
@@ -140,7 +247,7 @@ function SkillIqShell() {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        if (firebaseUser) setSearchOpen((prev) => !prev);
+        setSearchOpen((prev) => !prev);
       } else if (
         (e.metaKey || e.ctrlKey) &&
         !e.shiftKey &&
@@ -157,7 +264,7 @@ function SkillIqShell() {
       if (firebaseUser) setRoute(nextRoute as AppRoute);
     });
     const unsubCmd = window.skilliqDesktop?.onCommand((cmd) => {
-      if (cmd === 'open-search' && firebaseUser) setSearchOpen(true);
+      if (cmd === 'open-search') setSearchOpen(true);
       if (cmd === 'reload-app') triggerDesktopReload();
     });
 
@@ -188,7 +295,10 @@ function SkillIqShell() {
         courseTitle: course?.title,
         isProject: course ? isProjectCourse(course) : undefined,
       });
-    } else if (route === 'masterclasses' && selectedMasterclassId) {
+    } else if (
+      (route === 'masterclasses' || route === 'masterclass-details') &&
+      selectedMasterclassId
+    ) {
       const mc = masterclasses.find((m) => m.id === selectedMasterclassId);
       trackTelemetryMovement(route, {
         courseId: selectedMasterclassId,
@@ -200,45 +310,165 @@ function SkillIqShell() {
     }
   }, [courses, firebaseUser, masterclasses, route, selectedCourseId, selectedMasterclassId, trackTelemetryMovement]);
 
-  // Dynamic route-aware SEO meta tags (canonical defaults to https://skilliq1337.online)
+  // Dynamic route-aware SEO meta tags & Schema.org JSON-LD (canonical defaults to https://skilliq1337.online)
   useEffect(() => {
     let customTitle: string | undefined;
     let customDescription: string | undefined;
-    if (route === 'course-details' || route === 'learning-player') {
+    let canonicalPath: string | undefined;
+    let imageUrl: string | undefined;
+    let ogType: 'website' | 'article' | 'video.other' | 'profile' = 'website';
+    let jsonLd: Record<string, unknown> | null = null;
+
+    if ((route === 'course-details' || route === 'learning-player') && selectedCourseId) {
       const course = courses.find((c) => c.id === selectedCourseId);
+      const isProj = course ? isProjectCourse(course) : false;
+      canonicalPath = getPathForCourse(selectedCourseId, isProj);
       if (course) {
         customTitle = `${course.title} — SKILLIQ`;
-        customDescription = course.description?.trim().slice(0, 155) || undefined;
+        customDescription =
+          course.description?.trim().slice(0, 155) ||
+          `Learn ${course.title} by ${course.channelName} with ${course.lessonCount} sequential lessons and a verified certificate on SKILLIQ.`;
+        imageUrl = course.thumbnailUrl;
+        ogType = 'article';
+        jsonLd = {
+          '@context': 'https://schema.org',
+          '@graph': [
+            {
+              '@type': 'Course',
+              name: course.title,
+              description: customDescription,
+              url: `https://skilliq1337.online${canonicalPath}`,
+              image: course.thumbnailUrl || undefined,
+              inLanguage: course.language || 'en',
+              provider: {
+                '@type': 'EducationalOrganization',
+                name: 'SKILLIQ',
+                sameAs: 'https://skilliq1337.online/',
+              },
+              instructor: {
+                '@type': 'Person',
+                name: course.channelName,
+                url: `https://skilliq1337.online${getPathForCreator(course.channelId)}`,
+              },
+              hasCourseInstance: {
+                '@type': 'CourseInstance',
+                courseMode: 'online',
+                courseWorkload: `PT${Math.max(1, Math.round((course.totalDurationSeconds || 3600) / 60))}M`,
+              },
+              offers: {
+                '@type': 'Offer',
+                price: '0',
+                priceCurrency: 'USD',
+                category: 'Free',
+              },
+            },
+            {
+              '@type': 'BreadcrumbList',
+              itemListElement: [
+                {
+                  '@type': 'ListItem',
+                  position: 1,
+                  name: 'SKILLIQ',
+                  item: 'https://skilliq1337.online/',
+                },
+                {
+                  '@type': 'ListItem',
+                  position: 2,
+                  name: isProj ? 'Projects' : 'Courses',
+                  item: `https://skilliq1337.online/${isProj ? 'projects' : 'courses'}`,
+                },
+                {
+                  '@type': 'ListItem',
+                  position: 3,
+                  name: course.title,
+                  item: `https://skilliq1337.online${canonicalPath}`,
+                },
+              ],
+            },
+          ],
+        };
       }
-    } else if (route === 'masterclasses' && selectedMasterclassId) {
+    } else if (
+      (route === 'masterclasses' || route === 'masterclass-details') &&
+      selectedMasterclassId
+    ) {
       const mc = masterclasses.find((m) => m.id === selectedMasterclassId);
+      canonicalPath = getPathForMasterclass(selectedMasterclassId);
       if (mc) {
         customTitle = `${mc.title} — SKILLIQ Masterclass`;
-        customDescription = mc.description?.trim().slice(0, 155) || undefined;
+        customDescription =
+          mc.description?.trim().slice(0, 155) ||
+          `Watch ${mc.title} by ${mc.channelName} on SKILLIQ Masterclasses.`;
+        imageUrl = mc.thumbnailUrl;
+        ogType = 'video.other';
+        jsonLd = {
+          '@context': 'https://schema.org',
+          '@type': 'VideoObject',
+          name: mc.title,
+          description: customDescription,
+          thumbnailUrl: mc.thumbnailUrl || undefined,
+          uploadDate: mc.createdAt || undefined,
+          duration: `PT${Math.max(1, Math.round((mc.durationSeconds || 60) / 60))}M`,
+          embedUrl: mc.videoId ? `https://www.youtube.com/embed/${mc.videoId}` : undefined,
+          author: {
+            '@type': 'Person',
+            name: mc.channelName,
+            url: `https://skilliq1337.online${getPathForCreator(mc.channelId)}`,
+          },
+        };
+      }
+    } else if (route === 'creator' && selectedCreatorId) {
+      const cr = creators.find((c) => c.channelId === selectedCreatorId);
+      canonicalPath = getPathForCreator(selectedCreatorId);
+      if (cr) {
+        customTitle = `${cr.channelName} — Original YouTube Creator | SKILLIQ`;
+        customDescription =
+          cr.description?.trim().slice(0, 155) ||
+          `Explore structured courses, hands-on projects, and masterclasses by ${cr.channelName} on SKILLIQ.`;
+        imageUrl = cr.thumbnailUrl;
+        ogType = 'profile';
+        jsonLd = {
+          '@context': 'https://schema.org',
+          '@type': 'Person',
+          name: cr.channelName,
+          description: customDescription,
+          image: cr.thumbnailUrl || undefined,
+          url: `https://skilliq1337.online${canonicalPath}`,
+          sameAs: cr.channelUrl ? [cr.channelUrl] : undefined,
+        };
       }
     }
+
     const meta = resolveSeoMeta({
       route,
+      canonicalPath,
       customTitle,
       customDescription,
+      imageUrl,
+      ogType,
+      jsonLd,
       origin: typeof window !== 'undefined' ? window.location.origin : undefined,
     });
     applyDocumentSeo(meta);
-  }, [courses, masterclasses, route, selectedCourseId, selectedMasterclassId]);
+  }, [courses, masterclasses, creators, route, selectedCourseId, selectedMasterclassId, selectedCreatorId]);
 
-  const navigate = (nextRoute: AppRoute) => {
+  const navigate = (nextRoute: AppRoute, options?: { preserveTaxonomy?: boolean }) => {
     const safeRoute: AppRoute =
       nextRoute === 'desktop-app' && isNativeAppEnvironment() ? 'welcome' : nextRoute;
     if (
       safeRoute !== 'course-details' &&
+      safeRoute !== 'masterclass-details' &&
       safeRoute !== 'creator' &&
       safeRoute !== 'learning-player' &&
       !isPublicInfoRoute(safeRoute)
     ) {
       setLastBrowseRoute(safeRoute);
     }
-    if (safeRoute !== 'masterclasses') {
+    if (safeRoute !== 'masterclasses' && safeRoute !== 'masterclass-details') {
       setSelectedMasterclassId(null);
+    }
+    if (!options?.preserveTaxonomy) {
+      setSelectedTaxonomyFilter(null);
     }
     if (window.location.protocol.startsWith('http')) {
       const targetPath = getPathForRoute(safeRoute);
@@ -253,25 +483,42 @@ function SkillIqShell() {
   const openCourse = (courseId: string) => {
     if (
       route !== 'course-details' &&
+      route !== 'masterclass-details' &&
       route !== 'creator' &&
       route !== 'learning-player'
     ) {
       setLastBrowseRoute(route);
     }
     setSelectedCourseId(courseId);
+    if (window.location.protocol.startsWith('http')) {
+      const course = courses.find((c) => c.id === courseId);
+      const nextPath = getPathForCourse(courseId, course ? isProjectCourse(course) : false);
+      if (window.location.pathname !== nextPath) {
+        window.history.pushState({}, '', nextPath);
+      }
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
     setRoute('course-details');
   };
 
   const openMasterclass = (masterclassId: string) => {
     if (
       route !== 'course-details' &&
+      route !== 'masterclass-details' &&
       route !== 'creator' &&
       route !== 'learning-player'
     ) {
       setLastBrowseRoute(route);
     }
     setSelectedMasterclassId(masterclassId);
-    setRoute('masterclasses');
+    if (window.location.protocol.startsWith('http')) {
+      const nextPath = getPathForMasterclass(masterclassId);
+      if (window.location.pathname !== nextPath) {
+        window.history.pushState({}, '', nextPath);
+      }
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    setRoute('masterclass-details');
   };
 
   const startLearning = (courseId: string, lessonId?: string) => {
@@ -287,6 +534,13 @@ function SkillIqShell() {
 
   const openCreator = (channelId: string) => {
     setSelectedCreatorId(channelId);
+    if (window.location.protocol.startsWith('http')) {
+      const nextPath = getPathForCreator(channelId);
+      if (window.location.pathname !== nextPath) {
+        window.history.pushState({}, '', nextPath);
+      }
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
     setRoute('creator');
   };
 
@@ -295,7 +549,7 @@ function SkillIqShell() {
     targetRoute: 'explore' | 'projects' | 'masterclasses' = 'explore'
   ) => {
     setSelectedTaxonomyFilter({ categoryId, nonce: Date.now() });
-    navigate(targetRoute);
+    navigate(targetRoute, { preserveTaxonomy: true });
   };
 
   const openContactWithTopic = (topic: ContactTopic, starterMessage = '') => {
@@ -360,6 +614,7 @@ function SkillIqShell() {
     route === 'categories' ||
     route === 'projects' ||
     route === 'masterclasses' ||
+    route === 'masterclass-details' ||
     route === 'course-details' ||
     route === 'creator' ||
     isPublicInfoRoute(route)
@@ -371,9 +626,7 @@ function SkillIqShell() {
           activeCourseIsProject={activeCourseIsProject}
           onNavigate={navigate}
           onOpenCourse={openCourse}
-          onOpenSearch={
-            firebaseUser && !isPublicInfoRoute(route) ? () => setSearchOpen(true) : undefined
-          }
+          onOpenSearch={!isPublicInfoRoute(route) ? () => setSearchOpen(true) : undefined}
           onSelectTaxonomyCategory={handleSelectTaxonomyCategory}
           showDesktopControls={isElectronEnvironment()}
         />
@@ -416,6 +669,7 @@ function SkillIqShell() {
               : 'flex-1 w-full min-w-0 px-3 sm:px-6 md:px-8 lg:px-10 pt-5 sm:pt-8 pb-10'
           }
         >
+          <Suspense fallback={<RouteLoadingFallback />}>
           {(route === 'explore' || route === 'categories') && (
             <ExploreView
               mode={route}
@@ -435,11 +689,23 @@ function SkillIqShell() {
 
           {route === 'masterclasses' && (
             <MasterclassesView
+              onOpenMasterclass={openMasterclass}
+              onOpenCreator={openCreator}
+              initialCategoryFilter={selectedTaxonomyFilter}
+            />
+          )}
+
+          {route === 'masterclass-details' && selectedMasterclassId && (
+            <MasterclassDetailsView
+              masterclassId={selectedMasterclassId}
+              onBack={() =>
+                navigate(
+                  lastBrowseRoute === 'masterclass-details' ? 'masterclasses' : lastBrowseRoute
+                )
+              }
+              onOpenMasterclass={openMasterclass}
               onOpenCreator={openCreator}
               onRequireLogin={() => setRoute('login')}
-              initialMasterclassId={selectedMasterclassId}
-              onClearInitialMasterclass={() => setSelectedMasterclassId(null)}
-              initialCategoryFilter={selectedTaxonomyFilter}
             />
           )}
 
@@ -461,6 +727,7 @@ function SkillIqShell() {
               channelId={selectedCreatorId}
               onBack={() => navigate(lastBrowseRoute)}
               onOpenCourse={openCourse}
+              onOpenMasterclass={openMasterclass}
             />
           )}
 
@@ -495,6 +762,18 @@ function SkillIqShell() {
             />
           )}
 
+          {(route === 'privacy' ||
+            route === 'terms' ||
+            route === 'cookies' ||
+            route === 'accessibility') && (
+            <LegalPolicyPage
+              kind={route}
+              onNavigate={navigate}
+              onOpenContact={openContactWithTopic}
+              onBack={() => navigate(lastBrowseRoute)}
+            />
+          )}
+
           {route === 'help-desk' && (
             <SupportHelpDeskPage
               onNavigate={navigate}
@@ -512,6 +791,7 @@ function SkillIqShell() {
               prefillNonce={contactPrefill?.nonce}
             />
           )}
+          </Suspense>
         </main>
 
         <SiteFooter
@@ -541,14 +821,19 @@ function SkillIqShell() {
           </>
         )}
 
-        {firebaseUser && (
-          <SearchCommandModal
-            open={searchOpen}
-            onClose={() => setSearchOpen(false)}
-            onOpenCourse={openCourse}
-            onOpenCreator={openCreator}
-            onOpenMasterclasses={() => navigate('masterclasses')}
-          />
+        {searchOpen && (
+          <Suspense fallback={null}>
+            <SearchCommandModal
+              open={searchOpen}
+              onClose={() => setSearchOpen(false)}
+              onOpenCourse={openCourse}
+              onOpenMasterclass={openMasterclass}
+              onOpenCreator={openCreator}
+              onOpenMasterclasses={() => navigate('masterclasses')}
+              onSelectCategory={handleSelectTaxonomyCategory}
+              onNavigate={navigate}
+            />
+          </Suspense>
         )}
       </div>
     );
@@ -570,10 +855,26 @@ function SkillIqShell() {
           route={route}
           onNavigate={navigate}
           onOpenCourse={openCourse}
+          onOpenMasterclass={openMasterclass}
           onOpenCreator={openCreator}
+          onOpenSearch={isPublicShowcaseRoute ? () => setSearchOpen(true) : undefined}
           onSelectTaxonomyCategory={handleSelectTaxonomyCategory}
           hasMobileBottomBar={showMobileBottomBar && isPublicShowcaseRoute}
         />
+        {isPublicShowcaseRoute && searchOpen && (
+          <Suspense fallback={null}>
+            <SearchCommandModal
+              open={searchOpen}
+              onClose={() => setSearchOpen(false)}
+              onOpenCourse={openCourse}
+              onOpenMasterclass={openMasterclass}
+              onOpenCreator={openCreator}
+              onOpenMasterclasses={() => navigate('masterclasses')}
+              onSelectCategory={handleSelectTaxonomyCategory}
+              onNavigate={navigate}
+            />
+          </Suspense>
+        )}
         {showMobileBottomBar && isPublicShowcaseRoute && (
           <>
             <MobileBottomNav
@@ -666,6 +967,7 @@ function SkillIqShell() {
             </div>
           )}
 
+          <Suspense fallback={<RouteLoadingFallback />}>
           {route === 'dashboard' && (
             <DashboardView
               onNavigate={navigate}
@@ -734,6 +1036,7 @@ function SkillIqShell() {
                 onOpenCreator={openCreator}
               />
             ))}
+          </Suspense>
         </div>
       </main>
 
@@ -745,13 +1048,20 @@ function SkillIqShell() {
         />
       )}
 
-      <SearchCommandModal
-        open={searchOpen}
-        onClose={() => setSearchOpen(false)}
-        onOpenCourse={openCourse}
-        onOpenCreator={openCreator}
-        onOpenMasterclasses={() => navigate('masterclasses')}
-      />
+      {searchOpen && (
+        <Suspense fallback={null}>
+          <SearchCommandModal
+            open={searchOpen}
+            onClose={() => setSearchOpen(false)}
+            onOpenCourse={openCourse}
+            onOpenMasterclass={openMasterclass}
+            onOpenCreator={openCreator}
+            onOpenMasterclasses={() => navigate('masterclasses')}
+            onSelectCategory={handleSelectTaxonomyCategory}
+            onNavigate={navigate}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }
@@ -759,25 +1069,14 @@ function SkillIqShell() {
 function InitialBootOverlay() {
   const { isAuthReady } = useAuth();
   const [skippedAfterReload] = useState<boolean>(() => wasRecentlyReloaded());
-  const [minDelayElapsed, setMinDelayElapsed] = useState<boolean>(skippedAfterReload);
-
-  useEffect(() => {
-    if (minDelayElapsed) return;
-    const timer = window.setTimeout(() => {
-      setMinDelayElapsed(true);
-    }, MIN_RELOAD_DISPLAY_MS);
-    return () => window.clearTimeout(timer);
-  }, [minDelayElapsed]);
 
   if (skippedAfterReload) {
     return null;
   }
 
-  const showBoot = !isAuthReady || !minDelayElapsed;
-
   return (
     <AnimatePresence>
-      {showBoot && <AppBootLoader key="initial-boot-loader" mode="boot" />}
+      {!isAuthReady && <AppBootLoader key="initial-boot-loader" mode="boot" />}
     </AnimatePresence>
   );
 }
@@ -791,11 +1090,18 @@ export default function App() {
             <PlatformProvider>
               <SkillIqShell />
               <InitialBootOverlay />
-              <DesktopWelcomeOnboarding
-                onGoHome={() => window.dispatchEvent(new CustomEvent('skilliq:open-home'))}
-              />
-              <UpdateWhatsNewSystem />
+              {isElectronEnvironment() && (
+                <Suspense fallback={null}>
+                  <DesktopWelcomeOnboarding
+                    onGoHome={() => window.dispatchEvent(new CustomEvent('skilliq:open-home'))}
+                  />
+                </Suspense>
+              )}
+              <Suspense fallback={null}>
+                <UpdateWhatsNewSystem />
+              </Suspense>
               <DesktopReloadOverlay />
+              <SlowCustomCursor />
             </PlatformProvider>
           </AuthProvider>
         </I18nProvider>

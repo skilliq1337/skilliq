@@ -316,8 +316,10 @@ export interface Category {
 export interface CreatorChannel {
   channelId: string;
   channelName: string;
+  customUrl?: string;
   description: string;
   thumbnailUrl: string;
+  bannerUrl?: string;
   subscriberCount: number | null;
   subscriberCountHidden: boolean;
   videoCount: number | null;
@@ -343,6 +345,10 @@ export interface Course {
   requiredWatchPercent: number;
   enrollmentCount: number;
   rating: number;
+  viewCount?: number | null;
+  likeCount?: number | null;
+  commentCount?: number | null;
+  statsSyncedAt?: string;
   courseType?: CourseTrackType;
   isFixture?: boolean;
   submittedByUid?: string;
@@ -612,11 +618,14 @@ export interface YouTubePublicStatsItem {
   viewCount: number | null;
   likeCount: number | null;
   commentCount: number | null;
+  lessonCount?: number | null;
+  totalDurationSeconds?: number | null;
 }
 
 export interface YouTubePublicStatsResponse {
   videos: Record<string, YouTubePublicStatsItem>;
   playlists: Record<string, YouTubePublicStatsItem>;
+  channels?: Record<string, CreatorChannel>;
 }
 
 export type LessonNoteTag = 'concept' | 'question' | 'code' | 'summary';
@@ -678,6 +687,10 @@ export interface YouTubeVideoDetailsResponse {
   stats: YouTubePublicStatsItem;
   channel: CreatorChannel | null;
   comments: YouTubeCommentItem[];
+  title?: string;
+  description?: string;
+  thumbnailUrl?: string;
+  durationSeconds?: number;
 }
 
 export type AppRoute =
@@ -689,6 +702,10 @@ export type AppRoute =
   | 'verify-certificate'
   | 'about'
   | 'copyright'
+  | 'privacy'
+  | 'terms'
+  | 'cookies'
+  | 'accessibility'
   | 'contact'
   | 'help-desk'
   | 'creator-program'
@@ -698,6 +715,7 @@ export type AppRoute =
   | 'projects'
   | 'categories'
   | 'course-details'
+  | 'masterclass-details'
   | 'learning-player'
   | 'masterclasses'
   | 'my-learning'

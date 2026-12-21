@@ -45,7 +45,7 @@ export function DeviceMockup() {
   const webCoverTwo = resolveAssetUrl(
     primaryMasterclass?.thumbnailUrl ||
       secondaryCourse?.thumbnailUrl ||
-      '/src/assets/images/hero_academy_studio_1796138655690.jpg'
+      '/img/og-image.jpg'
   );
   const webTitleTwo =
     primaryMasterclass?.title || secondaryCourse?.title || t.nav.masterclasses;

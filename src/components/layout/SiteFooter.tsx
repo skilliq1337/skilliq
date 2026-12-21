@@ -14,6 +14,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { useI18n } from '../../i18n/index.tsx';
+import { getLegalPoliciesCopy } from '../../i18n/legalPolicies.ts';
 import { isWebBrowserEnvironment } from '../../lib/desktopBridge.ts';
 import { BrandLogo } from '../common/BrandLogo.tsx';
 import { TrustpilotBadge } from '../common/TrustpilotBadge.tsx';
@@ -30,7 +31,8 @@ export function SiteFooter({
   onNavigate,
   hasMobileBottomBar = false,
 }: SiteFooterProps) {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
+  const legal = getLegalPoliciesCopy(language);
   const showWebDownload = isWebBrowserEnvironment();
 
   const exploreLinks: Array<{ route: AppRoute; label: string; icon: React.ReactNode }> = [
@@ -198,7 +200,7 @@ export function SiteFooter({
               •
             </span>
             <p className="text-slate-500 dark:text-slate-400">
-              built by :{' '}
+              {legal.builtByLabel}:{' '}
               <a
                 href="https://wolf1337.vercel.app/"
                 target="_blank"
@@ -213,24 +215,59 @@ export function SiteFooter({
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2 shrink-0">
             <button
               type="button"
-              onClick={() => onNavigate('copyright')}
-              className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
+              onClick={() => onNavigate('privacy')}
+              className={`hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer ${
+                activeRoute === 'privacy' ? 'text-blue-600 dark:text-blue-400 font-semibold' : ''
+              }`}
             >
-              {t.publicPages.footerCopyrightLink}
+              {legal.tabs.privacy}
             </button>
             <button
               type="button"
-              onClick={() => onNavigate('creator-program')}
-              className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
+              onClick={() => onNavigate('terms')}
+              className={`hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer ${
+                activeRoute === 'terms' ? 'text-blue-600 dark:text-blue-400 font-semibold' : ''
+              }`}
             >
-              {t.publicPages.footerCreatorProgram}
+              {legal.tabs.terms}
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('cookies')}
+              className={`hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer ${
+                activeRoute === 'cookies' ? 'text-blue-600 dark:text-blue-400 font-semibold' : ''
+              }`}
+            >
+              {legal.tabs.cookies}
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('accessibility')}
+              className={`hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer ${
+                activeRoute === 'accessibility'
+                  ? 'text-blue-600 dark:text-blue-400 font-semibold'
+                  : ''
+              }`}
+            >
+              {legal.tabs.accessibility}
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('copyright')}
+              className={`hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer ${
+                activeRoute === 'copyright' ? 'text-blue-600 dark:text-blue-400 font-semibold' : ''
+              }`}
+            >
+              {legal.tabs.copyright}
             </button>
             <button
               type="button"
               onClick={() => onNavigate('contact')}
-              className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
+              className={`hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer ${
+                activeRoute === 'contact' ? 'text-blue-600 dark:text-blue-400 font-semibold' : ''
+              }`}
             >
-              {t.publicPages.footerContact}
+              {legal.tabs.contact}
             </button>
           </div>
         </div>

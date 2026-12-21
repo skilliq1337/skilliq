@@ -15,6 +15,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { useI18n } from '../../i18n/index.tsx';
+import { getLegalPoliciesCopy } from '../../i18n/legalPolicies.ts';
 import { useAuth } from '../../contexts/AuthContext.tsx';
 import {
   createContactMessageDoc,
@@ -44,9 +45,19 @@ export function ContactPage({
   initialMessage = '',
   prefillNonce = 0,
 }: ContactPageProps) {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
+  const legal = getLegalPoliciesCopy(language);
   const prefersReducedMotion = useReducedMotion();
   const { firebaseUser, profile, account } = useAuth();
+
+  const policyLinks: Array<{ route: AppRoute; label: string }> = [
+    { route: 'privacy', label: legal.tabs.privacy },
+    { route: 'terms', label: legal.tabs.terms },
+    { route: 'cookies', label: legal.tabs.cookies },
+    { route: 'accessibility', label: legal.tabs.accessibility },
+    { route: 'copyright', label: legal.tabs.copyright },
+    { route: 'contact', label: legal.tabs.contact },
+  ];
 
   const [contactTopic, setContactTopic] = useState<ContactTopic>(initialTopic);
   const [contactName, setContactName] = useState('');
@@ -101,12 +112,12 @@ export function ContactPage({
   };
 
   const buildFormattedMessage = (): string => {
-    const senderName = contactName.trim() || 'SKILLIQ Visitor';
+    const senderName = contactName.trim() || legal.contactExtras.visitorFallback;
     const senderEmail = contactEmail.trim() || 'N/A';
     return [
-      `Topic: ${getTopicLabel(contactTopic)}`,
-      `Name: ${senderName}`,
-      `Reply Email: ${senderEmail}`,
+      `${legal.contactExtras.topicLineLabel}: ${getTopicLabel(contactTopic)}`,
+      `${legal.contactExtras.nameLineLabel}: ${senderName}`,
+      `${legal.contactExtras.replyEmailLineLabel}: ${senderEmail}`,
       '',
       contactMessage.trim(),
     ].join('\n');
@@ -187,7 +198,7 @@ export function ContactPage({
 
       if (!deliveredViaFallback) {
         setContactError(
-          err instanceof Error ? err.message : 'Unable to send your message right now.'
+          err instanceof Error ? err.message : legal.contactExtras.sendErrorFallback
         );
       }
     } finally {
@@ -220,7 +231,9 @@ export function ContactPage({
       setContactResultMode('ticket');
       setContactMessage('');
     } catch (err) {
-      setContactError(err instanceof Error ? err.message : 'Unable to send support ticket');
+      setContactError(
+        err instanceof Error ? err.message : legal.contactExtras.ticketErrorFallback
+      );
     } finally {
       setContactBusy(false);
     }
@@ -293,6 +306,29 @@ export function ContactPage({
               {t.publicPages.contactSubtitle}
             </p>
           </motion.div>
+
+          <nav
+            aria-label={legal.ariaPolicies}
+            className="flex items-center gap-1.5 overflow-x-auto pt-1"
+          >
+            {policyLinks.map((item) => {
+              const active = item.route === 'contact';
+              return (
+                <button
+                  key={item.route}
+                  type="button"
+                  onClick={() => onNavigate(item.route)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-slate-900 dark:bg-blue-600 text-white'
+                      : 'bg-white/80 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700/80 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </nav>
         </div>
       </section>
 

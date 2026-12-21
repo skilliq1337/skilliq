@@ -465,7 +465,7 @@ export function YouTubeLearningPlayer({
         setIsOnline(true);
         setForceRetry(false);
 
-      containerRef.current.innerHTML = '';
+      containerRef.current.replaceChildren();
       const mount = document.createElement('div');
       mount.style.width = '100%';
       mount.style.height = '100%';

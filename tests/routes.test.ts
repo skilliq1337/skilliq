@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
+  getPathForCourse,
+  getPathForCreator,
+  getPathForMasterclass,
   getPathForRoute,
   isGuestAllowedRoute,
   isPublicInfoRoute,
   resolveRouteFromLocation,
+  resolveRouteTargetFromLocation,
 } from '../src/shared/routes.ts';
 import {
   PLATFORM_AVAILABILITY,
@@ -16,6 +20,14 @@ describe('Public Info Routes & URL Path Mapping', () => {
   it('resolves all requested public page URLs without authentication', () => {
     expect(resolveRouteFromLocation('/about')).toBe('about');
     expect(resolveRouteFromLocation('/copyright')).toBe('copyright');
+    expect(resolveRouteFromLocation('/dmca')).toBe('copyright');
+    expect(resolveRouteFromLocation('/privacy')).toBe('privacy');
+    expect(resolveRouteFromLocation('/privacy-policy')).toBe('privacy');
+    expect(resolveRouteFromLocation('/terms')).toBe('terms');
+    expect(resolveRouteFromLocation('/terms-of-service')).toBe('terms');
+    expect(resolveRouteFromLocation('/cookies')).toBe('cookies');
+    expect(resolveRouteFromLocation('/cookie-policy')).toBe('cookies');
+    expect(resolveRouteFromLocation('/accessibility')).toBe('accessibility');
     expect(resolveRouteFromLocation('/contact')).toBe('contact');
     expect(resolveRouteFromLocation('/support')).toBe('help-desk');
     expect(resolveRouteFromLocation('/creator')).toBe('creator-program');
@@ -25,10 +37,38 @@ describe('Public Info Routes & URL Path Mapping', () => {
     expect(resolveRouteFromLocation('/', '?verify=SKQ-2026-ABCDEF1')).toBe('verify-certificate');
   });
 
+  it('resolves and builds crawlable URLs for courses, projects, masterclasses, and creators', () => {
+    expect(resolveRouteTargetFromLocation('/courses/react-101')).toEqual({
+      route: 'course-details',
+      courseId: 'react-101',
+    });
+    expect(resolveRouteTargetFromLocation('/projects/nextjs-shop')).toEqual({
+      route: 'course-details',
+      courseId: 'nextjs-shop',
+    });
+    expect(resolveRouteTargetFromLocation('/masterclasses/system-design')).toEqual({
+      route: 'masterclass-details',
+      masterclassId: 'system-design',
+    });
+    expect(resolveRouteTargetFromLocation('/creators/UC12345')).toEqual({
+      route: 'creator',
+      creatorId: 'UC12345',
+    });
+
+    expect(getPathForCourse('react-101', false)).toBe('/courses/react-101');
+    expect(getPathForCourse('nextjs-shop', true)).toBe('/projects/nextjs-shop');
+    expect(getPathForMasterclass('system-design')).toBe('/masterclasses/system-design');
+    expect(getPathForCreator('UC12345')).toBe('/creators/UC12345');
+  });
+
   it('marks public info pages as guest-accessible while keeping private workspace routes protected', () => {
     for (const r of [
       'about',
       'copyright',
+      'privacy',
+      'terms',
+      'cookies',
+      'accessibility',
       'contact',
       'help-desk',
       'creator-program',

@@ -55,6 +55,10 @@ export default defineConfig(({ mode }) => {
             return;
           }
           const distDir = path.resolve(__dirname, 'dist');
+          const aistudioScreenshots = path.resolve(distDir, 'assets/aistudio');
+          if (fs.existsSync(aistudioScreenshots)) {
+            fs.rmSync(aistudioScreenshots, { recursive: true, force: true });
+          }
           const srcAssets = path.resolve(__dirname, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
@@ -139,6 +143,21 @@ export default defineConfig(({ mode }) => {
         },
       },
     ],
+    build: {
+      chunkSizeWarningLimit: 900,
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            groups: [
+              { name: 'vendor-react', test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/ },
+              { name: 'vendor-firebase', test: /node_modules[\\/](firebase|@firebase)[\\/]/ },
+              { name: 'vendor-motion', test: /node_modules[\\/](motion|framer-motion)[\\/]/ },
+              { name: 'vendor-icons', test: /node_modules[\\/]lucide-react[\\/]/ },
+            ],
+          },
+        },
+      },
+    },
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),

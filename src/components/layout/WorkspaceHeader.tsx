@@ -9,15 +9,14 @@ import {
   Menu,
   Minimize2,
   Minus,
-  Moon,
   RefreshCw,
   Search,
   Sparkles,
   Square,
-  Sun,
   WifiOff,
   X,
 } from 'lucide-react';
+import { ThemeToggle } from '../common/ThemeToggle.tsx';
 import { useI18n } from '../../i18n/index.tsx';
 import { useTheme } from '../../contexts/ThemeContext.tsx';
 import { useAuth } from '../../contexts/AuthContext.tsx';
@@ -259,24 +258,15 @@ export function WorkspaceHeader({
           </kbd>
         </button>
 
-        {/* Theme Switch (hidden on <480px where drawer provides it cleanly) */}
-        <button
-          type="button"
-          role="switch"
-          aria-checked={isDark}
-          onClick={handleToggleTheme}
-          title={isDark ? t.desktop.themeLight : t.desktop.themeDark}
-          aria-label={isDark ? t.desktop.themeLight : t.desktop.themeDark}
-          className={`${
-            viewport.isExtraSmall ? 'hidden sm:inline-flex' : 'inline-flex'
-          } w-9 h-9 rounded-xl border border-slate-200/80 dark:border-slate-700/80 bg-white dark:bg-slate-800/80 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 items-center justify-center transition-colors`}
-        >
-          {isDark ? (
-            <Sun className="w-4 h-4 text-amber-400" />
-          ) : (
-            <Moon className="w-4 h-4 text-slate-700" />
-          )}
-        </button>
+        {/* Modern Theme Switch (hidden on <480px where drawer provides it cleanly) */}
+        <ThemeToggle
+          variant="switch"
+          isDark={isDark}
+          onToggle={handleToggleTheme}
+          lightLabel={t.desktop.themeLight}
+          darkLabel={t.desktop.themeDark}
+          className={viewport.isExtraSmall ? 'hidden sm:inline-flex' : 'inline-flex'}
+        />
 
         {/* Multi-Language Flag Dropdown (hidden on <480px where drawer provides it cleanly) */}
         <div className={`relative ${viewport.isExtraSmall ? 'hidden sm:block' : ''}`}>

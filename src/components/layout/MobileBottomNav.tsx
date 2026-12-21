@@ -66,7 +66,7 @@ export function MobileBottomNav({
           key: 'masterclasses',
           label: t.nav.masterclasses,
           icon: <PlaySquare className="w-[18px] h-[18px]" />,
-          active: activeRoute === 'masterclasses',
+          active: activeRoute === 'masterclasses' || activeRoute === 'masterclass-details',
           onPress: () => onNavigate('masterclasses'),
         },
         {
@@ -119,7 +119,7 @@ export function MobileBottomNav({
           key: 'masterclasses',
           label: t.nav.masterclasses,
           icon: <PlaySquare className="w-[18px] h-[18px]" />,
-          active: activeRoute === 'masterclasses',
+          active: activeRoute === 'masterclasses' || activeRoute === 'masterclass-details',
           onPress: () => onNavigate('masterclasses'),
         },
         {

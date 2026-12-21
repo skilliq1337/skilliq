@@ -28,7 +28,7 @@ import { BrandLogo } from './BrandLogo.tsx';
 
 const DESKTOP_RELOAD_EVENT = 'skilliq:trigger-desktop-reload';
 export const RELOAD_COMPLETED_AT_KEY = 'skilliq_reload_completed_at';
-export const MIN_RELOAD_DISPLAY_MS = 2400;
+export const MIN_RELOAD_DISPLAY_MS = 350;
 
 export function triggerDesktopReload(): void {
   if (typeof window === 'undefined') return;

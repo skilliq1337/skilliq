@@ -43,6 +43,7 @@ import { usePlatform } from '../../contexts/PlatformContext.tsx';
 import { verifyCertificateById } from '../../lib/firestoreService.ts';
 import { apiRequestJson } from '../../lib/apiClient.ts';
 import { resolveAssetUrl } from '../../lib/assetUrl.ts';
+import { usePublicYouTubeStats } from '../../hooks/usePublicYouTubeStats.ts';
 import {
   closeDesktopWindow,
   getDesktopInfo,
@@ -218,7 +219,9 @@ interface AuthViewsProps {
   route: AppRoute;
   onNavigate: (route: AppRoute) => void;
   onOpenCourse?: (courseId: string) => void;
+  onOpenMasterclass?: (masterclassId: string) => void;
   onOpenCreator?: (channelId: string) => void;
+  onOpenSearch?: () => void;
   onSelectTaxonomyCategory?: (
     categoryId: string,
     targetRoute?: 'explore' | 'projects' | 'masterclasses'
@@ -230,7 +233,9 @@ export function AuthViews({
   route,
   onNavigate,
   onOpenCourse,
+  onOpenMasterclass,
   onOpenCreator,
+  onOpenSearch,
   onSelectTaxonomyCategory,
   hasMobileBottomBar = false,
 }: AuthViewsProps) {
@@ -275,10 +280,6 @@ export function AuthViews({
   const coursesSliderRef = useRef<HTMLDivElement | null>(null);
   const projectsSliderRef = useRef<HTMLDivElement | null>(null);
   const masterclassesSliderRef = useRef<HTMLDivElement | null>(null);
-  const [publicStats, setPublicStats] = useState<YouTubePublicStatsResponse>({
-    videos: {},
-    playlists: {},
-  });
   const [failedThumbIds, setFailedThumbIds] = useState<Record<string, boolean>>({});
   const [failedAvatarIds, setFailedAvatarIds] = useState<Record<string, boolean>>({});
 
@@ -391,35 +392,33 @@ export function AuthViews({
     [activeCreatorsCount]
   );
 
-  useEffect(() => {
-    if (route !== 'welcome') return;
-    const playlistIds = [...sliderCourses, ...sliderProjects]
-      .filter((c) => !c.isFixture && c.playlistId)
-      .map((c) => c.playlistId);
-    const videoIds = sliderMasterclasses
-      .filter((m) => !m.isFixture && m.videoId)
-      .map((m) => m.videoId);
+  const homePlaylistIds = useMemo(
+    () =>
+      [...sliderCourses, ...sliderProjects]
+        .filter((c) => !c.isFixture && c.playlistId)
+        .map((c) => c.playlistId),
+    [sliderCourses, sliderProjects]
+  );
+  const homeVideoIds = useMemo(
+    () => sliderMasterclasses.filter((m) => !m.isFixture && m.videoId).map((m) => m.videoId),
+    [sliderMasterclasses]
+  );
+  const homeChannelIds = useMemo(
+    () =>
+      [...sliderCourses, ...sliderProjects, ...sliderMasterclasses]
+        .filter((item) => !item.isFixture && item.channelId)
+        .map((item) => item.channelId),
+    [sliderCourses, sliderProjects, sliderMasterclasses]
+  );
 
-    if (playlistIds.length === 0 && videoIds.length === 0) return;
-
-    let cancelled = false;
-    void apiRequestJson<YouTubePublicStatsResponse>('/api/youtube/public-stats', {
-      method: 'POST',
-      body: { playlistIds, videoIds },
-    })
-      .then((data) => {
-        if (!cancelled && data) {
-          setPublicStats(data);
-        }
-      })
-      .catch(() => {
-        // Non-blocking: UI renders available cached stats or unavailable indicator
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [route, sliderCourses, sliderProjects, sliderMasterclasses]);
+  const publicStats = usePublicYouTubeStats({
+    playlistIds: homePlaylistIds,
+    videoIds: homeVideoIds,
+    channelIds: homeChannelIds,
+    enabled:
+      route === 'welcome' &&
+      (homePlaylistIds.length > 0 || homeVideoIds.length > 0 || homeChannelIds.length > 0),
+  });
 
   const scrollSlider = (
     ref: React.RefObject<HTMLDivElement | null>,
@@ -629,6 +628,7 @@ export function AuthViews({
           activeRoute={route}
           onNavigate={onNavigate}
           onOpenCourse={onOpenCourse}
+          onOpenSearch={onOpenSearch}
           onSelectTaxonomyCategory={onSelectTaxonomyCategory}
           showDesktopControls={isElectronEnvironment()}
         />
@@ -790,13 +790,13 @@ export function AuthViews({
                     </div>
 
                     <div className="text-start">
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-1.5">
                         <p className="font-display font-mono tabular-nums text-xl sm:text-2xl lg:text-3xl font-extrabold text-slate-900 dark:text-white leading-none">
                           {formatCompactCount(totalResourcesCount)}
                         </p>
                         <BadgeCheck
                           aria-hidden="true"
-                          className="w-5 h-5 sm:w-6 sm:h-6 text-blue-600 dark:text-blue-400 shrink-0"
+                          className="w-4 h-4 sm:w-[18px] sm:h-[18px] text-blue-600 dark:text-blue-400 shrink-0"
                         />
                       </div>
                       <p className="text-[11px] sm:text-xs font-medium text-slate-500 dark:text-slate-400 mt-1.5">
@@ -982,10 +982,11 @@ export function AuthViews({
               ) : (
                 <div
                   ref={coursesSliderRef}
-                  className="flex gap-3 sm:gap-4 overflow-x-auto snap-x snap-mandatory scroll-smooth pb-2"
+                  className="flex gap-3 sm:gap-4 overflow-x-hidden scroll-smooth pb-1"
                 >
                   {sliderCourses.map((course) => {
-                    const creator = creatorById.get(course.channelId);
+                    const creator =
+                      publicStats.channels?.[course.channelId] || creatorById.get(course.channelId);
                     const stats = publicStats.playlists[course.playlistId];
                     const thumbBroken = failedThumbIds[`course:${course.id}`] || !course.thumbnailUrl;
                     const avatarBroken =
@@ -1078,6 +1079,14 @@ export function AuthViews({
                                 className="w-4 h-4 text-blue-500 shrink-0"
                                 aria-label={t.learning.verifiedCreator}
                               />
+                              {creator && !creator.subscriberCountHidden && creator.subscriberCount != null && (
+                                <span
+                                  className="ms-auto text-[11px] font-mono tabular-nums text-slate-400 dark:text-slate-500 shrink-0"
+                                  title={t.learning.subscribersLabel}
+                                >
+                                  {formatCompactCount(creator.subscriberCount)}
+                                </span>
+                              )}
                             </button>
                           </div>
 
@@ -1085,31 +1094,31 @@ export function AuthViews({
                           <div className="pt-2.5 border-t border-slate-200/80 dark:border-slate-800 grid grid-cols-4 gap-1.5 text-[11px] font-mono tabular-nums text-slate-600 dark:text-slate-400">
                             <span
                               className="inline-flex items-center gap-1 truncate text-slate-900 dark:text-slate-200 font-semibold"
-                              title={`${course.lessonCount} ${t.common.lessons}`}
+                              title={`${stats?.lessonCount ?? course.lessonCount} ${t.common.lessons}`}
                             >
                               <BookOpen className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
-                              <span>{course.lessonCount}</span>
+                              <span>{stats?.lessonCount ?? course.lessonCount}</span>
                             </span>
                             <span
                               className="inline-flex items-center gap-1 truncate"
                               title={t.learning.views}
                             >
                               <Eye className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                              <span>{formatCompactCount(stats?.viewCount)}</span>
+                              <span>{formatCompactCount(stats?.viewCount ?? course.viewCount)}</span>
                             </span>
                             <span
                               className="inline-flex items-center gap-1 truncate"
                               title={t.learning.likes}
                             >
                               <ThumbsUp className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                              <span>{formatCompactCount(stats?.likeCount)}</span>
+                              <span>{formatCompactCount(stats?.likeCount ?? course.likeCount)}</span>
                             </span>
                             <span
                               className="inline-flex items-center gap-1 truncate"
                               title={t.learning.comments}
                             >
                               <MessageSquare className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                              <span>{formatCompactCount(stats?.commentCount)}</span>
+                              <span>{formatCompactCount(stats?.commentCount ?? course.commentCount)}</span>
                             </span>
                           </div>
                         </div>
@@ -1196,10 +1205,11 @@ export function AuthViews({
               ) : (
                 <div
                   ref={projectsSliderRef}
-                  className="flex gap-3 sm:gap-4 overflow-x-auto snap-x snap-mandatory scroll-smooth pb-2"
+                  className="flex gap-3 sm:gap-4 overflow-x-hidden scroll-smooth pb-1"
                 >
                   {sliderProjects.map((project) => {
-                    const creator = creatorById.get(project.channelId);
+                    const creator =
+                      publicStats.channels?.[project.channelId] || creatorById.get(project.channelId);
                     const stats = publicStats.playlists[project.playlistId];
                     const thumbBroken =
                       failedThumbIds[`project:${project.id}`] || !project.thumbnailUrl;
@@ -1296,37 +1306,45 @@ export function AuthViews({
                                 className="w-4 h-4 text-blue-500 shrink-0"
                                 aria-label={t.learning.verifiedCreator}
                               />
+                              {creator && !creator.subscriberCountHidden && creator.subscriberCount != null && (
+                                <span
+                                  className="ms-auto text-[11px] font-mono tabular-nums text-slate-400 dark:text-slate-500 shrink-0"
+                                  title={t.learning.subscribersLabel}
+                                >
+                                  {formatCompactCount(creator.subscriberCount)}
+                                </span>
+                              )}
                             </button>
                           </div>
 
                           <div className="pt-2.5 border-t border-slate-200/80 dark:border-slate-800 grid grid-cols-4 gap-1.5 text-[11px] font-mono tabular-nums text-slate-600 dark:text-slate-400">
                             <span
                               className="inline-flex items-center gap-1 truncate text-slate-900 dark:text-slate-200 font-semibold"
-                              title={`${project.lessonCount} ${t.projects.practiceVideosLabel}`}
+                              title={`${stats?.lessonCount ?? project.lessonCount} ${t.projects.practiceVideosLabel}`}
                             >
                               <FolderGit2 className="w-3.5 h-3.5 text-[#F39224] shrink-0" />
-                              <span>{project.lessonCount}</span>
+                              <span>{stats?.lessonCount ?? project.lessonCount}</span>
                             </span>
                             <span
                               className="inline-flex items-center gap-1 truncate"
                               title={t.learning.views}
                             >
                               <Eye className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                              <span>{formatCompactCount(stats?.viewCount)}</span>
+                              <span>{formatCompactCount(stats?.viewCount ?? project.viewCount)}</span>
                             </span>
                             <span
                               className="inline-flex items-center gap-1 truncate"
                               title={t.learning.likes}
                             >
                               <ThumbsUp className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                              <span>{formatCompactCount(stats?.likeCount)}</span>
+                              <span>{formatCompactCount(stats?.likeCount ?? project.likeCount)}</span>
                             </span>
                             <span
                               className="inline-flex items-center gap-1 truncate"
                               title={t.learning.comments}
                             >
                               <MessageSquare className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                              <span>{formatCompactCount(stats?.commentCount)}</span>
+                              <span>{formatCompactCount(stats?.commentCount ?? project.commentCount)}</span>
                             </span>
                           </div>
                         </div>
@@ -1481,10 +1499,11 @@ export function AuthViews({
               ) : (
                 <div
                   ref={masterclassesSliderRef}
-                  className="flex gap-3 sm:gap-4 overflow-x-auto snap-x snap-mandatory scroll-smooth pb-2"
+                  className="flex gap-3 sm:gap-4 overflow-x-hidden scroll-smooth pb-1"
                 >
                   {sliderMasterclasses.map((mc) => {
-                    const creator = creatorById.get(mc.channelId);
+                    const creator =
+                      publicStats.channels?.[mc.channelId] || creatorById.get(mc.channelId);
                     const stats = publicStats.videos[mc.videoId];
                     const views = stats?.viewCount ?? mc.viewCount;
                     const likes = stats?.likeCount ?? mc.likeCount;
@@ -1500,7 +1519,11 @@ export function AuthViews({
                       >
                         <button
                           type="button"
-                          onClick={() => onNavigate('masterclasses')}
+                          onClick={() =>
+                            onOpenMasterclass
+                              ? onOpenMasterclass(mc.id)
+                              : onNavigate('masterclasses')
+                          }
                           className="relative aspect-video bg-slate-200 dark:bg-slate-800 overflow-hidden block w-full text-start"
                         >
                           {!thumbBroken ? (
@@ -1536,7 +1559,11 @@ export function AuthViews({
 
                             <button
                               type="button"
-                              onClick={() => onNavigate('masterclasses')}
+                              onClick={() =>
+                                onOpenMasterclass
+                                  ? onOpenMasterclass(mc.id)
+                                  : onNavigate('masterclasses')
+                              }
                               className="text-start block w-full"
                             >
                               <h3 className="font-display text-sm sm:text-base font-semibold text-slate-900 dark:text-slate-100 leading-snug line-clamp-2 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">
@@ -1576,6 +1603,14 @@ export function AuthViews({
                                 className="w-4 h-4 text-blue-500 shrink-0"
                                 aria-label={t.learning.verifiedCreator}
                               />
+                              {creator && !creator.subscriberCountHidden && creator.subscriberCount != null && (
+                                <span
+                                  className="ms-auto text-[11px] font-mono tabular-nums text-slate-400 dark:text-slate-500 shrink-0"
+                                  title={t.learning.subscribersLabel}
+                                >
+                                  {formatCompactCount(creator.subscriberCount)}
+                                </span>
+                              )}
                             </button>
                           </div>
 
@@ -1638,8 +1673,8 @@ export function AuthViews({
       <InteractiveAuthBackground />
       <DesktopFramelessAuthStrip />
 
-      <div className="relative z-10 w-full max-w-[440px] space-y-5">
-        {/* Top Bar: Back Button Only (no logo, no language selector) */}
+      <div className="relative z-10 w-full max-w-[440px] lg:max-w-5xl space-y-5">
+        {/* Top Bar: Back Button Only */}
         <motion.div
           initial={{ opacity: 0, y: -10 }}
           animate={{ opacity: 1, y: 0 }}
@@ -1655,13 +1690,58 @@ export function AuthViews({
               setNotice(null);
               onNavigate(route === 'forgot-password' ? 'login' : 'welcome');
             }}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white/80 dark:bg-slate-900/75 backdrop-blur-xl border border-white/70 dark:border-slate-700/70 shadow-sm hover:shadow-md text-sm font-medium text-slate-800 dark:text-slate-100 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white/80 dark:bg-slate-900/75 backdrop-blur-xl border border-white/70 dark:border-slate-700/70 shadow-sm hover:shadow-md text-sm font-medium text-slate-800 dark:text-slate-100 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4 rtl:rotate-180" />
             <span>{t.common.back}</span>
           </motion.button>
         </motion.div>
 
+        <div className="grid lg:grid-cols-12 gap-8 lg:gap-12 items-center">
+          {/* Editorial Learning Illustration (Desktop / Laptop) */}
+          <div className="hidden lg:flex lg:col-span-6 xl:col-span-7 flex-col items-center justify-center text-center">
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={`auth-art-${route === 'register' ? 'signup' : 'signin'}`}
+                initial={{ opacity: 0, y: 16, scale: 0.96 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -12, scale: 0.97 }}
+                transition={{ duration: 0.38, ease: [0.22, 1, 0.36, 1] }}
+                className="w-full max-w-[460px] flex flex-col items-center gap-5"
+              >
+                <div className="w-full max-w-[440px] aspect-square flex items-center justify-center dark:bg-[radial-gradient(circle,rgba(255,255,255,0.92)_0%,rgba(226,232,240,0.42)_48%,transparent_72%)] dark:p-6">
+                  <motion.img
+                    animate={{ y: [0, -6, 0] }}
+                    transition={{ duration: 6, repeat: Infinity, ease: 'easeInOut' }}
+                    src={resolveAssetUrl(
+                      route === 'register'
+                        ? '/src/assets/images/auth_signup_transparent.webp'
+                        : '/src/assets/images/auth_signin_transparent.webp'
+                    )}
+                    alt={
+                      route === 'register'
+                        ? t.auth.registerTitle
+                        : t.auth.loginTitle
+                    }
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-contain drop-shadow-[0_12px_28px_rgba(15,23,42,0.08)] select-none pointer-events-none"
+                  />
+                </div>
+
+                <div className="max-w-sm space-y-1">
+                  <p className="font-display text-lg font-bold tracking-tight text-slate-900 dark:text-white">
+                    {route === 'register' ? t.auth.registerTitle : t.auth.loginTitle}
+                  </p>
+                  <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                    {t.tagline}
+                  </p>
+                </div>
+              </motion.div>
+            </AnimatePresence>
+          </div>
+
+          {/* Auth Form Card */}
+          <div className="lg:col-span-6 xl:col-span-5 w-full max-w-[440px] mx-auto lg:ms-auto lg:me-0">
         <AnimatePresence mode="wait">
           <motion.div
             key={route}
@@ -2009,6 +2089,8 @@ export function AuthViews({
             </div>
           </motion.div>
         </AnimatePresence>
+          </div>
+        </div>
       </div>
     </div>
   );

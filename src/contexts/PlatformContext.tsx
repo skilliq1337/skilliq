@@ -387,7 +387,7 @@ interface PlatformContextValue {
   youtubeConfigured: boolean;
   catalogError: string | null;
   reloadCatalog: () => Promise<void>;
-  ensureCourseLessons: (courseId: string) => Promise<VideoLesson[]>;
+  ensureCourseLessons: (courseId: string, options?: { force?: boolean }) => Promise<VideoLesson[]>;
   enrollInCourse: (courseId: string) => Promise<void>;
   recordPlaybackPosition: (
     courseId: string,
@@ -1172,8 +1172,8 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
   );
 
   const ensureCourseLessons = useCallback(
-    async (courseId: string): Promise<VideoLesson[]> => {
-      if (lessonsByCourseId[courseId]?.length) {
+    async (courseId: string, options?: { force?: boolean }): Promise<VideoLesson[]> => {
+      if (!options?.force && lessonsByCourseId[courseId]?.length) {
         return lessonsByCourseId[courseId];
       }
       try {

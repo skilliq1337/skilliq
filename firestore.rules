@@ -287,11 +287,13 @@ service cloud.firestore {
     function isValidCreator(data) {
       return data.keys().hasAll(['channelId', 'channelName', 'channelUrl', 'syncedAt']) &&
         data.keys().hasOnly([
-          'channelId', 'channelName', 'description', 'thumbnailUrl',
+          'channelId', 'channelName', 'customUrl', 'description', 'thumbnailUrl', 'bannerUrl',
           'subscriberCount', 'subscriberCountHidden', 'videoCount', 'channelUrl', 'syncedAt'
         ]) &&
         isValidId(data.channelId) &&
         data.channelName is string && data.channelName.size() >= 1 && data.channelName.size() <= 160 &&
+        (!('customUrl' in data) || (data.customUrl is string && data.customUrl.size() <= 100)) &&
+        (!('bannerUrl' in data) || (data.bannerUrl is string && data.bannerUrl.size() <= 512)) &&
         data.channelUrl is string && data.channelUrl.size() <= 256;
     }
 
@@ -301,7 +303,8 @@ service cloud.firestore {
           'id', 'title', 'description', 'playlistId', 'categoryId', 'categoryName',
           'channelId', 'channelName', 'thumbnailUrl', 'difficulty', 'language', 'status',
           'lessonCount', 'totalDurationSeconds', 'requiredWatchPercent', 'enrollmentCount',
-          'rating', 'courseType', 'isFixture',
+          'rating', 'viewCount', 'likeCount', 'commentCount', 'statsSyncedAt',
+          'courseType', 'isFixture',
           'submittedByUid', 'submittedByName', 'submittedByEmail',
           'reviewNote', 'reviewedByUid', 'reviewedAt',
           'createdAt', 'updatedAt'
@@ -315,6 +318,10 @@ service cloud.firestore {
         (!('thumbnailUrl' in data) || (data.thumbnailUrl is string && data.thumbnailUrl.size() <= 200000)) &&
         (!('requiredWatchPercent' in data) || (data.requiredWatchPercent is number && data.requiredWatchPercent >= 10 && data.requiredWatchPercent <= 100)) &&
         (!('totalDurationSeconds' in data) || (data.totalDurationSeconds is number && data.totalDurationSeconds >= 0)) &&
+        (!('viewCount' in data) || data.viewCount == null || data.viewCount is number) &&
+        (!('likeCount' in data) || data.likeCount == null || data.likeCount is number) &&
+        (!('commentCount' in data) || data.commentCount == null || data.commentCount is number) &&
+        (!('statsSyncedAt' in data) || (data.statsSyncedAt is string && data.statsSyncedAt.size() <= 64)) &&
         data.difficulty in ['beginner', 'intermediate', 'advanced'] &&
         data.language in ['en', 'fr', 'es', 'ar'] &&
         data.status in ['draft', 'pending_review', 'published', 'rejected', 'hidden'] &&

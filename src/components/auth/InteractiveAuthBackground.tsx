@@ -128,11 +128,11 @@ export function InteractiveAuthBackground() {
       tick += 0.016;
       const isDark = isDarkRef.current;
 
-      // Smooth pointer tracking + velocity calculation
-      pointer.x += (pointer.targetX - pointer.x) * 0.14;
-      pointer.y += (pointer.targetY - pointer.y) * 0.14;
-      pointer.vx = (pointer.x - pointer.lastX) * 0.6;
-      pointer.vy = (pointer.y - pointer.lastY) * 0.6;
+      // Slow, silky pointer tracking + velocity calculation
+      pointer.x += (pointer.targetX - pointer.x) * 0.04;
+      pointer.y += (pointer.targetY - pointer.y) * 0.04;
+      pointer.vx = (pointer.x - pointer.lastX) * 0.45;
+      pointer.vy = (pointer.y - pointer.lastY) * 0.45;
       pointer.lastX = pointer.x;
       pointer.lastY = pointer.y;
 

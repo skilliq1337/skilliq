@@ -9,6 +9,9 @@ export interface RouteSeoMeta {
   description: string;
   canonicalUrl: string;
   robots: string;
+  ogType?: 'website' | 'article' | 'video.other' | 'profile';
+  imageUrl?: string;
+  jsonLd?: Record<string, unknown> | null;
 }
 
 const DEFAULT_DESCRIPTION =
@@ -38,6 +41,21 @@ const ROUTE_META: Partial<Record<AppRoute, { title: string; description: string 
     title: 'Masterclasses — SKILLIQ',
     description:
       'Watch deep-dive masterclasses from trusted educators and creators inside a distraction-free learning workspace on SKILLIQ.',
+  },
+  'masterclass-details': {
+    title: 'Masterclass — SKILLIQ',
+    description:
+      'Watch a deep-dive masterclass lecture with full creator attribution, metrics, and community comments on SKILLIQ.',
+  },
+  'course-details': {
+    title: 'Course Details — SKILLIQ',
+    description:
+      'Follow a structured sequential video course with progress tracking, smart notes, and verified certificates on SKILLIQ.',
+  },
+  creator: {
+    title: 'Original YouTube Creator — SKILLIQ',
+    description:
+      'Explore structured courses, hands-on projects, and masterclasses curated from this verified YouTube educator on SKILLIQ.',
   },
   'desktop-app': {
     title: 'Download SKILLIQ Desktop App — Windows, macOS & Linux',
@@ -73,6 +91,26 @@ const ROUTE_META: Partial<Record<AppRoute, { title: string; description: string 
     title: 'Copyright & Attribution Policy — SKILLIQ',
     description:
       'Review SKILLIQ content attribution, creator rights, and copyright takedown policies.',
+  },
+  privacy: {
+    title: 'Privacy Policy — SKILLIQ',
+    description:
+      'Read how SKILLIQ collects, protects, and deletes account data, learning records, offline caches, and YouTube API metadata.',
+  },
+  terms: {
+    title: 'Terms of Service — SKILLIQ',
+    description:
+      'Review the Terms of Service governing SKILLIQ courses, projects, masterclasses, certificates, community conduct, and desktop software.',
+  },
+  cookies: {
+    title: 'Cookie & Local Storage Policy — SKILLIQ',
+    description:
+      'Learn how SKILLIQ uses essential authentication storage, theme/language preferences, offline caches, and embedded YouTube player cookies.',
+  },
+  accessibility: {
+    title: 'Accessibility Statement — SKILLIQ',
+    description:
+      'Learn about SKILLIQ accessibility standards including keyboard navigation, contrast, captions, RTL Arabic layout, and reduced motion.',
   },
   'my-learning': {
     title: 'My Learning — SKILLIQ',
@@ -110,17 +148,31 @@ const ROUTE_META: Partial<Record<AppRoute, { title: string; description: string 
 
 export function resolveSeoMeta(params: {
   route: AppRoute;
+  canonicalPath?: string;
   customTitle?: string;
   customDescription?: string;
+  imageUrl?: string;
+  ogType?: RouteSeoMeta['ogType'];
+  jsonLd?: Record<string, unknown> | null;
   origin?: string;
 }): RouteSeoMeta {
-  const { route, customTitle, customDescription, origin } = params;
+  const {
+    route,
+    canonicalPath,
+    customTitle,
+    customDescription,
+    imageUrl,
+    ogType,
+    jsonLd,
+    origin,
+  } = params;
   const base = ROUTE_META[route];
-  const path = getPathForRoute(route) || '/';
+  const rawPath = canonicalPath || getPathForRoute(route) || '/';
+  const normalizedPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
   const isCanonicalCustomDomain =
     !origin || origin.includes('skilliq1337.online') || origin.includes('vercel.app');
   const canonicalOrigin = isCanonicalCustomDomain ? PRIMARY_SITE_ORIGIN : origin;
-  const canonicalUrl = `${canonicalOrigin}${path === '/' ? '/' : path}`;
+  const canonicalUrl = `${canonicalOrigin}${normalizedPath === '/' ? '/' : normalizedPath}`;
   const isIndexable =
     isGuestAllowedRoute(route) &&
     route !== 'login' &&
@@ -134,6 +186,10 @@ export function resolveSeoMeta(params: {
     robots: isIndexable
       ? 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1'
       : 'noindex, nofollow',
+    ogType: ogType || 'website',
+    imageUrl:
+      imageUrl && /^https?:\/\//i.test(imageUrl) ? imageUrl : DEFAULT_OG_IMAGE_URL,
+    jsonLd: jsonLd || null,
   };
 }
 
@@ -157,17 +213,40 @@ function upsertCanonical(href: string): void {
   link.setAttribute('href', href);
 }
 
+const DYNAMIC_JSON_LD_ID = 'skilliq-dynamic-jsonld';
+
+function upsertDynamicJsonLd(data: Record<string, unknown> | null | undefined): void {
+  const existing = document.getElementById(DYNAMIC_JSON_LD_ID);
+  if (!data) {
+    existing?.remove();
+    return;
+  }
+  const script =
+    existing instanceof HTMLScriptElement
+      ? existing
+      : (() => {
+          const el = document.createElement('script');
+          el.id = DYNAMIC_JSON_LD_ID;
+          el.type = 'application/ld+json';
+          document.head.appendChild(el);
+          return el;
+        })();
+  script.textContent = JSON.stringify(data);
+}
+
 export function applyDocumentSeo(meta: RouteSeoMeta): void {
   if (typeof document === 'undefined') return;
   document.title = meta.title;
   upsertCanonical(meta.canonicalUrl);
   upsertMeta('name', 'description', meta.description);
   upsertMeta('name', 'robots', meta.robots);
+  upsertMeta('property', 'og:type', meta.ogType || 'website');
   upsertMeta('property', 'og:title', meta.title);
   upsertMeta('property', 'og:description', meta.description);
   upsertMeta('property', 'og:url', meta.canonicalUrl);
-  upsertMeta('property', 'og:image', DEFAULT_OG_IMAGE_URL);
+  upsertMeta('property', 'og:image', meta.imageUrl || DEFAULT_OG_IMAGE_URL);
   upsertMeta('name', 'twitter:title', meta.title);
   upsertMeta('name', 'twitter:description', meta.description);
-  upsertMeta('name', 'twitter:image', DEFAULT_OG_IMAGE_URL);
+  upsertMeta('name', 'twitter:image', meta.imageUrl || DEFAULT_OG_IMAGE_URL);
+  upsertDynamicJsonLd(meta.jsonLd);
 }

@@ -4,13 +4,56 @@ copyright: Copyright © 2026 SKILLIQ
 directories:
   output: release
   buildResources: build-resources
+asar: true
+compression: maximum
+npmRebuild: false
+electronLanguages:
+  - en-US
+  - fr
+  - es
+  - ar
 files:
   - dist/**/*
   - "!dist/assets/aistudio/**/*"
   - dist-electron/**/*
   - build-resources/icon.png
   - package.json
+  - "!node_modules/@google/**/*"
+  - "!node_modules/@tailwindcss/**/*"
+  - "!node_modules/@vitejs/**/*"
+  - "!node_modules/@firebase/**/*"
+  - "!node_modules/@grpc/**/*"
+  - "!node_modules/@google-cloud/**/*"
+  - "!node_modules/@opentelemetry/**/*"
+  - "!node_modules/@protobufjs/**/*"
+  - "!node_modules/@types/**/*"
+  - "!node_modules/firebase/**/*"
+  - "!node_modules/firebase-admin/**/*"
+  - "!node_modules/google-gax/**/*"
+  - "!node_modules/google-auth-library/**/*"
+  - "!node_modules/googleapis-common/**/*"
+  - "!node_modules/express/**/*"
+  - "!node_modules/dotenv/**/*"
+  - "!node_modules/jspdf/**/*"
+  - "!node_modules/html2canvas/**/*"
+  - "!node_modules/dompurify/**/*"
+  - "!node_modules/canvg/**/*"
+  - "!node_modules/motion/**/*"
+  - "!node_modules/framer-motion/**/*"
+  - "!node_modules/lucide-react/**/*"
+  - "!node_modules/react/**/*"
+  - "!node_modules/react-dom/**/*"
+  - "!node_modules/vite/**/*"
+  - "!node_modules/vitest/**/*"
+  - "!node_modules/rolldown/**/*"
+  - "!node_modules/lightningcss/**/*"
+  - "!node_modules/esbuild/**/*"
+  - "!node_modules/tsx/**/*"
+  - "!node_modules/typescript/**/*"
+  - "!node_modules/tailwindcss/**/*"
+  - "!node_modules/autoprefixer/**/*"
   - "!**/*.map"
+  - "!**/*.d.ts"
   - "!**/*.p12"
   - "!**/*.pfx"
   - "!**/*.key"
@@ -18,7 +61,6 @@ files:
   - "!**/*.asc"
   - "!**/*.p8"
   - "!build-resources/entitlements*.plist"
-asar: true
 publish:
   provider: github
   owner: skilliq1337

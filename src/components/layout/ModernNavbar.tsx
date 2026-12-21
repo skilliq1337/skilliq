@@ -23,7 +23,6 @@ import {
   Minimize2,
   Minus,
   MonitorDown,
-  Moon,
   PlaySquare,
   RefreshCw,
   Search,
@@ -31,7 +30,6 @@ import {
   ShieldCheck,
   Sparkles,
   Square,
-  Sun,
   Trophy,
   User,
   UserPlus,
@@ -57,6 +55,7 @@ import {
   sanitizePublicDisplayName,
 } from '../../shared/publicProfile.ts';
 import { BrandLogo } from '../common/BrandLogo.tsx';
+import { ThemeToggle } from '../common/ThemeToggle.tsx';
 import { CountryFlag, LANGUAGE_OPTIONS } from '../common/LanguageFlag.tsx';
 import { triggerOpenUpdatePopup } from '../common/UpdateWhatsNewSystem.tsx';
 import {
@@ -255,7 +254,7 @@ export function ModernNavbar({
   useEffect(() => {
     if (activeRoute === 'projects' || (activeRoute === 'course-details' && activeCourseIsProject)) {
       setMegaTarget('projects');
-    } else if (activeRoute === 'masterclasses') {
+    } else if (activeRoute === 'masterclasses' || activeRoute === 'masterclass-details') {
       setMegaTarget('masterclasses');
     } else if (activeRoute === 'explore' || activeRoute === 'categories') {
       setMegaTarget('explore');
@@ -466,7 +465,7 @@ export function ModernNavbar({
       route: 'masterclasses',
       label: t.nav.masterclasses,
       icon: <PlaySquare className="w-4 h-4" />,
-      activeMatch: activeRoute === 'masterclasses',
+      activeMatch: activeRoute === 'masterclasses' || activeRoute === 'masterclass-details',
     },
   ];
 
@@ -613,48 +612,24 @@ export function ModernNavbar({
             </button>
           )}
 
-          {/* Compact Theme button on Mobile/Tablet/Compact Laptop, Full Switch on Desktop >= 1280px */}
-          <button
-            type="button"
-            role="switch"
-            aria-checked={isDark}
-            aria-label={isDark ? t.desktop.themeLight : t.desktop.themeDark}
-            title={isDark ? t.desktop.themeLight : t.desktop.themeDark}
-            onClick={handleToggleTheme}
-            className="hidden min-[480px]:inline-flex xl:hidden w-9 h-9 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/80 hover:bg-slate-50 dark:hover:bg-slate-800 items-center justify-center text-slate-600 dark:text-slate-300 transition-colors shrink-0"
-          >
-            {isDark ? (
-              <Moon className="w-4 h-4 text-blue-400" />
-            ) : (
-              <Sun className="w-4 h-4 text-amber-500" />
-            )}
-          </button>
+          {/* Modern Theme Switch: compact icon on tablet/mobile, sleek sliding switch on desktop */}
+          <ThemeToggle
+            variant="icon"
+            isDark={isDark}
+            onToggle={handleToggleTheme}
+            lightLabel={t.desktop.themeLight}
+            darkLabel={t.desktop.themeDark}
+            className="hidden min-[480px]:inline-flex xl:hidden"
+          />
 
-          <button
-            type="button"
-            role="switch"
-            aria-checked={isDark}
-            aria-label={isDark ? t.desktop.themeLight : t.desktop.themeDark}
-            title={isDark ? t.desktop.themeLight : t.desktop.themeDark}
-            onClick={handleToggleTheme}
-            className="hidden xl:inline-flex relative items-center w-14 h-8 rounded-full border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 shrink-0 cursor-pointer"
-          >
-            <span className="w-full flex items-center justify-between px-2 text-slate-400 dark:text-slate-500 pointer-events-none">
-              <Sun className={`w-3.5 h-3.5 transition-colors ${!isDark ? 'text-amber-500' : ''}`} />
-              <Moon className={`w-3.5 h-3.5 transition-colors ${isDark ? 'text-blue-400' : ''}`} />
-            </span>
-            <span
-              className={`absolute top-[3px] w-6 h-6 rounded-full bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700 shadow-sm flex items-center justify-center transition-all duration-200 pointer-events-none ${
-                isDark ? 'start-[27px]' : 'start-[3px]'
-              }`}
-            >
-              {isDark ? (
-                <Moon className="w-3.5 h-3.5 text-blue-400" />
-              ) : (
-                <Sun className="w-3.5 h-3.5 text-amber-500" />
-              )}
-            </span>
-          </button>
+          <ThemeToggle
+            variant="switch"
+            isDark={isDark}
+            onToggle={handleToggleTheme}
+            lightLabel={t.desktop.themeLight}
+            darkLabel={t.desktop.themeDark}
+            className="hidden xl:inline-flex"
+          />
 
           {/* Modern Multi-Language Button with Country Flags */}
           <div className="relative hidden min-[480px]:block">
@@ -1529,23 +1504,13 @@ export function ModernNavbar({
               <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
                 {t.desktop.themeLabel}
               </span>
-              <button
-                type="button"
-                onClick={handleToggleTheme}
-                className="h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold inline-flex items-center gap-2 text-slate-700 dark:text-slate-200"
-              >
-                {isDark ? (
-                  <>
-                    <Moon className="w-3.5 h-3.5 text-blue-400" />
-                    <span>{t.desktop.themeDark}</span>
-                  </>
-                ) : (
-                  <>
-                    <Sun className="w-3.5 h-3.5 text-amber-500" />
-                    <span>{t.desktop.themeLight}</span>
-                  </>
-                )}
-              </button>
+              <ThemeToggle
+                variant="switch"
+                isDark={isDark}
+                onToggle={handleToggleTheme}
+                lightLabel={t.desktop.themeLight}
+                darkLabel={t.desktop.themeDark}
+              />
             </div>
 
             <div className="grid grid-cols-4 gap-1.5">

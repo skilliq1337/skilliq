@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import zlib from 'node:zlib';
 import dotenv from 'dotenv';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { cert, getApp, getApps, initializeApp, type ServiceAccount } from 'firebase-admin/app';
@@ -30,12 +31,16 @@ import {
   loadChannelReleaseManifest,
   resolvePermanentDownloadRequest,
 } from './src/lib/downloadResolver.ts';
-import { isReleaseAliasChannel } from './packages/release-contracts/src/index.ts';
+import {
+  isReleaseAliasChannel,
+  isTrustedReleaseDownloadUrl,
+} from './packages/release-contracts/src/index.ts';
 import {
   getChangelogEntryForVersion,
   getLatestChangelogEntry,
 } from './src/shared/changelog.ts';
 import type {
+  CreatorChannel,
   VideoLesson,
   WatchedInterval,
   YouTubeCommentItem,
@@ -245,22 +250,7 @@ async function probeFirestoreHealth(forceRefresh = false): Promise<FirestoreHeal
       checkedAtMs: now,
     };
   } catch (err) {
-    const rawMsg = (err instanceof Error ? err.message : String(err || '')).toLowerCase();
-    let state: FirestoreHealthState = 'unavailable';
-    if (
-      rawMsg.includes('default credentials') ||
-      rawMsg.includes('could not load') ||
-      rawMsg.includes('unable to detect')
-    ) {
-      state = 'credentials_missing';
-    } else if (rawMsg.includes('permission_denied') || rawMsg.includes('missing or insufficient permissions')) {
-      state = 'permission_denied';
-    }
-    firestoreHealthCache = {
-      connected: false,
-      state,
-      checkedAtMs: now,
-    };
+    return recordFirestoreError(err);
   } finally {
     if (timeoutId) clearTimeout(timeoutId);
   }
@@ -268,13 +258,54 @@ async function probeFirestoreHealth(forceRefresh = false): Promise<FirestoreHeal
   return firestoreHealthCache;
 }
 
-// In-memory YouTube metadata TTL cache (15 minutes) to conserve API quota
+function classifyFirestoreError(err: unknown): FirestoreHealthState | null {
+  const rawMsg = (err instanceof Error ? err.message : String(err || '')).toLowerCase();
+  if (
+    rawMsg.includes('default credentials') ||
+    rawMsg.includes('could not load') ||
+    rawMsg.includes('unable to detect')
+  ) {
+    return 'credentials_missing';
+  }
+  if (
+    rawMsg.includes('permission_denied') ||
+    rawMsg.includes('missing or insufficient permissions')
+  ) {
+    return 'permission_denied';
+  }
+  return null;
+}
+
+function isFirestorePermissionOrAuthError(err: unknown): boolean {
+  return classifyFirestoreError(err) !== null;
+}
+
+function recordFirestoreError(err: unknown): FirestoreHealthSnapshot {
+  const classified = classifyFirestoreError(err);
+  const snapshot: FirestoreHealthSnapshot = {
+    connected: false,
+    state: classified ?? 'unavailable',
+    checkedAtMs: Date.now(),
+  };
+  firestoreHealthCache = snapshot;
+  return snapshot;
+}
+
+// In-memory YouTube metadata TTL cache (10 minutes for fresh metrics while conserving quota)
 interface CacheEntry<T> {
   value: T;
   expiresAt: number;
 }
 const ytCache = new Map<string, CacheEntry<unknown>>();
-const CACHE_TTL_MS = 15 * 60 * 1000;
+const CACHE_TTL_MS = 5 * 60 * 1000;
+const COURSE_SYNC_COOLDOWN_MS = 5 * 60 * 1000;
+const CHANNEL_SYNC_COOLDOWN_MS = 5 * 60 * 1000;
+const AUTO_SYNC_INTERVAL_MS = 60 * 60 * 1000;
+const courseSyncTimestamps = new Map<string, number>();
+const channelSyncTimestamps = new Map<string, number>();
+const lastKnownChannelNames = new Map<string, string>();
+let autoSyncInFlight = false;
+let lastFullAutoSyncAt = 0;
 
 function getCached<T>(key: string): T | null {
   const entry = ytCache.get(key);
@@ -286,12 +317,22 @@ function getCached<T>(key: string): T | null {
   return entry.value as T;
 }
 
-function setCached<T>(key: string, value: T): void {
-  if (ytCache.size > 200) {
+function setCached<T>(key: string, value: T, ttlMs = CACHE_TTL_MS): void {
+  if (ytCache.size >= 1000) {
     const firstKey = ytCache.keys().next().value;
     if (firstKey) ytCache.delete(firstKey);
   }
-  ytCache.set(key, { value, expiresAt: Date.now() + CACHE_TTL_MS });
+  ytCache.set(key, { value, expiresAt: Date.now() + ttlMs });
+}
+
+function parseStatCount(raw: string | number | null | undefined): number | null {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const num = typeof raw === 'number' ? raw : Number(raw);
+  return Number.isFinite(num) && num >= 0 ? num : null;
+}
+
+function sanitizeDocId(raw: string): string {
+  return raw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 150);
 }
 
 // Sliding-window rate limiter per IP (with bounded map cleanup)
@@ -425,29 +466,148 @@ async function fetchYouTubeJson<T>(endpoint: string, params: Record<string, stri
   return (await response.json()) as T;
 }
 
-async function fetchChannelDetails(channelId: string) {
+interface YouTubeChannelApiItem {
+  id: string;
+  snippet?: {
+    title?: string;
+    customUrl?: string;
+    description?: string;
+    thumbnails?: { high?: { url?: string }; medium?: { url?: string }; default?: { url?: string } };
+  };
+  statistics?: {
+    subscriberCount?: string;
+    hiddenSubscriberCount?: boolean;
+    videoCount?: string;
+  };
+  brandingSettings?: {
+    image?: {
+      bannerExternalUrl?: string;
+    };
+  };
+}
+
+function normalizeYouTubeBannerUrl(rawUrl?: string): string {
+  if (!rawUrl || typeof rawUrl !== 'string') return '';
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return '';
+    const host = parsed.hostname.toLowerCase();
+    const allowedHost =
+      host === 'yt3.ggpht.com' ||
+      host.endsWith('.googleusercontent.com') ||
+      host.endsWith('.ggpht.com') ||
+      host.endsWith('.ytimg.com');
+    if (!allowedHost) return '';
+    let result = parsed.toString();
+    if (
+      (host.endsWith('.googleusercontent.com') || host.endsWith('.ggpht.com')) &&
+      !/=[sw]\d+/.test(result)
+    ) {
+      result = `${result}=w1707-fcrop64=1,00005a57ffffa5a8-k-c0xffffffff-no-nd-rj`;
+    }
+    return result.length <= 512 ? result : '';
+  } catch {
+    return '';
+  }
+}
+
+function normalizeYouTubeHandle(rawHandle?: string): string {
+  if (!rawHandle || typeof rawHandle !== 'string') return '';
+  const cleaned = rawHandle.trim();
+  if (!cleaned) return '';
+  const withAt = cleaned.startsWith('@') ? cleaned : `@${cleaned}`;
+  if (!/^@[a-zA-Z0-9._-]{1,98}$/.test(withAt)) return '';
+  return withAt.slice(0, 100);
+}
+
+function buildCreatorChannelFromApiItem(item: YouTubeChannelApiItem, nowIso: string): CreatorChannel {
+  const hiddenSubs =
+    Boolean(item.statistics?.hiddenSubscriberCount) || !item.statistics?.subscriberCount;
+  const customUrl = normalizeYouTubeHandle(item.snippet?.customUrl);
+  const bannerUrl = normalizeYouTubeBannerUrl(item.brandingSettings?.image?.bannerExternalUrl);
+  const channelUrl = customUrl
+    ? `https://www.youtube.com/${customUrl}`
+    : `https://www.youtube.com/channel/${encodeURIComponent(item.id)}`;
+
+  const channel: CreatorChannel = {
+    channelId: item.id,
+    channelName: (item.snippet?.title || 'YouTube Creator').slice(0, 160),
+    description: (item.snippet?.description || '').slice(0, 5000),
+    thumbnailUrl:
+      item.snippet?.thumbnails?.high?.url ||
+      item.snippet?.thumbnails?.medium?.url ||
+      item.snippet?.thumbnails?.default?.url ||
+      '',
+    subscriberCount: hiddenSubs ? null : parseStatCount(item.statistics?.subscriberCount),
+    subscriberCountHidden: hiddenSubs,
+    videoCount: parseStatCount(item.statistics?.videoCount),
+    channelUrl: channelUrl.slice(0, 256),
+    syncedAt: nowIso,
+  };
+  if (customUrl) channel.customUrl = customUrl;
+  if (bannerUrl) channel.bannerUrl = bannerUrl;
+  return channel;
+}
+
+async function propagateCreatorMetadataToCatalog(channel: CreatorChannel): Promise<void> {
+  if (!adminDb || !channel.channelId || !channel.channelName) return;
+  const fsHealth = await probeFirestoreHealth();
+  if (fsHealth.state !== 'ready') return;
+  const safeName = channel.channelName.slice(0, 160);
+  try {
+    const [coursesSnap, mcSnap, videosSnap] = await Promise.all([
+      adminDb.collection('courses').where('channelId', '==', channel.channelId).limit(200).get(),
+      adminDb.collection('masterclasses').where('channelId', '==', channel.channelId).limit(200).get(),
+      adminDb.collection('videos').where('channelId', '==', channel.channelId).limit(500).get(),
+    ]);
+
+    const refsToUpdate: FirebaseFirestore.DocumentReference[] = [];
+    for (const docSnap of coursesSnap.docs) {
+      if (docSnap.data()?.channelName !== safeName) refsToUpdate.push(docSnap.ref);
+    }
+    for (const docSnap of mcSnap.docs) {
+      if (docSnap.data()?.channelName !== safeName) refsToUpdate.push(docSnap.ref);
+    }
+    for (const docSnap of videosSnap.docs) {
+      if (docSnap.data()?.channelName !== safeName) refsToUpdate.push(docSnap.ref);
+    }
+
+    const nowIso = new Date().toISOString();
+    for (let i = 0; i < refsToUpdate.length; i += 400) {
+      const batch = adminDb.batch();
+      for (const ref of refsToUpdate.slice(i, i + 400)) {
+        batch.set(ref, { channelName: safeName, updatedAt: nowIso }, { merge: true });
+      }
+      await batch.commit();
+    }
+    lastKnownChannelNames.set(channel.channelId, safeName);
+  } catch (err) {
+    if (isFirestorePermissionOrAuthError(err)) {
+      recordFirestoreError(err);
+      return;
+    }
+    console.warn(
+      `[yt-sync-creator] Failed propagating metadata for ${channel.channelId}:`,
+      err instanceof Error ? err.message : 'unknown'
+    );
+  }
+}
+
+async function fetchChannelDetails(channelId: string, options?: { bypassCache?: boolean }) {
   const cacheKey = `channel:${channelId}`;
-  const cached = getCached<YouTubeVideoImportResult['channel']>(cacheKey);
-  if (cached) return cached;
+  if (!options?.bypassCache) {
+    const cached = getCached<YouTubeVideoImportResult['channel']>(cacheKey);
+    if (cached) return cached;
+  }
 
   interface ChannelApiResponse {
-    items?: Array<{
-      id: string;
-      snippet?: {
-        title?: string;
-        description?: string;
-        thumbnails?: { high?: { url?: string }; medium?: { url?: string }; default?: { url?: string } };
-      };
-      statistics?: {
-        subscriberCount?: string;
-        hiddenSubscriberCount?: boolean;
-        videoCount?: string;
-      };
-    }>;
+    items?: YouTubeChannelApiItem[];
   }
 
   const data = await fetchYouTubeJson<ChannelApiResponse>('channels', {
-    part: 'snippet,statistics',
+    part: 'snippet,statistics,brandingSettings',
     id: channelId,
   });
 
@@ -456,25 +616,92 @@ async function fetchChannelDetails(channelId: string) {
     throw new Error('YouTube channel not found');
   }
 
-  const hiddenSubs = Boolean(item.statistics?.hiddenSubscriberCount) || !item.statistics?.subscriberCount;
-  const channel: YouTubeVideoImportResult['channel'] = {
-    channelId: item.id,
-    channelName: item.snippet?.title || 'YouTube Creator',
-    description: item.snippet?.description || '',
-    thumbnailUrl:
-      item.snippet?.thumbnails?.high?.url ||
-      item.snippet?.thumbnails?.medium?.url ||
-      item.snippet?.thumbnails?.default?.url ||
-      '',
-    subscriberCount: hiddenSubs ? null : Number(item.statistics?.subscriberCount || 0),
-    subscriberCountHidden: hiddenSubs,
-    videoCount: item.statistics?.videoCount ? Number(item.statistics.videoCount) : null,
-    channelUrl: `https://www.youtube.com/channel/${encodeURIComponent(item.id)}`,
-    syncedAt: new Date().toISOString(),
-  };
-
+  const channel = buildCreatorChannelFromApiItem(item, new Date().toISOString());
   setCached(cacheKey, channel);
   return channel;
+}
+
+async function fetchChannelsBatch(
+  channelIds: string[],
+  options?: { bypassCache?: boolean }
+): Promise<Map<string, CreatorChannel>> {
+  interface ChannelApiResponse {
+    items?: YouTubeChannelApiItem[];
+  }
+
+  const map = new Map<string, CreatorChannel>();
+  const uniqueIds = Array.from(new Set(channelIds.filter(Boolean)));
+  const missing: string[] = [];
+
+  for (const id of uniqueIds) {
+    const cached = options?.bypassCache ? null : getCached<CreatorChannel>(`channel:${id}`);
+    if (cached) {
+      map.set(id, cached);
+    } else {
+      missing.push(id);
+    }
+  }
+
+  for (let i = 0; i < missing.length; i += 50) {
+    const chunk = missing.slice(i, i + 50);
+    const data = await fetchYouTubeJson<ChannelApiResponse>('channels', {
+      part: 'snippet,statistics,brandingSettings',
+      id: chunk.join(','),
+    });
+    const nowIso = new Date().toISOString();
+    for (const item of data.items || []) {
+      const channel = buildCreatorChannelFromApiItem(item, nowIso);
+      setCached(`channel:${item.id}`, channel);
+      map.set(item.id, channel);
+    }
+  }
+
+  return map;
+}
+
+async function fetchPlaylistItemsAllPages(
+  playlistId: string,
+  maxPages = 4
+): Promise<Array<{ videoId: string; position: number; title: string }>> {
+  interface PlaylistItemsResponse {
+    nextPageToken?: string;
+    items?: Array<{
+      snippet?: {
+        position?: number;
+        title?: string;
+        resourceId?: { videoId?: string };
+      };
+    }>;
+  }
+
+  const orderedItems: Array<{ videoId: string; position: number; title: string }> = [];
+  let pageToken: string | undefined;
+  let pageCount = 0;
+
+  do {
+    const params: Record<string, string> = {
+      part: 'snippet',
+      playlistId,
+      maxResults: '50',
+    };
+    if (pageToken) params.pageToken = pageToken;
+    const itemsRes = await fetchYouTubeJson<PlaylistItemsResponse>('playlistItems', params);
+
+    for (const entry of itemsRes.items || []) {
+      const vid = entry.snippet?.resourceId?.videoId;
+      if (vid) {
+        orderedItems.push({
+          videoId: vid,
+          position: entry.snippet?.position ?? orderedItems.length,
+          title: entry.snippet?.title || 'Unavailable video',
+        });
+      }
+    }
+    pageToken = itemsRes.nextPageToken;
+    pageCount += 1;
+  } while (pageToken && pageCount < maxPages);
+
+  return orderedItems;
 }
 
 async function fetchVideosMetadata(videoIds: string[]) {
@@ -500,9 +727,10 @@ async function fetchVideosMetadata(videoIds: string[]) {
     }>;
   }
 
+  const uniqueIds = Array.from(new Set(videoIds.filter(Boolean)));
   const map = new Map<string, NonNullable<VideosApiResponse['items']>[number]>();
-  for (let i = 0; i < videoIds.length; i += 50) {
-    const chunk = videoIds.slice(i, i + 50);
+  for (let i = 0; i < uniqueIds.length; i += 50) {
+    const chunk = uniqueIds.slice(i, i + 50);
     const data = await fetchYouTubeJson<VideosApiResponse>('videos', {
       part: 'snippet,contentDetails,statistics,status',
       id: chunk.join(','),
@@ -512,6 +740,694 @@ async function fetchVideosMetadata(videoIds: string[]) {
     }
   }
   return map;
+}
+
+function aggregateVideoStats(
+  videoIds: string[],
+  metaMap: Map<
+    string,
+    {
+      contentDetails?: { duration?: string };
+      statistics?: { viewCount?: string; likeCount?: string; commentCount?: string };
+    }
+  >
+): YouTubePublicStatsItem {
+  let viewsSum = 0;
+  let hasViews = false;
+  let likesSum = 0;
+  let hasLikes = false;
+  let commentsSum = 0;
+  let hasComments = false;
+  let totalDurationSeconds = 0;
+
+  for (const vid of videoIds) {
+    const meta = metaMap.get(vid);
+    const st = meta?.statistics;
+    const v = parseStatCount(st?.viewCount);
+    if (v !== null) {
+      viewsSum += v;
+      hasViews = true;
+    }
+    const l = parseStatCount(st?.likeCount);
+    if (l !== null) {
+      likesSum += l;
+      hasLikes = true;
+    }
+    const c = parseStatCount(st?.commentCount);
+    if (c !== null) {
+      commentsSum += c;
+      hasComments = true;
+    }
+    if (meta?.contentDetails?.duration) {
+      totalDurationSeconds += parseIso8601Duration(meta.contentDetails.duration);
+    }
+  }
+
+  return {
+    viewCount: hasViews ? viewsSum : null,
+    likeCount: hasLikes ? likesSum : null,
+    commentCount: hasComments ? commentsSum : null,
+    lessonCount: videoIds.length,
+    totalDurationSeconds,
+  };
+}
+
+async function syncCourseFromYouTube(
+  courseId: string,
+  options?: { force?: boolean }
+): Promise<{
+  updated: boolean;
+  skipped?: boolean;
+  addedCount: number;
+  updatedCount: number;
+  removedCount: number;
+  stats?: YouTubePublicStatsItem;
+  channel?: CreatorChannel | null;
+}> {
+  const emptyResult = {
+    updated: false,
+    skipped: true,
+    addedCount: 0,
+    updatedCount: 0,
+    removedCount: 0,
+  };
+
+  if (!adminDb || !getYouTubeApiKey()) return emptyResult;
+  const safeCourseId = sanitizeDocId(courseId);
+  if (!safeCourseId) return emptyResult;
+
+  const lastRun = courseSyncTimestamps.get(safeCourseId) || 0;
+  if (!options?.force && Date.now() - lastRun < COURSE_SYNC_COOLDOWN_MS) {
+    return emptyResult;
+  }
+
+  const fsHealth = await probeFirestoreHealth();
+  if (fsHealth.state !== 'ready') {
+    return emptyResult;
+  }
+
+  courseSyncTimestamps.set(safeCourseId, Date.now());
+
+  const courseRef = adminDb.collection('courses').doc(safeCourseId);
+  let courseSnap: FirebaseFirestore.DocumentSnapshot;
+  try {
+    courseSnap = await courseRef.get();
+  } catch (err) {
+    if (isFirestorePermissionOrAuthError(err)) {
+      recordFirestoreError(err);
+      return emptyResult;
+    }
+    throw err;
+  }
+  if (!courseSnap.exists) return emptyResult;
+
+  const courseData = courseSnap.data() as Record<string, unknown>;
+  if (courseData.isFixture === true || typeof courseData.playlistId !== 'string') {
+    return emptyResult;
+  }
+  const playlistId = extractYouTubePlaylistId(courseData.playlistId);
+  if (!playlistId) return emptyResult;
+
+  interface PlaylistResponse {
+    items?: Array<{
+      id: string;
+      snippet?: {
+        title?: string;
+        description?: string;
+        channelId?: string;
+        thumbnails?: {
+          maxres?: { url?: string };
+          high?: { url?: string };
+          medium?: { url?: string };
+        };
+      };
+      contentDetails?: { itemCount?: number };
+    }>;
+  }
+
+  const playlistRes = await fetchYouTubeJson<PlaylistResponse>('playlists', {
+    part: 'snippet,contentDetails',
+    id: playlistId,
+  });
+  const playlistItem = playlistRes.items?.[0];
+  if (!playlistItem || !playlistItem.snippet?.channelId) return emptyResult;
+
+  const orderedItems = await fetchPlaylistItemsAllPages(playlistId, 10);
+  if (orderedItems.length === 0 && (playlistItem.contentDetails?.itemCount ?? 0) > 0) {
+    return emptyResult;
+  }
+
+  const [channelMap, videoDetailsMap, existingVideosSnap] = await Promise.all([
+    fetchChannelsBatch([playlistItem.snippet.channelId], { bypassCache: Boolean(options?.force) }),
+    fetchVideosMetadata(orderedItems.map((i) => i.videoId)),
+    adminDb.collection('videos').where('courseId', '==', safeCourseId).get(),
+  ]);
+
+  const channel = channelMap.get(playlistItem.snippet.channelId) || null;
+  const existingByVideoId = new Map<string, { docId: string; data: Record<string, unknown> }>();
+  for (const docSnap of existingVideosSnap.docs) {
+    const d = docSnap.data() as Record<string, unknown>;
+    if (typeof d.videoId === 'string') {
+      existingByVideoId.set(d.videoId, { docId: docSnap.id, data: d });
+    }
+  }
+
+  const activeVideoIds = new Set<string>();
+  const stats = aggregateVideoStats(
+    orderedItems.map((i) => i.videoId),
+    videoDetailsMap
+  );
+  const nowIso = new Date().toISOString();
+
+  let addedCount = 0;
+  let updatedCount = 0;
+  let removedCount = 0;
+
+  const batchOps: Array<
+    | { type: 'set'; ref: FirebaseFirestore.DocumentReference; data: Record<string, unknown>; merge?: boolean }
+    | { type: 'delete'; ref: FirebaseFirestore.DocumentReference }
+  > = [];
+
+  for (let idx = 0; idx < orderedItems.length; idx += 1) {
+    const entry = orderedItems[idx];
+    if (activeVideoIds.has(entry.videoId)) continue;
+    activeVideoIds.add(entry.videoId);
+
+    const meta = videoDetailsMap.get(entry.videoId);
+    const isAvailable =
+      Boolean(meta) &&
+      meta?.status?.privacyStatus !== 'private' &&
+      entry.title !== 'Deleted video' &&
+      entry.title !== 'Private video';
+
+    const existing = existingByVideoId.get(entry.videoId);
+    const lessonId = existing?.docId || sanitizeDocId(`${safeCourseId}_v_${entry.videoId}_${idx}`);
+    const thumb =
+      meta?.snippet?.thumbnails?.maxres?.url ||
+      meta?.snippet?.thumbnails?.high?.url ||
+      meta?.snippet?.thumbnails?.medium?.url ||
+      (typeof existing?.data.thumbnailUrl === 'string' ? existing.data.thumbnailUrl : '');
+
+    const lessonDoc: VideoLesson = {
+      id: lessonId,
+      courseId: safeCourseId,
+      playlistId,
+      videoId: entry.videoId,
+      orderIndex: idx,
+      title: (meta?.snippet?.title || entry.title || 'Unavailable video').slice(0, 220),
+      description: (meta?.snippet?.description || '').slice(0, 5000),
+      thumbnailUrl: thumb,
+      durationSeconds: parseIso8601Duration(meta?.contentDetails?.duration),
+      channelId: channel?.channelId || playlistItem.snippet.channelId,
+      channelName:
+        channel?.channelName ||
+        (typeof courseData.channelName === 'string' ? courseData.channelName : 'YouTube Creator'),
+      publishedAt: meta?.snippet?.publishedAt || (existing?.data.publishedAt as string | undefined),
+      viewCount: parseStatCount(meta?.statistics?.viewCount),
+      likeCount: parseStatCount(meta?.statistics?.likeCount),
+      commentCount: parseStatCount(meta?.statistics?.commentCount),
+      isAvailable,
+    };
+
+    if (!existing) {
+      addedCount += 1;
+    } else if (
+      existing.data.title !== lessonDoc.title ||
+      existing.data.description !== lessonDoc.description ||
+      existing.data.channelName !== lessonDoc.channelName ||
+      existing.data.orderIndex !== lessonDoc.orderIndex ||
+      existing.data.durationSeconds !== lessonDoc.durationSeconds ||
+      existing.data.isAvailable !== lessonDoc.isAvailable ||
+      existing.data.viewCount !== lessonDoc.viewCount ||
+      existing.data.likeCount !== lessonDoc.likeCount ||
+      existing.data.commentCount !== lessonDoc.commentCount ||
+      existing.data.thumbnailUrl !== lessonDoc.thumbnailUrl
+    ) {
+      updatedCount += 1;
+    }
+
+    batchOps.push({
+      type: 'set',
+      ref: adminDb.collection('videos').doc(lessonId),
+      data: lessonDoc as unknown as Record<string, unknown>,
+      merge: true,
+    });
+  }
+
+  for (const [vid, existing] of existingByVideoId.entries()) {
+    if (!activeVideoIds.has(vid)) {
+      removedCount += 1;
+      batchOps.push({
+        type: 'delete',
+        ref: adminDb.collection('videos').doc(existing.docId),
+      });
+    }
+  }
+
+  const playlistThumb =
+    playlistItem.snippet.thumbnails?.maxres?.url ||
+    playlistItem.snippet.thumbnails?.high?.url ||
+    playlistItem.snippet.thumbnails?.medium?.url ||
+    (typeof courseData.thumbnailUrl === 'string' ? courseData.thumbnailUrl : '');
+
+  const courseUpdate: Record<string, unknown> = {
+    lessonCount: activeVideoIds.size,
+    totalDurationSeconds: stats.totalDurationSeconds || 0,
+    viewCount: stats.viewCount,
+    likeCount: stats.likeCount,
+    commentCount: stats.commentCount,
+    statsSyncedAt: nowIso,
+    updatedAt: nowIso,
+  };
+  if (playlistThumb) courseUpdate.thumbnailUrl = playlistThumb;
+  if (channel) {
+    courseUpdate.channelName = channel.channelName;
+  }
+
+  batchOps.push({ type: 'set', ref: courseRef, data: courseUpdate, merge: true });
+  batchOps.push({
+    type: 'set',
+    ref: adminDb.collection('playlists').doc(playlistId),
+    data: {
+      playlistId,
+      title: (playlistItem.snippet.title || String(courseData.title || 'Playlist')).slice(0, 200),
+      description: (playlistItem.snippet.description || '').slice(0, 5000),
+      channelId: playlistItem.snippet.channelId,
+      itemCount: activeVideoIds.size,
+      syncedAt: nowIso,
+    },
+    merge: true,
+  });
+
+  if (channel) {
+    batchOps.push({
+      type: 'set',
+      ref: adminDb.collection('creators').doc(channel.channelId),
+      data: channel as unknown as Record<string, unknown>,
+      merge: true,
+    });
+  }
+
+  // Commit in Firestore-safe batches of 400 operations
+  for (let i = 0; i < batchOps.length; i += 400) {
+    const chunk = batchOps.slice(i, i + 400);
+    const batch = adminDb.batch();
+    for (const op of chunk) {
+      if (op.type === 'set') {
+        batch.set(op.ref, op.data, { merge: op.merge ?? true });
+      } else {
+        batch.delete(op.ref);
+      }
+    }
+    await batch.commit();
+  }
+
+  setCached(`pubstats:p:${playlistId}`, {
+    ...stats,
+    lessonCount: activeVideoIds.size,
+  });
+
+  if (channel && courseData.channelName !== channel.channelName) {
+    void propagateCreatorMetadataToCatalog(channel);
+  }
+
+  return {
+    updated: true,
+    addedCount,
+    updatedCount,
+    removedCount,
+    stats: { ...stats, lessonCount: activeVideoIds.size },
+    channel,
+  };
+}
+
+async function runAutomaticYouTubeCatalogSync(options?: { force?: boolean }): Promise<{
+  skipped?: boolean;
+  coursesSynced: number;
+  videosAdded: number;
+  videosRemoved: number;
+  masterclassesSynced: number;
+  creatorsSynced: number;
+}> {
+  const result = {
+    coursesSynced: 0,
+    videosAdded: 0,
+    videosRemoved: 0,
+    masterclassesSynced: 0,
+    creatorsSynced: 0,
+  };
+
+  if (autoSyncInFlight || !adminDb || !getYouTubeApiKey()) {
+    return { ...result, skipped: true };
+  }
+  if (!options?.force && Date.now() - lastFullAutoSyncAt < AUTO_SYNC_INTERVAL_MS) {
+    return { ...result, skipped: true };
+  }
+
+  autoSyncInFlight = true;
+  try {
+    const fsHealth = await probeFirestoreHealth();
+    if (fsHealth.state !== 'ready') {
+      return { ...result, skipped: true };
+    }
+
+    const [coursesSnap, mcSnap, creatorsSnap] = await Promise.all([
+      adminDb.collection('courses').where('status', '==', 'published').limit(300).get(),
+      adminDb.collection('masterclasses').where('status', '==', 'published').limit(300).get(),
+      adminDb.collection('creators').limit(300).get(),
+    ]);
+
+    // 1. Sync courses/projects playlists in small polite chunks
+    const courseDocs = coursesSnap.docs.filter((d) => d.data()?.isFixture !== true);
+    for (let i = 0; i < courseDocs.length; i += 2) {
+      const pair = courseDocs.slice(i, i + 2);
+      await Promise.all(
+        pair.map(async (docSnap) => {
+          try {
+            const syncRes = await syncCourseFromYouTube(docSnap.id, { force: options?.force });
+            if (syncRes.updated) {
+              result.coursesSynced += 1;
+              result.videosAdded += syncRes.addedCount;
+              result.videosRemoved += syncRes.removedCount;
+            }
+          } catch (err) {
+            console.warn(
+              `[yt-auto-sync] Course ${docSnap.id} sync skipped:`,
+              err instanceof Error ? err.message : 'error'
+            );
+          }
+        })
+      );
+    }
+
+    // 2. Sync masterclasses in batched video API calls (50 per request)
+    const mcDocs = mcSnap.docs.filter(
+      (d) => d.data()?.isFixture !== true && typeof d.data()?.videoId === 'string'
+    );
+    const mcVideoIds = mcDocs
+      .map((d) => String(d.data()?.videoId || ''))
+      .filter((id) => /^[a-zA-Z0-9_-]{11}$/.test(id));
+    if (mcVideoIds.length > 0) {
+      const mcMetaMap = await fetchVideosMetadata(mcVideoIds);
+      const nowIso = new Date().toISOString();
+      const mcBatch = adminDb.batch();
+      for (const docSnap of mcDocs) {
+        const d = docSnap.data() as Record<string, unknown>;
+        const vid = String(d.videoId || '');
+        const meta = mcMetaMap.get(vid);
+        if (!meta) continue;
+        const statsItem: YouTubePublicStatsItem = {
+          viewCount: parseStatCount(meta.statistics?.viewCount),
+          likeCount: parseStatCount(meta.statistics?.likeCount),
+          commentCount: parseStatCount(meta.statistics?.commentCount),
+        };
+        setCached(`pubstats:v:${vid}`, statsItem);
+        const updateData: Record<string, unknown> = {
+          viewCount: statsItem.viewCount,
+          likeCount: statsItem.likeCount,
+          commentCount: statsItem.commentCount,
+          updatedAt: nowIso,
+        };
+        const thumb =
+          meta.snippet?.thumbnails?.maxres?.url ||
+          meta.snippet?.thumbnails?.high?.url ||
+          meta.snippet?.thumbnails?.medium?.url;
+        if (thumb) updateData.thumbnailUrl = thumb;
+        if (meta.snippet?.title) updateData.title = meta.snippet.title.slice(0, 200);
+        if (typeof meta.snippet?.description === 'string') {
+          updateData.description = meta.snippet.description.slice(0, 5000);
+        }
+        if (meta.snippet?.channelTitle) {
+          updateData.channelName = meta.snippet.channelTitle.slice(0, 160);
+        }
+        if (meta.contentDetails?.duration) {
+          updateData.durationSeconds = parseIso8601Duration(meta.contentDetails.duration);
+        }
+        mcBatch.set(docSnap.ref, updateData, { merge: true });
+        result.masterclassesSynced += 1;
+      }
+      await mcBatch.commit();
+    }
+
+    // 3. Sync all creator channels in batched API calls (50 per request)
+    const previousCreatorNames = new Map<string, string>();
+    for (const docSnap of creatorsSnap.docs) {
+      const name = docSnap.data()?.channelName;
+      if (typeof name === 'string') previousCreatorNames.set(docSnap.id, name);
+    }
+    const creatorIds = creatorsSnap.docs
+      .map((d) => d.id)
+      .filter((id) => /^[a-zA-Z0-9_-]{10,64}$/.test(id));
+    if (creatorIds.length > 0) {
+      const freshChannels = await fetchChannelsBatch(creatorIds, {
+        bypassCache: Boolean(options?.force),
+      });
+      const crBatch = adminDb.batch();
+      const renamedChannels: CreatorChannel[] = [];
+      for (const channel of freshChannels.values()) {
+        crBatch.set(
+          adminDb.collection('creators').doc(channel.channelId),
+          channel as unknown as Record<string, unknown>,
+          { merge: true }
+        );
+        const prevName = previousCreatorNames.get(channel.channelId);
+        if (prevName && prevName !== channel.channelName) {
+          renamedChannels.push(channel);
+        }
+        result.creatorsSynced += 1;
+      }
+      if (result.creatorsSynced > 0) {
+        await crBatch.commit();
+      }
+      for (const renamed of renamedChannels) {
+        await propagateCreatorMetadataToCatalog(renamed);
+      }
+    }
+
+    lastFullAutoSyncAt = Date.now();
+    console.log(
+      `[yt-auto-sync] Complete: courses=${result.coursesSynced} (+${result.videosAdded}/-${result.videosRemoved} lessons), masterclasses=${result.masterclassesSynced}, creators=${result.creatorsSynced}`
+    );
+    return result;
+  } catch (err) {
+    if (isFirestorePermissionOrAuthError(err)) {
+      recordFirestoreError(err);
+      return result;
+    }
+    console.warn(
+      '[yt-auto-sync] Catalog sync failed:',
+      err instanceof Error ? err.message : 'unknown'
+    );
+    return result;
+  } finally {
+    autoSyncInFlight = false;
+  }
+}
+
+async function persistPublicStatsToFirestore(params: {
+  playlists: Record<string, YouTubePublicStatsItem>;
+  videos: Record<string, YouTubePublicStatsItem>;
+  channels: Record<string, CreatorChannel>;
+}): Promise<void> {
+  if (!adminDb) return;
+  try {
+    const fsHealth = await probeFirestoreHealth();
+    if (fsHealth.state !== 'ready') return;
+    const nowIso = new Date().toISOString();
+    const ops: Array<{ ref: FirebaseFirestore.DocumentReference; data: Record<string, unknown> }> = [];
+
+    const renamedChannels: CreatorChannel[] = [];
+    for (const channel of Object.values(params.channels)) {
+      const prevCachedName = lastKnownChannelNames.get(channel.channelId);
+      if (prevCachedName && prevCachedName !== channel.channelName) {
+        renamedChannels.push(channel);
+      } else {
+        lastKnownChannelNames.set(channel.channelId, channel.channelName);
+      }
+      ops.push({
+        ref: adminDb.collection('creators').doc(channel.channelId),
+        data: channel as unknown as Record<string, unknown>,
+      });
+    }
+
+    const playlistEntries = Object.entries(params.playlists);
+    if (playlistEntries.length > 0) {
+      const coursePromises = playlistEntries.slice(0, 30).map(async ([pid, st]) => {
+        if (st.viewCount === null && st.likeCount === null && st.commentCount === null) return;
+        const snap = await adminDb!.collection('courses').where('playlistId', '==', pid).limit(3).get();
+        for (const docSnap of snap.docs) {
+          ops.push({
+            ref: docSnap.ref,
+            data: {
+              viewCount: st.viewCount,
+              likeCount: st.likeCount,
+              commentCount: st.commentCount,
+              statsSyncedAt: nowIso,
+            },
+          });
+        }
+      });
+      await Promise.all(coursePromises);
+    }
+
+    const videoEntries = Object.entries(params.videos);
+    if (videoEntries.length > 0) {
+      const mcPromises = videoEntries.slice(0, 30).map(async ([vid, st]) => {
+        if (st.viewCount === null && st.likeCount === null && st.commentCount === null) return;
+        const snap = await adminDb!.collection('masterclasses').where('videoId', '==', vid).limit(3).get();
+        for (const docSnap of snap.docs) {
+          ops.push({
+            ref: docSnap.ref,
+            data: {
+              viewCount: st.viewCount,
+              likeCount: st.likeCount,
+              commentCount: st.commentCount,
+              updatedAt: nowIso,
+            },
+          });
+        }
+      });
+      await Promise.all(mcPromises);
+    }
+
+    for (let i = 0; i < ops.length; i += 400) {
+      const batch = adminDb.batch();
+      for (const op of ops.slice(i, i + 400)) {
+        batch.set(op.ref, op.data, { merge: true });
+      }
+      await batch.commit();
+    }
+
+    for (const renamed of renamedChannels) {
+      void propagateCreatorMetadataToCatalog(renamed);
+    }
+  } catch {
+    // Non-blocking background write-through
+  }
+}
+
+async function syncCreatorFromYouTube(
+  channelId: string,
+  options?: { force?: boolean }
+): Promise<{ updated: boolean; skipped?: boolean; channel: CreatorChannel | null }> {
+  if (!getYouTubeApiKey()) {
+    return { updated: false, skipped: true, channel: null };
+  }
+  const lastRun = channelSyncTimestamps.get(channelId) || 0;
+  if (!options?.force && Date.now() - lastRun < CHANNEL_SYNC_COOLDOWN_MS) {
+    const cached = getCached<CreatorChannel>(`channel:${channelId}`);
+    return { updated: false, skipped: true, channel: cached || null };
+  }
+  channelSyncTimestamps.set(channelId, Date.now());
+
+  // Always fetch fresh creator metadata from YouTube (banner, @handle, avatar, name, description, subscribers)
+  const channel = await fetchChannelDetails(channelId, { bypassCache: true });
+
+  // Only persist back to Firestore when the server has valid Firestore IAM permissions
+  if (adminDb) {
+    const fsHealth = await probeFirestoreHealth();
+    if (fsHealth.state === 'ready') {
+      try {
+        const creatorRef = adminDb.collection('creators').doc(channelId);
+        const existingSnap = await creatorRef.get();
+        const existingData = existingSnap.exists
+          ? (existingSnap.data() as Record<string, unknown>)
+          : null;
+        const previousName =
+          typeof existingData?.channelName === 'string' ? existingData.channelName : '';
+
+        await creatorRef.set(channel as unknown as Record<string, unknown>, { merge: true });
+
+        const nameChanged = Boolean(previousName) && previousName !== channel.channelName;
+        if (nameChanged) {
+          await propagateCreatorMetadataToCatalog(channel);
+        } else {
+          lastKnownChannelNames.set(channel.channelId, channel.channelName);
+        }
+      } catch (err) {
+        if (isFirestorePermissionOrAuthError(err)) {
+          recordFirestoreError(err);
+        }
+      }
+    }
+  }
+
+  return { updated: true, channel };
+}
+
+async function persistVideoDetailsToFirestore(
+  videoId: string,
+  details: {
+    stats: YouTubePublicStatsItem;
+    channel: CreatorChannel | null;
+    title?: string;
+    description?: string;
+    thumbnailUrl?: string;
+    durationSeconds?: number;
+  }
+): Promise<void> {
+  if (!adminDb) return;
+  try {
+    const fsHealth = await probeFirestoreHealth();
+    if (fsHealth.state !== 'ready') return;
+    const nowIso = new Date().toISOString();
+    const mcSnap = await adminDb
+      .collection('masterclasses')
+      .where('videoId', '==', videoId)
+      .limit(3)
+      .get();
+
+    const batch = adminDb.batch();
+    let writeCount = 0;
+
+    for (const docSnap of mcSnap.docs) {
+      const update: Record<string, unknown> = {
+        viewCount: details.stats.viewCount,
+        likeCount: details.stats.likeCount,
+        commentCount: details.stats.commentCount,
+        updatedAt: nowIso,
+      };
+      if (details.title) update.title = details.title.slice(0, 200);
+      if (typeof details.description === 'string') {
+        update.description = details.description.slice(0, 5000);
+      }
+      if (details.thumbnailUrl) update.thumbnailUrl = details.thumbnailUrl;
+      if (typeof details.durationSeconds === 'number' && details.durationSeconds > 0) {
+        update.durationSeconds = details.durationSeconds;
+      }
+      if (details.channel?.channelName) {
+        update.channelName = details.channel.channelName.slice(0, 160);
+      }
+      batch.set(docSnap.ref, update, { merge: true });
+      writeCount += 1;
+    }
+
+    if (details.channel) {
+      const prevName = lastKnownChannelNames.get(details.channel.channelId);
+      batch.set(
+        adminDb.collection('creators').doc(details.channel.channelId),
+        details.channel as unknown as Record<string, unknown>,
+        { merge: true }
+      );
+      writeCount += 1;
+      if (writeCount > 0) await batch.commit();
+      if (prevName && prevName !== details.channel.channelName) {
+        await propagateCreatorMetadataToCatalog(details.channel);
+      } else {
+        lastKnownChannelNames.set(details.channel.channelId, details.channel.channelName);
+      }
+      return;
+    }
+
+    if (writeCount > 0) {
+      await batch.commit();
+    }
+  } catch (err) {
+    if (isFirestorePermissionOrAuthError(err)) {
+      recordFirestoreError(err);
+    }
+    // Non-blocking background write-through
+  }
 }
 
 export function resolveDesktopGoogleOAuthCredentials(
@@ -555,10 +1471,73 @@ export async function createBackendApp(
         ? process.env.SERVE_WEB_APP !== 'false' && fs.existsSync(path.join(distPath, 'index.html'))
         : true;
 
-  app.use((_req, res, next) => {
+  app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+
+    // Lightweight zero-dependency gzip compression for text/JSON/asset responses
+    const acceptEncoding = String(req.headers['accept-encoding'] || '');
+    if (acceptEncoding.includes('gzip') && req.method === 'GET' && !req.path.startsWith('/downloads/')) {
+      const origWrite = res.write.bind(res);
+      const origEnd = res.end.bind(res);
+      const chunks: Buffer[] = [];
+      let shouldCompress: boolean | null = null;
+
+      const checkCompressible = () => {
+        if (shouldCompress !== null) return shouldCompress;
+        if (res.getHeader('Content-Encoding')) {
+          shouldCompress = false;
+          return false;
+        }
+        const ct = String(res.getHeader('Content-Type') || '').toLowerCase();
+        shouldCompress =
+          /^(text\/|application\/(json|javascript|xml|manifest\+json)|image\/svg\+xml)/.test(ct);
+        return shouldCompress;
+      };
+
+      res.write = ((chunk: unknown, encodingOrCb?: BufferEncoding | ((err?: Error | null) => void), cb?: (err?: Error | null) => void) => {
+        if (!checkCompressible()) {
+          return origWrite(chunk as never, encodingOrCb as never, cb as never);
+        }
+        if (chunk) {
+          chunks.push(
+            Buffer.isBuffer(chunk)
+              ? chunk
+              : Buffer.from(String(chunk), typeof encodingOrCb === 'string' ? encodingOrCb : 'utf8')
+          );
+        }
+        if (typeof encodingOrCb === 'function') encodingOrCb();
+        else if (cb) cb();
+        return true;
+      }) as typeof res.write;
+
+      res.end = ((chunk?: unknown, encodingOrCb?: BufferEncoding | (() => void), cb?: () => void) => {
+        if (!checkCompressible()) {
+          return origEnd(chunk as never, encodingOrCb as never, cb as never);
+        }
+        if (chunk) {
+          chunks.push(
+            Buffer.isBuffer(chunk)
+              ? chunk
+              : Buffer.from(String(chunk), typeof encodingOrCb === 'string' ? encodingOrCb : 'utf8')
+          );
+        }
+        const raw = Buffer.concat(chunks);
+        if (raw.length < 1024) {
+          res.setHeader('Content-Length', String(raw.length));
+          return origEnd(raw, cb as never);
+        }
+        const gz = zlib.gzipSync(raw, { level: 6 });
+        res.setHeader('Content-Encoding', 'gzip');
+        res.setHeader('Vary', 'Accept-Encoding');
+        res.removeHeader('Content-Length');
+        res.setHeader('Content-Length', String(gz.length));
+        return origEnd(gz, cb as never);
+      }) as typeof res.end;
+    }
+
     next();
   });
 
@@ -628,6 +1607,107 @@ export async function createBackendApp(
 
   app.get('/healthz', (_req, res) => {
     res.json({ status: 'ok', service: 'skilliq-api', timestamp: new Date().toISOString() });
+  });
+
+  // Dynamic XML Sitemap for Google Search indexing (includes every published course, project, masterclass, creator, and legal page)
+  let sitemapCache: { xml: string; expiresAt: number } | null = null;
+  const SITEMAP_CACHE_MS = 15 * 60 * 1000;
+  const escapeXml = (str: string) =>
+    str
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&apos;');
+
+  app.get('/sitemap.xml', async (_req, res) => {
+    const now = Date.now();
+    if (sitemapCache && sitemapCache.expiresAt > now) {
+      res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=900');
+      res.send(sitemapCache.xml);
+      return;
+    }
+
+    const origin = 'https://skilliq1337.online';
+    const staticEntries: Array<{ path: string; freq: string; priority: string }> = [
+      { path: '/', freq: 'daily', priority: '1.0' },
+      { path: '/courses', freq: 'daily', priority: '0.9' },
+      { path: '/projects', freq: 'weekly', priority: '0.9' },
+      { path: '/masterclasses', freq: 'weekly', priority: '0.8' },
+      { path: '/desktop', freq: 'weekly', priority: '0.8' },
+      { path: '/verify', freq: 'monthly', priority: '0.7' },
+      { path: '/about', freq: 'monthly', priority: '0.6' },
+      { path: '/creator', freq: 'monthly', priority: '0.6' },
+      { path: '/support', freq: 'monthly', priority: '0.5' },
+      { path: '/contact', freq: 'monthly', priority: '0.5' },
+      { path: '/privacy', freq: 'monthly', priority: '0.5' },
+      { path: '/terms', freq: 'monthly', priority: '0.5' },
+      { path: '/cookies', freq: 'yearly', priority: '0.4' },
+      { path: '/accessibility', freq: 'yearly', priority: '0.4' },
+      { path: '/copyright', freq: 'yearly', priority: '0.4' },
+    ];
+
+    const urlBlocks = staticEntries.map(
+      (entry) =>
+        `  <url>\n    <loc>${escapeXml(`${origin}${entry.path}`)}</loc>\n    <changefreq>${entry.freq}</changefreq>\n    <priority>${entry.priority}</priority>\n  </url>`
+    );
+
+    if (adminDb) {
+      try {
+        const fsHealth = await probeFirestoreHealth();
+        if (fsHealth.state === 'ready') {
+          const [coursesSnap, mcSnap, creatorsSnap] = await Promise.all([
+            adminDb.collection('courses').where('status', '==', 'published').limit(1000).get(),
+            adminDb.collection('masterclasses').where('status', '==', 'published').limit(1000).get(),
+            adminDb.collection('creators').limit(500).get(),
+          ]);
+
+          for (const docSnap of coursesSnap.docs) {
+            const d = docSnap.data() || {};
+            const isProject = d.contentType === 'project' || d.isProject === true;
+            const loc = `${origin}/${isProject ? 'projects' : 'courses'}/${encodeURIComponent(docSnap.id)}`;
+            const lastmod =
+              typeof d.updatedAt === 'string' && d.updatedAt.length >= 10
+                ? `\n    <lastmod>${escapeXml(d.updatedAt.slice(0, 10))}</lastmod>`
+                : '';
+            urlBlocks.push(
+              `  <url>\n    <loc>${escapeXml(loc)}</loc>${lastmod}\n    <changefreq>weekly</changefreq>\n    <priority>0.8</priority>\n  </url>`
+            );
+          }
+
+          for (const docSnap of mcSnap.docs) {
+            const d = docSnap.data() || {};
+            const loc = `${origin}/masterclasses/${encodeURIComponent(docSnap.id)}`;
+            const lastmod =
+              typeof d.updatedAt === 'string' && d.updatedAt.length >= 10
+                ? `\n    <lastmod>${escapeXml(d.updatedAt.slice(0, 10))}</lastmod>`
+                : '';
+            urlBlocks.push(
+              `  <url>\n    <loc>${escapeXml(loc)}</loc>${lastmod}\n    <changefreq>monthly</changefreq>\n    <priority>0.7</priority>\n  </url>`
+            );
+          }
+
+          for (const docSnap of creatorsSnap.docs) {
+            const loc = `${origin}/creators/${encodeURIComponent(docSnap.id)}`;
+            urlBlocks.push(
+              `  <url>\n    <loc>${escapeXml(loc)}</loc>\n    <changefreq>weekly</changefreq>\n    <priority>0.6</priority>\n  </url>`
+            );
+          }
+        }
+      } catch (err) {
+        if (isFirestorePermissionOrAuthError(err)) {
+          recordFirestoreError(err);
+        }
+        // Non-fatal: still serve static core + legal URLs
+      }
+    }
+
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urlBlocks.join('\n')}\n</urlset>\n`;
+    sitemapCache = { xml, expiresAt: now + SITEMAP_CACHE_MS };
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=900');
+    res.send(xml);
   });
 
   app.get('/api/health', async (req, res) => {
@@ -1090,136 +2170,362 @@ export async function createBackendApp(
     }
   );
 
-  // Public cached YouTube statistics lookup for Home sliders (views, likes, comments)
+  // Public cached YouTube statistics lookup (playlists, videos, and creator channels)
+  // Batches cleanly, paginates large playlists (up to 200 videos), falls back to Firestore,
+  // and persists fresh numbers back to Firestore asynchronously.
   app.post(
     '/api/youtube/public-stats',
-    rateLimit(30, 60_000),
+    rateLimit(60, 60_000),
     async (req: Request, res: Response) => {
-      const body = req.body as { videoIds?: unknown; playlistIds?: unknown };
-      const rawVideoIds = Array.isArray(body?.videoIds)
-        ? body.videoIds
-            .filter((v): v is string => typeof v === 'string' && /^[a-zA-Z0-9_-]{11}$/.test(v))
-            .slice(0, 15)
-        : [];
-      const rawPlaylistIds = Array.isArray(body?.playlistIds)
-        ? body.playlistIds
-            .filter((p): p is string => typeof p === 'string' && /^[a-zA-Z0-9_-]{10,64}$/.test(p))
-            .slice(0, 12)
-        : [];
+      const body = req.body as {
+        videoIds?: unknown;
+        playlistIds?: unknown;
+        channelIds?: unknown;
+      };
+      const rawVideoIds = Array.from(
+        new Set(
+          Array.isArray(body?.videoIds)
+            ? body.videoIds
+                .filter((v): v is string => typeof v === 'string' && /^[a-zA-Z0-9_-]{11}$/.test(v))
+                .slice(0, 40)
+            : []
+        )
+      );
+      const rawPlaylistIds = Array.from(
+        new Set(
+          Array.isArray(body?.playlistIds)
+            ? body.playlistIds
+                .filter(
+                  (p): p is string => typeof p === 'string' && /^[a-zA-Z0-9_-]{10,64}$/.test(p)
+                )
+                .slice(0, 40)
+            : []
+        )
+      );
+      const rawChannelIds = Array.from(
+        new Set(
+          Array.isArray(body?.channelIds)
+            ? body.channelIds
+                .filter(
+                  (c): c is string => typeof c === 'string' && /^[a-zA-Z0-9_-]{10,64}$/.test(c)
+                )
+                .slice(0, 40)
+            : []
+        )
+      );
 
       const response: YouTubePublicStatsResponse = {
         videos: {},
         playlists: {},
+        channels: {},
       };
 
-      if (!getYouTubeApiKey() || (rawVideoIds.length === 0 && rawPlaylistIds.length === 0)) {
+      if (rawVideoIds.length === 0 && rawPlaylistIds.length === 0 && rawChannelIds.length === 0) {
         res.json(response);
         return;
       }
 
+      const freshPlaylists: Record<string, YouTubePublicStatsItem> = {};
+      const freshVideos: Record<string, YouTubePublicStatsItem> = {};
+      const freshChannels: Record<string, CreatorChannel> = {};
+
       try {
-        const uncachedVideoIds: string[] = [];
-        for (const vid of rawVideoIds) {
-          const cached = getCached<YouTubePublicStatsItem>(`pubstats:v:${vid}`);
-          if (cached) {
-            response.videos[vid] = cached;
-          } else {
-            uncachedVideoIds.push(vid);
+        if (getYouTubeApiKey()) {
+          // 1. Videos
+          const uncachedVideoIds: string[] = [];
+          for (const vid of rawVideoIds) {
+            const cached = getCached<YouTubePublicStatsItem>(`pubstats:v:${vid}`);
+            if (cached) {
+              response.videos[vid] = cached;
+            } else {
+              uncachedVideoIds.push(vid);
+            }
           }
-        }
 
-        if (uncachedVideoIds.length > 0) {
-          const vMap = await fetchVideosMetadata(uncachedVideoIds);
-          for (const vid of uncachedVideoIds) {
-            const meta = vMap.get(vid);
-            const item: YouTubePublicStatsItem = {
-              viewCount: meta?.statistics?.viewCount ? Number(meta.statistics.viewCount) : null,
-              likeCount: meta?.statistics?.likeCount ? Number(meta.statistics.likeCount) : null,
-              commentCount: meta?.statistics?.commentCount ? Number(meta.statistics.commentCount) : null,
-            };
-            setCached(`pubstats:v:${vid}`, item);
-            response.videos[vid] = item;
+          if (uncachedVideoIds.length > 0) {
+            try {
+              const vMap = await fetchVideosMetadata(uncachedVideoIds);
+              for (const vid of uncachedVideoIds) {
+                const meta = vMap.get(vid);
+                if (!meta) continue;
+                const item: YouTubePublicStatsItem = {
+                  viewCount: parseStatCount(meta.statistics?.viewCount),
+                  likeCount: parseStatCount(meta.statistics?.likeCount),
+                  commentCount: parseStatCount(meta.statistics?.commentCount),
+                };
+                setCached(`pubstats:v:${vid}`, item);
+                response.videos[vid] = item;
+                freshVideos[vid] = item;
+              }
+            } catch {
+              // Fall back to Firestore below
+            }
           }
-        }
 
-        const uncachedPlaylists: string[] = [];
-        for (const pid of rawPlaylistIds) {
-          const cached = getCached<YouTubePublicStatsItem>(`pubstats:p:${pid}`);
-          if (cached) {
-            response.playlists[pid] = cached;
-          } else {
-            uncachedPlaylists.push(pid);
+          // 2. Playlists (paginated up to 200 items so large courses/projects are accurate!)
+          const uncachedPlaylists: string[] = [];
+          for (const pid of rawPlaylistIds) {
+            const cached = getCached<YouTubePublicStatsItem>(`pubstats:p:${pid}`);
+            if (cached) {
+              response.playlists[pid] = cached;
+            } else {
+              uncachedPlaylists.push(pid);
+            }
           }
-        }
 
-        if (uncachedPlaylists.length > 0) {
-          interface PlItemsRes {
-            items?: Array<{ snippet?: { resourceId?: { videoId?: string } } }>;
-          }
-          const playlistVideoMap = new Map<string, string[]>();
-          const allPlVideoIds = new Set<string>();
+          if (uncachedPlaylists.length > 0) {
+            const playlistVideoMap = new Map<string, string[]>();
+            const allPlVideoIds = new Set<string>();
 
-          await Promise.all(
-            uncachedPlaylists.map(async (pid) => {
-              try {
-                const itemsRes = await fetchYouTubeJson<PlItemsRes>('playlistItems', {
-                  part: 'snippet',
-                  playlistId: pid,
-                  maxResults: '50',
-                });
-                const vids = (itemsRes.items || [])
-                  .map((i) => i.snippet?.resourceId?.videoId)
-                  .filter((id): id is string => Boolean(id));
-                playlistVideoMap.set(pid, vids);
-                vids.forEach((v) => allPlVideoIds.add(v));
-              } catch {
-                playlistVideoMap.set(pid, []);
-              }
-            })
-          );
-
-          const metaMap =
-            allPlVideoIds.size > 0 ? await fetchVideosMetadata(Array.from(allPlVideoIds)) : new Map();
-
-          for (const pid of uncachedPlaylists) {
-            const vids = playlistVideoMap.get(pid) || [];
-            let viewsSum = 0;
-            let hasViews = false;
-            let likesSum = 0;
-            let hasLikes = false;
-            let commentsSum = 0;
-            let hasComments = false;
-
-            for (const vid of vids) {
-              const st = metaMap.get(vid)?.statistics;
-              if (st?.viewCount !== undefined) {
-                viewsSum += Number(st.viewCount);
-                hasViews = true;
-              }
-              if (st?.likeCount !== undefined) {
-                likesSum += Number(st.likeCount);
-                hasLikes = true;
-              }
-              if (st?.commentCount !== undefined) {
-                commentsSum += Number(st.commentCount);
-                hasComments = true;
-              }
+            // Concurrency-capped fetch (batches of 6) to avoid upstream throttling
+            for (let i = 0; i < uncachedPlaylists.length; i += 6) {
+              const batchIds = uncachedPlaylists.slice(i, i + 6);
+              await Promise.all(
+                batchIds.map(async (pid) => {
+                  try {
+                    const items = await fetchPlaylistItemsAllPages(pid, 4);
+                    const vids = items.map((entry) => entry.videoId).filter(Boolean);
+                    playlistVideoMap.set(pid, vids);
+                    vids.forEach((v) => allPlVideoIds.add(v));
+                  } catch {
+                    playlistVideoMap.set(pid, []);
+                  }
+                })
+              );
             }
 
-            const item: YouTubePublicStatsItem = {
-              viewCount: hasViews ? viewsSum : null,
-              likeCount: hasLikes ? likesSum : null,
-              commentCount: hasComments ? commentsSum : null,
-            };
-            setCached(`pubstats:p:${pid}`, item);
-            response.playlists[pid] = item;
+            if (allPlVideoIds.size > 0) {
+              try {
+                const metaMap = await fetchVideosMetadata(Array.from(allPlVideoIds));
+                for (const pid of uncachedPlaylists) {
+                  const vids = playlistVideoMap.get(pid) || [];
+                  if (vids.length === 0) continue;
+                  const item = aggregateVideoStats(vids, metaMap);
+                  if (
+                    item.viewCount !== null ||
+                    item.likeCount !== null ||
+                    item.commentCount !== null
+                  ) {
+                    setCached(`pubstats:p:${pid}`, item);
+                    response.playlists[pid] = item;
+                    freshPlaylists[pid] = item;
+                  }
+                }
+              } catch {
+                // Fall back to Firestore below
+              }
+            }
           }
+
+          // 3. Creator channels (subscribers, avatars, video counts)
+          const uncachedChannels: string[] = [];
+          for (const cid of rawChannelIds) {
+            const cached = getCached<CreatorChannel>(`channel:${cid}`);
+            if (cached) {
+              response.channels![cid] = cached;
+            } else {
+              uncachedChannels.push(cid);
+            }
+          }
+
+          if (uncachedChannels.length > 0) {
+            try {
+              const channelMap = await fetchChannelsBatch(uncachedChannels);
+              for (const [cid, ch] of channelMap.entries()) {
+                response.channels![cid] = ch;
+                freshChannels[cid] = ch;
+              }
+            } catch {
+              // Fall back to Firestore below
+            }
+          }
+        }
+
+        // Firestore fallback for any missing items (e.g., no API key, quota limit, transient error)
+        if (adminDb) {
+          const missingPlaylists = rawPlaylistIds.filter((pid) => !response.playlists[pid]);
+          const missingVideos = rawVideoIds.filter((vid) => !response.videos[vid]);
+          const missingChannels = rawChannelIds.filter((cid) => !response.channels?.[cid]);
+
+          if (missingPlaylists.length > 0 || missingVideos.length > 0 || missingChannels.length > 0) {
+            const fsHealth = await probeFirestoreHealth().catch(() => ({ state: 'down' as const }));
+            if (fsHealth.state === 'ready') {
+              await Promise.all([
+                ...missingPlaylists.slice(0, 25).map(async (pid) => {
+                  try {
+                    const snap = await adminDb!
+                      .collection('courses')
+                      .where('playlistId', '==', pid)
+                      .limit(1)
+                      .get();
+                    const d = snap.docs[0]?.data() as Record<string, unknown> | undefined;
+                    if (!d) return;
+                    const viewCount = parseStatCount(d.viewCount as number | null);
+                    const likeCount = parseStatCount(d.likeCount as number | null);
+                    const commentCount = parseStatCount(d.commentCount as number | null);
+                    if (viewCount !== null || likeCount !== null || commentCount !== null) {
+                      response.playlists[pid] = {
+                        viewCount,
+                        likeCount,
+                        commentCount,
+                        lessonCount: parseStatCount(d.lessonCount as number | null),
+                      };
+                    }
+                  } catch {
+                    // ignore individual fallback errors
+                  }
+                }),
+                ...missingVideos.slice(0, 25).map(async (vid) => {
+                  try {
+                    const snap = await adminDb!
+                      .collection('masterclasses')
+                      .where('videoId', '==', vid)
+                      .limit(1)
+                      .get();
+                    const d = snap.docs[0]?.data() as Record<string, unknown> | undefined;
+                    if (!d) return;
+                    const viewCount = parseStatCount(d.viewCount as number | null);
+                    const likeCount = parseStatCount(d.likeCount as number | null);
+                    const commentCount = parseStatCount(d.commentCount as number | null);
+                    if (viewCount !== null || likeCount !== null || commentCount !== null) {
+                      response.videos[vid] = { viewCount, likeCount, commentCount };
+                    }
+                  } catch {
+                    // ignore individual fallback errors
+                  }
+                }),
+                ...missingChannels.slice(0, 25).map(async (cid) => {
+                  try {
+                    const snap = await adminDb!.collection('creators').doc(cid).get();
+                    if (!snap.exists) return;
+                    const ch = snap.data() as CreatorChannel;
+                    if (ch?.channelId) {
+                      response.channels![cid] = ch;
+                    }
+                  } catch {
+                    // ignore individual fallback errors
+                  }
+                }),
+              ]);
+            }
+          }
+        }
+
+        // Write fresh YouTube numbers back to Firestore in the background (non-blocking)
+        if (
+          Object.keys(freshPlaylists).length > 0 ||
+          Object.keys(freshVideos).length > 0 ||
+          Object.keys(freshChannels).length > 0
+        ) {
+          void persistPublicStatsToFirestore({
+            playlists: freshPlaylists,
+            videos: freshVideos,
+            channels: freshChannels,
+          });
         }
 
         res.json(response);
       } catch {
         res.json(response);
       }
+    }
+  );
+
+  // Automatic on-visit creator sync (name, handle, avatar, banner, description, subscribers)
+  app.post(
+    '/api/youtube/sync-creator/:channelId',
+    rateLimit(25, 60_000),
+    async (req: Request, res: Response) => {
+      const channelId = req.params.channelId?.trim();
+      if (!channelId || !/^[a-zA-Z0-9_-]{10,64}$/.test(channelId)) {
+        res.status(400).json({ error: 'Invalid channelId' });
+        return;
+      }
+      if (!getYouTubeApiKey()) {
+        res.json({ updated: false, skipped: true, channel: null });
+        return;
+      }
+      try {
+        const result = await syncCreatorFromYouTube(channelId, { force: false });
+        res.json(result);
+      } catch (err) {
+        if (isFirestorePermissionOrAuthError(err)) {
+          recordFirestoreError(err);
+        } else {
+          console.warn(
+            `[yt-sync-creator] ${channelId} failed:`,
+            err instanceof Error ? err.message : 'unknown'
+          );
+        }
+        res.json({ updated: false, skipped: true, channel: null });
+      }
+    }
+  );
+
+  // Automatic on-visit playlist sync (rate-limited + strict 5-min server cooldown per course)
+  app.post(
+    '/api/youtube/sync-course/:courseId',
+    rateLimit(20, 60_000),
+    async (req: Request, res: Response) => {
+      const courseId = req.params.courseId?.trim();
+      if (!courseId || !/^[a-zA-Z0-9_-]{2,160}$/.test(courseId)) {
+        res.status(400).json({ error: 'Invalid courseId' });
+        return;
+      }
+      if (!getYouTubeApiKey() || !adminDb) {
+        res.json({ updated: false, skipped: true });
+        return;
+      }
+      try {
+        const result = await syncCourseFromYouTube(courseId, { force: false });
+        res.json(result);
+      } catch (err) {
+        if (isFirestorePermissionOrAuthError(err)) {
+          recordFirestoreError(err);
+        } else {
+          console.warn(
+            `[yt-sync-course] ${courseId} failed:`,
+            err instanceof Error ? err.message : 'unknown'
+          );
+        }
+        res.json({ updated: false, skipped: true });
+      }
+    }
+  );
+
+  // Full catalog YouTube sync (Admin/Staff Bearer token OR CRON_SECRET Bearer token)
+  app.post(
+    '/api/youtube/sync-all',
+    rateLimit(6, 60_000),
+    async (req: AuthedRequest, res: Response) => {
+      const cronSecret = process.env.CRON_SECRET?.trim();
+      const authHeader = req.headers.authorization || '';
+      const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+
+      let authorized = false;
+      if (cronSecret && cronSecret.length >= 16 && bearer) {
+        const a = Buffer.from(cronSecret);
+        const b = Buffer.from(bearer);
+        if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
+          authorized = true;
+        }
+      }
+
+      if (!authorized) {
+        await new Promise<void>((resolve) => {
+          void requireAuth(req, res, () => {
+            requireStaff(req, res, () => {
+              authorized = true;
+              resolve();
+            });
+          });
+        });
+        if (!authorized) return;
+      }
+
+      const force = Boolean((req.body as { force?: unknown } | undefined)?.force);
+      const summary = await runAutomaticYouTubeCatalogSync({ force });
+      res.json({ ok: true, ...summary });
     }
   );
 
@@ -1313,8 +2619,30 @@ export async function createBackendApp(
           comments = [];
         }
 
-        const payload: YouTubeVideoDetailsResponse = { stats, channel, comments };
+        const liveTitle = meta?.snippet?.title?.slice(0, 200);
+        const liveDescription =
+          typeof meta?.snippet?.description === 'string'
+            ? meta.snippet.description.slice(0, 5000)
+            : undefined;
+        const liveThumb =
+          meta?.snippet?.thumbnails?.maxres?.url ||
+          meta?.snippet?.thumbnails?.high?.url ||
+          meta?.snippet?.thumbnails?.medium?.url;
+        const liveDurationSeconds = meta?.contentDetails?.duration
+          ? parseIso8601Duration(meta.contentDetails.duration)
+          : undefined;
+
+        const payload: YouTubeVideoDetailsResponse = {
+          stats,
+          channel,
+          comments,
+          ...(liveTitle ? { title: liveTitle } : {}),
+          ...(liveDescription !== undefined ? { description: liveDescription } : {}),
+          ...(liveThumb ? { thumbnailUrl: liveThumb } : {}),
+          ...(liveDurationSeconds ? { durationSeconds: liveDurationSeconds } : {}),
+        };
         setCached(cacheKey, payload);
+        void persistVideoDetailsToFirestore(videoId, payload);
         res.json(payload);
       } catch {
         res.json(emptyPayload);
@@ -1463,14 +2791,19 @@ export async function createBackendApp(
       };
 
       let persistedByServer = false;
-      try {
-        if (!adminDb) {
-          throw new Error('FIRESTORE_UNAVAILABLE');
+      if (adminDb) {
+        const fsHealth = await probeFirestoreHealth();
+        if (fsHealth.state === 'ready') {
+          try {
+            await adminDb.collection('contactMessages').doc(id).set(contactMessage);
+            persistedByServer = true;
+          } catch (err) {
+            if (isFirestorePermissionOrAuthError(err)) {
+              recordFirestoreError(err);
+            }
+            persistedByServer = false;
+          }
         }
-        await adminDb.collection('contactMessages').doc(id).set(contactMessage);
-        persistedByServer = true;
-      } catch {
-        persistedByServer = false;
       }
 
       res.json({ persistedByServer, contactMessage });
@@ -2151,7 +3484,11 @@ export async function createBackendApp(
     requireAdmin,
     async (req: AuthedRequest, res: Response) => {
       const { targetUid, role } = req.body as { targetUid?: unknown; role?: unknown };
-      if (typeof targetUid !== 'string' || (role !== 'partner' && role !== 'student')) {
+      if (
+        typeof targetUid !== 'string' ||
+        !/^[a-zA-Z0-9_-]{6,128}$/.test(targetUid) ||
+        (role !== 'partner' && role !== 'student')
+      ) {
         res.status(400).json({
           error: `Only '${INITIAL_ADMIN_EMAIL}' can hold the Admin role. Assignable roles are 'partner' or 'student'.`,
         });
@@ -2211,6 +3548,14 @@ export async function createBackendApp(
       if (!adminDb) {
         throw new Error('FIRESTORE_UNAVAILABLE');
       }
+      const fsHealth = await probeFirestoreHealth();
+      if (fsHealth.state !== 'ready') {
+        res.status(503).json({
+          valid: false,
+          error: 'Server lookup unavailable without Firestore IAM; client verification will check Firestore directly.',
+        });
+        return;
+      }
       const snap = await adminDb.collection('certificates').doc(certificateId).get();
       if (!snap.exists) {
         res.status(404).json({ valid: false, error: 'Certificate not found' });
@@ -2230,7 +3575,10 @@ export async function createBackendApp(
           }
         : null;
       res.json({ valid: !data?.revoked, certificate: publicCertificate });
-    } catch {
+    } catch (err) {
+      if (isFirestorePermissionOrAuthError(err)) {
+        recordFirestoreError(err);
+      }
       res.status(503).json({
         valid: false,
         error: 'Server lookup unavailable without Firestore IAM; client verification will check Firestore directly.',
@@ -2286,6 +3634,13 @@ export async function createBackendApp(
       res.json({ available: true, ...resolution.entry });
       return;
     }
+    if (!isTrustedReleaseDownloadUrl(resolution.entry.downloadUrl)) {
+      res.status(502).json({
+        available: false,
+        error: 'Blocked untrusted release download redirect URL.',
+      });
+      return;
+    }
     res.setHeader('Cache-Control', 'no-cache');
     res.redirect(302, resolution.entry.downloadUrl);
   });
@@ -2293,8 +3648,26 @@ export async function createBackendApp(
   // Mount Vite middleware in local dev only, static Web App if enabled+built, or clean API-only/serverless fallback
   if (isServerless || process.env.NODE_ENV === 'production') {
     if (serveWebApp) {
-      app.use(express.static(distPath));
+      app.use(
+        express.static(distPath, {
+          setHeaders: (res, filePath) => {
+            const normalized = filePath.replace(/\\/g, '/');
+            if (normalized.includes('/assets/')) {
+              res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+            } else if (normalized.includes('/img/') || normalized.includes('/src/assets/')) {
+              res.setHeader('Cache-Control', 'public, max-age=604800, stale-while-revalidate=86400');
+            } else if (
+              normalized.endsWith('/index.html') ||
+              normalized.endsWith('/sw.js') ||
+              normalized.endsWith('/version.json')
+            ) {
+              res.setHeader('Cache-Control', 'no-cache');
+            }
+          },
+        })
+      );
       app.get('*', (_req, res) => {
+        res.setHeader('Cache-Control', 'no-cache');
         res.sendFile(path.join(distPath, 'index.html'));
       });
     } else {
@@ -2383,8 +3756,13 @@ export async function startStandaloneServer(): Promise<{
   httpServer.keepAliveTimeout = 65_000;
   httpServer.headersTimeout = 66_000;
 
+  let startupSyncTimeout: NodeJS.Timeout | null = null;
+  let periodicSyncInterval: NodeJS.Timeout | null = null;
+
   const shutdown = (signal: string) => {
     console.log(`Received ${signal}; shutting down SKILLIQ server gracefully...`);
+    if (startupSyncTimeout) clearTimeout(startupSyncTimeout);
+    if (periodicSyncInterval) clearInterval(periodicSyncInterval);
     httpServer.close(() => {
       process.exit(0);
     });
@@ -2408,6 +3786,18 @@ export async function startStandaloneServer(): Promise<{
     console.log(
       `SKILLIQ API server listening on port ${PORT} (env=${process.env.NODE_ENV || 'development'}, mode=${serveWebApp ? 'web+api' : 'api-only'}, project=${FIREBASE_PROJECT_ID}, credentials=${adminCredentialSource}, youtube=${Boolean(getYouTubeApiKey())}, desktopOAuth=${isGoogleDesktopOAuthConfigured()}, sessionSecret=${HAS_PERSISTENT_SESSION_SECRET})`
     );
+
+    // Automatic background YouTube catalog sync (playlists, lessons, views, likes, comments, creators)
+    if (getYouTubeApiKey() && adminDb && process.env.DISABLE_AUTO_YT_SYNC !== 'true') {
+      startupSyncTimeout = setTimeout(() => {
+        void runAutomaticYouTubeCatalogSync({ force: false });
+      }, 30_000);
+      startupSyncTimeout.unref();
+      periodicSyncInterval = setInterval(() => {
+        void runAutomaticYouTubeCatalogSync({ force: false });
+      }, AUTO_SYNC_INTERVAL_MS);
+      periodicSyncInterval.unref();
+    }
   });
 
   return { app, httpServer };

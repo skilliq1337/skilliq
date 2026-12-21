@@ -10,19 +10,18 @@ import {
   LayoutDashboard,
   LifeBuoy,
   LogOut,
-  Moon,
   PanelLeftClose,
   PanelLeftOpen,
   PlaySquare,
   Settings,
   ShieldCheck,
-  Sun,
   Trophy,
   User,
   Users,
   WifiOff,
   X,
 } from 'lucide-react';
+import { ThemeToggle } from '../common/ThemeToggle.tsx';
 import { useI18n } from '../../i18n/index.tsx';
 import { useTheme } from '../../contexts/ThemeContext.tsx';
 import { useAuth } from '../../contexts/AuthContext.tsx';
@@ -195,6 +194,7 @@ export function Sidebar({
       route: 'masterclasses',
       label: t.nav.exploreMasterclasses,
       icon: <PlaySquare className="w-[18px] h-[18px]" />,
+      activeMatch: activeRoute === 'masterclasses' || activeRoute === 'masterclass-details',
     },
   ];
 
@@ -461,25 +461,13 @@ export function Sidebar({
                 <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
                   {t.desktop.themeLabel}
                 </span>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={isDark}
-                  onClick={handleToggleTheme}
-                  className="h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold inline-flex items-center gap-2 text-slate-700 dark:text-slate-200"
-                >
-                  {isDark ? (
-                    <>
-                      <Moon className="w-3.5 h-3.5 text-blue-400" />
-                      <span>{t.desktop.themeDark}</span>
-                    </>
-                  ) : (
-                    <>
-                      <Sun className="w-3.5 h-3.5 text-amber-500" />
-                      <span>{t.desktop.themeLight}</span>
-                    </>
-                  )}
-                </button>
+                <ThemeToggle
+                  variant="switch"
+                  isDark={isDark}
+                  onToggle={handleToggleTheme}
+                  lightLabel={t.desktop.themeLight}
+                  darkLabel={t.desktop.themeDark}
+                />
               </div>
 
               <div className="grid grid-cols-4 gap-1.5">

@@ -7,6 +7,7 @@ import { CourseCard } from './CourseCard.tsx';
 import { CategoryFilterSidebar } from './CategoryFilterSidebar.tsx';
 import { PaginationControls } from '../common/PaginationControls.tsx';
 import { ContentLanguageSelector } from '../common/ContentLanguageSelector.tsx';
+import { usePublicYouTubeStats } from '../../hooks/usePublicYouTubeStats.ts';
 import { isProjectCourse, matchesContentLanguages } from '../../shared/learning.ts';
 import {
   categorySupportsSection,
@@ -34,7 +35,7 @@ export function ExploreView({
 }: ExploreViewProps) {
   const { t } = useI18n();
   const { firebaseUser, contentLanguages, setContentLanguages } = useAuth();
-  const { courses, categories, bookmarks, courseProgress, toggleBookmark, isLoadingCatalog } =
+  const { courses, categories, creators, bookmarks, courseProgress, toggleBookmark, isLoadingCatalog } =
     usePlatform();
 
   const [searchQuery, setSearchQuery] = useState(initialQuery);
@@ -47,11 +48,14 @@ export function ExploreView({
 
   const activeContentLangs = contentLanguages;
 
+  const creatorById = useMemo(
+    () => new Map(creators.map((c) => [c.channelId, c])),
+    [creators]
+  );
+
   useEffect(() => {
-    if (initialCategoryFilter) {
-      setSelectedCategory(initialCategoryFilter.categoryId || 'all');
-    }
-  }, [initialCategoryFilter?.nonce]);
+    setSelectedCategory(initialCategoryFilter?.categoryId || 'all');
+  }, [initialCategoryFilter?.categoryId, initialCategoryFilter?.nonce]);
 
   useEffect(() => {
     if (
@@ -191,6 +195,32 @@ export function ExploreView({
       ),
     [filtered, safePage]
   );
+
+  const visiblePlaylistIds = useMemo(
+    () => paginatedCourses.filter((c) => !c.isFixture && c.playlistId).map((c) => c.playlistId),
+    [paginatedCourses]
+  );
+  const visibleChannelIds = useMemo(
+    () => paginatedCourses.filter((c) => !c.isFixture && c.channelId).map((c) => c.channelId),
+    [paginatedCourses]
+  );
+  const publicStats = usePublicYouTubeStats({
+    playlistIds: visiblePlaylistIds,
+    channelIds: visibleChannelIds,
+    enabled: visiblePlaylistIds.length > 0 || visibleChannelIds.length > 0,
+  });
+
+  useEffect(() => {
+    if (
+      !isLoadingCatalog &&
+      selectedCategory !== 'all' &&
+      publishedCourses.length > 0 &&
+      categoryOptions.length > 0 &&
+      !categoryOptions.some((o) => o.id === selectedCategory)
+    ) {
+      setSelectedCategory('all');
+    }
+  }, [isLoadingCatalog, selectedCategory, publishedCourses.length, categoryOptions]);
 
   const handlePageChange = (nextPage: number) => {
     setCurrentPage(nextPage);
@@ -351,6 +381,10 @@ export function ExploreView({
                     <CourseCard
                       key={course.id}
                       course={course}
+                      creator={
+                        publicStats.channels?.[course.channelId] || creatorById.get(course.channelId)
+                      }
+                      stats={publicStats.playlists[course.playlistId]}
                       progressPercent={firebaseUser ? cp?.progressPercent : undefined}
                       isBookmarked={
                         firebaseUser
