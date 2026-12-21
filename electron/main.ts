@@ -583,7 +583,7 @@ let activeDownloadCancellation: CancellationTokenType | null = null;
 let updaterState: DesktopUpdaterState = {
   status: 'idle',
   channel: 'latest',
-  currentVersion: '1.0.4',
+  currentVersion: '1.0.5',
 };
 
 function readDesktopBuildInfo(): { version?: string; buildId?: string } {

@@ -37,10 +37,10 @@
     },
     "apps/mobile": {
       "name": "@skilliq/mobile",
-      "version": "1.0.1",
+      "version": "1.0.5",
       "dependencies": {
-        "@skilliq/platform-adapters": "workspace:*",
-        "@skilliq/shared-core": "workspace:*",
+        "@skilliq/platform-adapters": "*",
+        "@skilliq/shared-core": "*",
       },
     },
     "packages/platform-adapters": {
