@@ -1,6 +1,6 @@
 {
   "name": "@skilliq/mobile",
-  "version": "1.0.4",
+  "version": "1.0.6",
   "private": true,
   "description": "SKILLIQ native Android & iOS application (Expo + React Native + TypeScript)",
   "main": "index.ts",
