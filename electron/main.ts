@@ -1895,6 +1895,18 @@ function createMainWindow(): void {
     }
   });
 
+  // Route reload shortcuts (F5, Ctrl/Cmd+R, Ctrl/Cmd+Shift+R) through the animated reload overlay
+  mainWindow.webContents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown') return;
+    const isF5 = input.key === 'F5';
+    const isReloadCombo =
+      (input.control || input.meta) && !input.alt && input.key.toLowerCase() === 'r';
+    if (isF5 || isReloadCombo) {
+      event.preventDefault();
+      sendToRenderer('desktop:command', 'reload-app');
+    }
+  });
+
   if (app.isPackaged) {
     if (!loopbackServer) {
       throw new Error('Packaged loopback asset server is not running.');

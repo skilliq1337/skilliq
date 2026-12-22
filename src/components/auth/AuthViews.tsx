@@ -439,6 +439,12 @@ export function AuthViews({
     if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
       return t.auth.googlePopupClosed;
     }
+    if (code === 'auth/popup-blocked') {
+      return 'Your browser blocked the Google sign-in popup. Allow popups for this site or open the app in a new tab and try again.';
+    }
+    if (code === 'auth/unauthorized-domain') {
+      return 'This domain is not authorized for Google sign-in yet. Add it in Firebase Authentication → Settings → Authorized domains.';
+    }
     return err instanceof Error ? err.message : fallback;
   };
 

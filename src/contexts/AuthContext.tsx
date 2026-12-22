@@ -3,6 +3,7 @@ import {
   createUserWithEmailAndPassword,
   deleteUser,
   EmailAuthProvider,
+  getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
   reauthenticateWithCredential,
@@ -12,6 +13,7 @@ import {
   signInWithCredential,
   signInWithEmailAndPassword,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   updateProfile,
   type User,
@@ -412,6 +414,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     void testFirestoreConnection().then((res) => setFirebaseConnected(res.ok));
+    if (!isElectronEnvironment()) {
+      void getRedirectResult(auth).catch((err) => {
+        console.warn('Google redirect sign-in did not complete:', err);
+      });
+    }
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       try {
         setFirebaseUser(user);
@@ -470,7 +477,30 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
     const provider = new GoogleAuthProvider();
     provider.setCustomParameters({ prompt: 'select_account' });
-    await signInWithPopup(auth, provider);
+    try {
+      await signInWithPopup(auth, provider);
+    } catch (err) {
+      const code =
+        err && typeof err === 'object' && 'code' in err
+          ? String((err as { code?: unknown }).code || '')
+          : '';
+      const shouldFallbackToRedirect =
+        code === 'auth/popup-blocked' ||
+        code === 'auth/operation-not-supported-in-this-environment';
+      if (shouldFallbackToRedirect) {
+        let isTopLevel = false;
+        try {
+          isTopLevel = window.self === window.top;
+        } catch {
+          isTopLevel = false;
+        }
+        if (isTopLevel) {
+          await signInWithRedirect(auth, provider);
+          return;
+        }
+      }
+      throw err;
+    }
   }, []);
 
   const sendResetPassword = useCallback(

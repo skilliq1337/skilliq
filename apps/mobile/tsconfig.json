@@ -9,11 +9,13 @@
     "skipLibCheck": true,
     "allowImportingTsExtensions": true,
     "noEmit": true,
+    "resolveJsonModule": true,
+    "esModuleInterop": true,
     "paths": {
       "@skilliq/shared-core": ["../../packages/shared-core/src/index.ts"],
       "@skilliq/platform-adapters": ["../../packages/platform-adapters/src/index.ts"],
       "@skilliq/release-contracts": ["../../packages/release-contracts/src/index.ts"]
     }
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx"]
+  "include": ["index.ts", "App.tsx", "src/**/*.ts", "src/**/*.tsx"]
 }

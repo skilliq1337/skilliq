@@ -28,7 +28,7 @@ import { BrandLogo } from './BrandLogo.tsx';
 
 const DESKTOP_RELOAD_EVENT = 'skilliq:trigger-desktop-reload';
 export const RELOAD_COMPLETED_AT_KEY = 'skilliq_reload_completed_at';
-export const MIN_RELOAD_DISPLAY_MS = 350;
+export const MIN_RELOAD_DISPLAY_MS = 2400;
 
 export function triggerDesktopReload(): void {
   if (typeof window === 'undefined') return;
@@ -200,16 +200,19 @@ function useSmoothReloadProgress(active: boolean, durationMs: number): number {
   const [progress, setProgress] = useState(4);
 
   useEffect(() => {
-    if (!active) return;
+    if (!active) {
+      setProgress(4);
+      return;
+    }
     let rafId = 0;
     const start = performance.now();
 
     const tick = (now: number) => {
       const elapsed = now - start;
       const t = Math.min(1, Math.max(0, elapsed / durationMs));
-      // Smooth quintic ease-in-out glide
+      // Smooth cubic ease-in-out glide aligned with reload stage transitions
       const eased =
-        t < 0.5 ? 16 * t * t * t * t * t : 1 - Math.pow(-2 * t + 2, 5) / 2;
+        t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
       const pct = Math.min(100, Math.max(4, Math.round(4 + eased * 96)));
       setProgress(pct);
       if (t < 1) {
@@ -470,7 +473,15 @@ export function DesktopReloadOverlay() {
     };
 
     window.addEventListener(DESKTOP_RELOAD_EVENT, onTriggerReload);
-    return () => window.removeEventListener(DESKTOP_RELOAD_EVENT, onTriggerReload);
+    const unsubCmd = window.skilliqDesktop?.onCommand((cmd) => {
+      if (cmd === 'reload-app') {
+        onTriggerReload();
+      }
+    });
+    return () => {
+      window.removeEventListener(DESKTOP_RELOAD_EVENT, onTriggerReload);
+      unsubCmd?.();
+    };
   }, []);
 
   useEffect(() => {

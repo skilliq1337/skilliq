@@ -21,6 +21,7 @@ import { AuthViews } from './components/auth/AuthViews.tsx';
 import {
   AppBootLoader,
   DesktopReloadOverlay,
+  MIN_RELOAD_DISPLAY_MS,
   triggerDesktopReload,
   wasRecentlyReloaded,
 } from './components/common/AppBootLoader.tsx';
@@ -250,10 +251,12 @@ function SkillIqShell() {
         setSearchOpen((prev) => !prev);
       } else if (
         (e.metaKey || e.ctrlKey) &&
-        !e.shiftKey &&
         !e.altKey &&
         e.key.toLowerCase() === 'r'
       ) {
+        e.preventDefault();
+        triggerDesktopReload();
+      } else if (e.key === 'F5') {
         e.preventDefault();
         triggerDesktopReload();
       }
@@ -265,7 +268,6 @@ function SkillIqShell() {
     });
     const unsubCmd = window.skilliqDesktop?.onCommand((cmd) => {
       if (cmd === 'open-search') setSearchOpen(true);
-      if (cmd === 'reload-app') triggerDesktopReload();
     });
 
     const onOpenHomeEvent = () => {
@@ -1068,7 +1070,20 @@ function SkillIqShell() {
 
 function InitialBootOverlay() {
   const { isAuthReady } = useAuth();
+  const inElectron = isElectronEnvironment();
   const [skippedAfterReload] = useState<boolean>(() => wasRecentlyReloaded());
+  const [minBootDone, setMinBootDone] = useState<boolean>(() => !inElectron);
+
+  useEffect(() => {
+    if (!inElectron || skippedAfterReload) {
+      setMinBootDone(true);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setMinBootDone(true);
+    }, MIN_RELOAD_DISPLAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [inElectron, skippedAfterReload]);
 
   if (skippedAfterReload) {
     return null;
@@ -1076,7 +1091,7 @@ function InitialBootOverlay() {
 
   return (
     <AnimatePresence>
-      {!isAuthReady && <AppBootLoader key="initial-boot-loader" mode="boot" />}
+      {(!isAuthReady || !minBootDone) && <AppBootLoader key="initial-boot-loader" mode="boot" />}
     </AnimatePresence>
   );
 }
