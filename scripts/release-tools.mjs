@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -13,7 +14,7 @@ import {
 import {
   formatChangelogMarkdown,
   getChangelogEntryForVersion,
-  getLatestChangelogEntry,
+  resolveChangelogEntryForVersion,
 } from '../src/shared/changelog.ts';
 
 const SEMVER_RE =
@@ -699,6 +700,7 @@ export function runVerifyWorkflows({ rootDir = process.cwd() } = {}) {
     [releaseRaw.includes("cancel-in-progress: false"), 'release.yml must not cancel in-flight releases'],
     [releaseRaw.includes('verify-version'), 'release.yml must verify SemVer version matching git tag'],
     [releaseRaw.includes('- main'), 'release.yml must trigger automatically on push to main'],
+    [releaseRaw.includes("github.event_name == 'push'"), 'release.yml must publish releases automatically on push'],
     [releaseRaw.includes('needs.verify.outputs.release_tag'), 'release.yml must pass resolved SemVer release_tag to manifest and release steps'],
     [releaseRaw.includes('--clobber'), 'release.yml must use --clobber so re-pushes on the same version update release assets cleanly'],
     [releaseRaw.includes('audit-secrets'), 'release.yml must run secret hygiene audit on built artifacts'],
@@ -750,16 +752,88 @@ export function runVerifyWorkflows({ rootDir = process.cwd() } = {}) {
   return { ok: true, checked: ['ci.yml', 'release.yml', 'windows-internal-qa.yml'] };
 }
 
+export function collectGitCommitChanges({
+  tag = '',
+  commit = 'HEAD',
+  maxCount = 12,
+  cwd = process.cwd(),
+} = {}) {
+  try {
+    const cleanTarget = String(commit || 'HEAD').trim();
+    const safeTarget = /^[a-f0-9]{7,40}$/i.test(cleanTarget) || cleanTarget === 'HEAD' ? cleanTarget : 'HEAD';
+    const currentTag = String(tag || '').trim();
+    let baseRef = '';
+    try {
+      const tagsRaw = execFileSync(
+        'git',
+        ['tag', '--list', 'v*', '--sort=-creatordate'],
+        { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }
+      );
+      const prevTag = tagsRaw
+        .split(/\r?\n/)
+        .map((t) => t.trim())
+        .find((t) => t && t !== currentTag);
+      if (prevTag) {
+        baseRef = prevTag;
+      }
+    } catch {
+      baseRef = '';
+    }
+
+    const args = baseRef
+      ? ['log', `${baseRef}..${safeTarget}`, '--no-merges', `-n`, String(maxCount), '--pretty=format:%s']
+      : ['log', safeTarget, '--no-merges', `-n`, String(maxCount), '--pretty=format:%s'];
+
+    let rawLog = execFileSync('git', args, {
+      cwd,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    if (!rawLog.trim() && baseRef) {
+      rawLog = execFileSync(
+        'git',
+        ['log', safeTarget, '--no-merges', '-n', String(Math.min(maxCount, 6)), '--pretty=format:%s'],
+        { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }
+      );
+    }
+
+    const seen = new Set();
+    return rawLog
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => {
+        if (!line) return false;
+        const lower = line.toLowerCase();
+        if (lower.startsWith('merge pull request') || lower.startsWith('merge branch')) return false;
+        if (seen.has(lower)) return false;
+        seen.add(lower);
+        return true;
+      });
+  } catch {
+    return [];
+  }
+}
+
 export function runBuildReleaseNotes({
   version = '',
+  tag = '',
+  commit = '',
   winSigned = false,
   macSigned = false,
   macNotarized = false,
   platforms = ['windows', 'linux'],
 } = {}) {
   const pkg = JSON.parse(fs.readFileSync(path.resolve('package.json'), 'utf8'));
-  const targetVersion = String(version || pkg.version || '').trim();
-  const entry = getChangelogEntryForVersion(targetVersion) || getLatestChangelogEntry();
+  const targetVersion = String(version || pkg.version || '').trim().replace(/^v/i, '');
+  const exactEntry = getChangelogEntryForVersion(targetVersion);
+  const entry =
+    exactEntry ||
+    resolveChangelogEntryForVersion(targetVersion, {
+      highlights: collectGitCommitChanges({
+        tag: tag || `v${targetVersion}`,
+        commit: commit || process.env.GITHUB_SHA || 'HEAD',
+      }),
+    });
   const activePlatforms = new Set(parsePlatformsList(platforms));
   const sections = [formatChangelogMarkdown(entry), '', '### Installation & Integrity Notes', ''];
   sections.push('- Verify installer integrity before running by checking `SHA256SUMS.txt`.');
@@ -856,6 +930,8 @@ function main() {
     if (command === 'release-notes') {
       const markdown = runBuildReleaseNotes({
         version: args.version || '',
+        tag: args.tag || '',
+        commit: args.commit || process.env.GITHUB_SHA || '',
         winSigned: args['win-signed'] === 'true',
         macSigned: args['mac-signed'] === 'true',
         macNotarized: args['mac-notarized'] === 'true',

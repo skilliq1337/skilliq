@@ -37,7 +37,7 @@ import {
 } from './packages/release-contracts/src/index.ts';
 import {
   getChangelogEntryForVersion,
-  getLatestChangelogEntry,
+  resolveChangelogEntryForVersion,
 } from './src/shared/changelog.ts';
 import type {
   CreatorChannel,
@@ -1793,7 +1793,7 @@ export async function createBackendApp(
     } catch {
       // Fall back to package.json + shared changelog
     }
-    let pkgVersion = '1.0.2';
+    let pkgVersion = '1.0.4';
     try {
       const pkg = JSON.parse(
         fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf8')
@@ -1812,7 +1812,7 @@ export async function createBackendApp(
     res.json({
       version: pkgVersion,
       buildId,
-      whatsNew: getChangelogEntryForVersion(pkgVersion) || getLatestChangelogEntry(),
+      whatsNew: getChangelogEntryForVersion(pkgVersion) || resolveChangelogEntryForVersion(pkgVersion),
     });
   });
 

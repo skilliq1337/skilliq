@@ -14,7 +14,7 @@ declare global {
 export const APP_VERSION: string =
   typeof __SKILLIQ_APP_VERSION__ === 'string' && __SKILLIQ_APP_VERSION__.trim()
     ? __SKILLIQ_APP_VERSION__.trim()
-    : '1.0.2';
+    : '1.0.4';
 
 export interface NativeRuntimeSignals {
   hasElectronBridge?: boolean;

@@ -57,8 +57,9 @@ import {
 import { BrandLogo } from '../common/BrandLogo.tsx';
 import { ThemeToggle } from '../common/ThemeToggle.tsx';
 import { CountryFlag, LANGUAGE_OPTIONS } from '../common/LanguageFlag.tsx';
-import { triggerOpenUpdatePopup } from '../common/UpdateWhatsNewSystem.tsx';
+import { triggerOpenUpdatePopup, triggerOpenWhatsNewModal } from '../common/UpdateWhatsNewSystem.tsx';
 import {
+  APP_VERSION,
   closeDesktopWindow,
   getDesktopInfo,
   isElectronEnvironment,
@@ -139,6 +140,7 @@ export function ModernNavbar({
   const [mobileTaxonomyOpen, setMobileTaxonomyOpen] = useState(false);
   const [mobileExpandedTaxIds, setMobileExpandedTaxIds] = useState<Set<string>>(() => new Set());
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [desktopVersion, setDesktopVersion] = useState(APP_VERSION);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const inElectron = isElectronEnvironment();
   const showWebDownload = isWebBrowserEnvironment();
@@ -208,7 +210,10 @@ export function ModernNavbar({
     let active = true;
     if (inElectron) {
       void getDesktopInfo().then((info) => {
-        if (active) setIsFullscreen(info.isFullScreen);
+        if (active) {
+          setIsFullscreen(info.isFullScreen);
+          if (info.version) setDesktopVersion(info.version);
+        }
       });
     } else {
       setIsFullscreen(Boolean(document.fullscreenElement));
@@ -1064,7 +1069,16 @@ export function ModernNavbar({
 
           {/* Electron App Controls */}
           {inElectron && (
-            <div className="flex items-center gap-0.5 ps-1.5 border-s border-slate-200 dark:border-slate-800">
+            <div className="flex items-center gap-1 ps-1.5 border-s border-slate-200 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => triggerOpenWhatsNewModal({ version: desktopVersion })}
+                title={`${t.desktop.versionLabel}: v${desktopVersion} — ${t.desktop.whatsNew}`}
+                aria-label={`${t.desktop.versionLabel} v${desktopVersion}`}
+                className="inline-flex h-8 px-2 items-center justify-center rounded-lg border border-slate-200/80 dark:border-slate-700/80 bg-slate-50/80 dark:bg-slate-800/70 text-[11px] font-mono font-medium tabular-nums text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
+              >
+                v{desktopVersion}
+              </button>
               {showDesktopControls && (
                 <button
                   type="button"

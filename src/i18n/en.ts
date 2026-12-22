@@ -990,7 +990,7 @@ export const en: TranslationDictionary = {
     desktopFeature4: 'Global keyboard shortcuts (Ctrl/Cmd+K Search, F11 Fullscreen)',
     desktopInstallWebAppBtn: 'Install Browser Desktop App',
     desktopRequestInstallerBtn: 'Request Desktop Installer Link',
-    desktopVersionTag: 'Release v1.0.2 · Windows · macOS · Linux',
+    desktopVersionTag: 'Release v1.0.4 · Windows · macOS · Linux',
     aboutLiveStatsTitle: 'Live Platform Snapshot',
     aboutMetricCourses: 'Published Courses',
     aboutMetricProjects: 'Practice Projects',

@@ -25,19 +25,25 @@ import {
 } from '../../lib/desktopBridge.ts';
 import {
   applyWebUpdate,
+  BUILD_ID,
   checkForWebUpdate,
   type WebUpdateCheckResult,
 } from '../../lib/webUpdater.ts';
 import {
   CHANGELOG_RELEASES,
   getChangelogEntryForVersion,
-  getLatestChangelogEntry,
+  normalizeChangelogVersion,
+  parseMarkdownReleaseNotes,
+  resolveChangelogEntryForVersion,
   type ChangelogEntry,
 } from '../../shared/changelog.ts';
+import { compareSemver, parseSemver } from '../../shared/versioning.ts';
 
 const SEEN_VERSION_STORAGE_KEY = 'skilliq_seen_whats_new_version';
+const SEEN_BUILD_STORAGE_KEY = 'skilliq_seen_whats_new_build';
 const OPEN_WHATS_NEW_EVENT = 'skilliq:open-whats-new';
 const OPEN_UPDATE_POPUP_EVENT = 'skilliq:open-update-popup';
+const GITHUB_RELEASES_API_BASE = 'https://api.github.com/repos/skilliq1337/skilliq/releases/tags';
 
 export function triggerOpenWhatsNewModal(detail?: { version?: string; notes?: string }): void {
   if (typeof window !== 'undefined') {
@@ -51,20 +57,34 @@ export function triggerOpenUpdatePopup(options?: { checkNow?: boolean }): void {
   }
 }
 
-function parseReleaseNotesLines(rawNotes: string): string[] {
-  return rawNotes
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => {
-      if (!line) return false;
-      if (line.startsWith('### Installation & Integrity Notes')) return false;
-      if (line.startsWith('- Verify installer integrity')) return false;
-      if (line.startsWith('- **Windows (unsigned')) return false;
-      if (line.startsWith('- **macOS (unsigned') || line.startsWith('- **macOS (signed')) return false;
-      return true;
-    })
-    .map((line) => line.replace(/^[-*•]\s+/, '').replace(/^#+\s+/, '').trim())
-    .filter(Boolean);
+function getEmbeddedBuildWhatsNew(): ChangelogEntry | undefined {
+  if (typeof __SKILLIQ_WHATS_NEW__ !== 'object' || !__SKILLIQ_WHATS_NEW__) {
+    return undefined;
+  }
+  const raw = __SKILLIQ_WHATS_NEW__;
+  if (
+    typeof raw.version === 'string' &&
+    raw.version.trim() &&
+    Array.isArray(raw.highlights) &&
+    raw.highlights.length > 0
+  ) {
+    return raw;
+  }
+  return undefined;
+}
+
+function getBuildDateFallback(): string {
+  if (typeof __SKILLIQ_BUILD_TIME__ === 'string' && /^\d{4}-\d{2}-\d{2}/.test(__SKILLIQ_BUILD_TIME__)) {
+    return __SKILLIQ_BUILD_TIME__.slice(0, 10);
+  }
+  return new Date().toISOString().slice(0, 10);
+}
+
+interface RemoteReleaseInfo {
+  version: string;
+  date?: string;
+  notes?: string;
+  entry?: ChangelogEntry;
 }
 
 function formatBytesCompact(bytes?: number): string {
@@ -97,21 +117,38 @@ export const UpdateWhatsNewSystem: React.FC = () => {
     notes?: string;
   } | null>(null);
   const [actionError, setActionError] = useState('');
+  const [liveReleaseMap, setLiveReleaseMap] = useState<Record<string, RemoteReleaseInfo>>({});
+  const [loadingLiveNotes, setLoadingLiveNotes] = useState(false);
+  const fetchedVersionsRef = useRef<Set<string>>(new Set());
   const autoHideTimerRef = useRef<number | null>(null);
 
-  // Auto-open What's New modal once after upgrading to a new version
+  // Auto-open What's New modal once after upgrading to a new version or a new build on the same version (Desktop only)
   useEffect(() => {
+    if (!isElectron) return;
     try {
-      const lastSeen = window.localStorage.getItem(SEEN_VERSION_STORAGE_KEY);
-      if (lastSeen && lastSeen !== APP_VERSION) {
+      const lastSeenVersion = window.localStorage.getItem(SEEN_VERSION_STORAGE_KEY);
+      const lastSeenBuild = window.localStorage.getItem(SEEN_BUILD_STORAGE_KEY);
+      const isNewVersion = Boolean(lastSeenVersion && lastSeenVersion !== APP_VERSION);
+      const isNewSameVersionBuild = Boolean(
+        lastSeenVersion === APP_VERSION &&
+          lastSeenBuild &&
+          BUILD_ID &&
+          lastSeenBuild !== BUILD_ID
+      );
+      if (isNewVersion || isNewSameVersionBuild) {
         setModalOpen(true);
-      } else if (!lastSeen) {
-        window.localStorage.setItem(SEEN_VERSION_STORAGE_KEY, APP_VERSION);
+      } else {
+        if (!lastSeenVersion) {
+          window.localStorage.setItem(SEEN_VERSION_STORAGE_KEY, APP_VERSION);
+        }
+        if (!lastSeenBuild && BUILD_ID) {
+          window.localStorage.setItem(SEEN_BUILD_STORAGE_KEY, BUILD_ID);
+        }
       }
     } catch {
       // Ignore storage availability errors
     }
-  }, []);
+  }, [isElectron]);
 
   useEffect(() => {
     const onOpenModal = (ev: Event) => {
@@ -261,10 +298,17 @@ export const UpdateWhatsNewSystem: React.FC = () => {
     setCustomModalContext(null);
     try {
       window.localStorage.setItem(SEEN_VERSION_STORAGE_KEY, APP_VERSION);
+      if (BUILD_ID) {
+        window.localStorage.setItem(SEEN_BUILD_STORAGE_KEY, BUILD_ID);
+      }
     } catch {
       // Ignore storage error
     }
   };
+
+  const runningVersion = normalizeChangelogVersion(
+    (isElectron ? desktopState?.currentVersion : undefined) || APP_VERSION
+  );
 
   const hasActiveDesktopUpdate =
     isElectron &&
@@ -285,47 +329,206 @@ export const UpdateWhatsNewSystem: React.FC = () => {
 
   const showPopup = Boolean(popupStateKey && popupDismissedKey !== popupStateKey);
 
-  const popupTargetVersion = hasActiveDesktopUpdate
-    ? desktopState?.version || APP_VERSION
-    : hasWebUpdate
-      ? webUpdate?.version || APP_VERSION
-      : APP_VERSION;
+  const popupTargetVersion = normalizeChangelogVersion(
+    hasActiveDesktopUpdate
+      ? desktopState?.version || runningVersion
+      : hasWebUpdate
+        ? webUpdate?.version || runningVersion
+        : runningVersion
+  );
+
+  const modalTargetVersion = normalizeChangelogVersion(
+    customModalContext?.version ||
+      (hasActiveDesktopUpdate
+        ? desktopState?.version || runningVersion
+        : hasWebUpdate
+          ? webUpdate?.version || runningVersion
+          : runningVersion)
+  );
+
+  // Fetch live release notes from GitHub Releases (or /version.json on Web) when the modal opens
+  useEffect(() => {
+    if (!modalOpen || !modalTargetVersion) return;
+    if (customModalContext?.notes && customModalContext.notes.trim()) return;
+    if (fetchedVersionsRef.current.has(modalTargetVersion)) return;
+
+    let cancelled = false;
+    fetchedVersionsRef.current.add(modalTargetVersion);
+    setLoadingLiveNotes(true);
+
+    const loadLiveNotes = async () => {
+      try {
+        if (!isElectron && modalTargetVersion === runningVersion) {
+          const verRes = await fetch(`/version.json?t=${Date.now()}`, {
+            cache: 'no-store',
+            headers: { Accept: 'application/json' },
+          });
+          if (verRes.ok) {
+            const data = (await verRes.json()) as {
+              version?: string;
+              builtAt?: string;
+              whatsNew?: ChangelogEntry;
+            };
+            const dataVersion = normalizeChangelogVersion(data.version || '');
+            if (dataVersion === modalTargetVersion && data.whatsNew?.highlights?.length && !cancelled) {
+              setLiveReleaseMap((prev) => ({
+                ...prev,
+                [modalTargetVersion]: {
+                  version: modalTargetVersion,
+                  date: data.whatsNew?.date || data.builtAt?.slice(0, 10),
+                  entry: data.whatsNew,
+                },
+              }));
+              return;
+            }
+          }
+        }
+
+        const ghRes = await fetch(
+          `${GITHUB_RELEASES_API_BASE}/v${encodeURIComponent(modalTargetVersion)}`,
+          {
+            headers: { Accept: 'application/vnd.github+json' },
+          }
+        );
+        if (ghRes.ok) {
+          const release = (await ghRes.json()) as {
+            body?: string;
+            published_at?: string;
+            tag_name?: string;
+          };
+          const body = typeof release.body === 'string' ? release.body.trim() : '';
+          const publishedDate =
+            typeof release.published_at === 'string' && /^\d{4}-\d{2}-\d{2}/.test(release.published_at)
+              ? release.published_at.slice(0, 10)
+              : undefined;
+          if (body && !cancelled) {
+            setLiveReleaseMap((prev) => ({
+              ...prev,
+              [modalTargetVersion]: {
+                version: modalTargetVersion,
+                date: publishedDate,
+                notes: body,
+              },
+            }));
+          }
+        }
+      } catch {
+        // Non-fatal: fall back cleanly to build-time or static changelog entry
+      } finally {
+        if (!cancelled) {
+          setLoadingLiveNotes(false);
+        }
+      }
+    };
+
+    void loadLiveNotes();
+    return () => {
+      cancelled = true;
+    };
+  }, [modalOpen, modalTargetVersion, customModalContext?.notes, isElectron, runningVersion]);
+
+  const rawModalNotes =
+    customModalContext?.notes ||
+    (hasActiveDesktopUpdate && modalTargetVersion === popupTargetVersion
+      ? desktopState?.notes
+      : undefined) ||
+    liveReleaseMap[modalTargetVersion]?.notes;
+
+  const parsedModalNotes = useMemo(
+    () => (rawModalNotes ? parseMarkdownReleaseNotes(rawModalNotes) : null),
+    [rawModalNotes]
+  );
 
   const activeChangelogEntry: ChangelogEntry = useMemo(() => {
-    if (customModalContext?.version) {
-      const matched = getChangelogEntryForVersion(customModalContext.version);
-      if (matched) return matched;
-    }
-    if (hasActiveDesktopUpdate && desktopState?.version) {
-      const matched = getChangelogEntryForVersion(desktopState.version);
-      if (matched) return matched;
-    }
-    if (hasWebUpdate && webUpdate?.whatsNew) {
+    const target = modalTargetVersion;
+    const liveInfo = liveReleaseMap[target];
+
+    if (hasWebUpdate && webUpdate?.whatsNew && normalizeChangelogVersion(webUpdate.whatsNew.version) === target) {
       return webUpdate.whatsNew;
     }
-    return getChangelogEntryForVersion(APP_VERSION) || getLatestChangelogEntry();
-  }, [customModalContext, desktopState?.version, hasActiveDesktopUpdate, hasWebUpdate, webUpdate]);
+    if (liveInfo?.entry && normalizeChangelogVersion(liveInfo.entry.version) === target) {
+      return liveInfo.entry;
+    }
+
+    const embedded = getEmbeddedBuildWhatsNew();
+    const staticExact = getChangelogEntryForVersion(target);
+    const matchingEmbedded =
+      embedded && normalizeChangelogVersion(embedded.version) === target ? embedded : undefined;
+
+    const parsedMatchesTarget =
+      parsedModalNotes &&
+      (!parsedModalNotes.version ||
+        normalizeChangelogVersion(parsedModalNotes.version) === target);
+
+    if (parsedMatchesTarget && parsedModalNotes.highlights.length > 0) {
+      return {
+        version: target,
+        date:
+          parsedModalNotes.date ||
+          liveInfo?.date ||
+          staticExact?.date ||
+          matchingEmbedded?.date ||
+          getBuildDateFallback(),
+        title:
+          parsedModalNotes.title ||
+          staticExact?.title ||
+          matchingEmbedded?.title ||
+          `SKILLIQ v${target} Update`,
+        summary:
+          parsedModalNotes.summary ||
+          staticExact?.summary ||
+          matchingEmbedded?.summary ||
+          `Latest updates and improvements released in v${target}.`,
+        highlights: parsedModalNotes.highlights,
+      };
+    }
+
+    if (staticExact) return staticExact;
+    if (matchingEmbedded) return matchingEmbedded;
+
+    return resolveChangelogEntryForVersion(target, {
+      date: liveInfo?.date || getBuildDateFallback(),
+    });
+  }, [modalTargetVersion, liveReleaseMap, hasWebUpdate, webUpdate, parsedModalNotes]);
 
   const popupPreviewHighlights = useMemo(() => {
     if (hasActiveDesktopUpdate && desktopState?.notes) {
-      const parsed = parseReleaseNotesLines(desktopState.notes).filter(
-        (line) => !line.toLowerCase().startsWith("what's new in v")
-      );
-      if (parsed.length > 0) return parsed.slice(0, 3);
+      const parsed = parseMarkdownReleaseNotes(desktopState.notes);
+      const parsedMatchesPopupTarget =
+        !parsed.version ||
+        normalizeChangelogVersion(parsed.version) === popupTargetVersion;
+      if (parsedMatchesPopupTarget && parsed.highlights.length > 0) {
+        return parsed.highlights.slice(0, 3);
+      }
     }
     if (hasWebUpdate && webUpdate?.whatsNew?.highlights?.length) {
       return webUpdate.whatsNew.highlights.slice(0, 3);
     }
-    return activeChangelogEntry.highlights.slice(0, 3);
-  }, [activeChangelogEntry, desktopState?.notes, hasActiveDesktopUpdate, hasWebUpdate, webUpdate]);
+    const targetEntry =
+      getChangelogEntryForVersion(popupTargetVersion) ||
+      (getEmbeddedBuildWhatsNew()?.version === popupTargetVersion
+        ? getEmbeddedBuildWhatsNew()
+        : undefined);
+    if (targetEntry?.highlights?.length) {
+      return targetEntry.highlights.slice(0, 3);
+    }
+    return [`Update available for v${popupTargetVersion}. Open What's New Guide for full details.`];
+  }, [desktopState?.notes, hasActiveDesktopUpdate, hasWebUpdate, webUpdate, popupTargetVersion]);
 
-  const dynamicNotesLines = useMemo(() => {
-    const raw =
-      customModalContext?.notes ||
-      (hasActiveDesktopUpdate ? desktopState?.notes : undefined);
-    if (!raw) return [];
-    return parseReleaseNotesLines(raw);
-  }, [customModalContext?.notes, desktopState?.notes, hasActiveDesktopUpdate]);
+  const displayModalVersion = modalTargetVersion || runningVersion;
+
+  const previousReleases = useMemo(() => {
+    const canCompareCurrent = Boolean(parseSemver(displayModalVersion));
+    return CHANGELOG_RELEASES.filter((rel) => {
+      if (normalizeChangelogVersion(rel.version) === displayModalVersion) {
+        return false;
+      }
+      if (canCompareCurrent && parseSemver(rel.version)) {
+        return compareSemver(rel.version, displayModalVersion) < 0;
+      }
+      return true;
+    });
+  }, [displayModalVersion]);
 
   const dismissPopup = () => {
     if (manualPhase) {
@@ -365,6 +568,10 @@ export const UpdateWhatsNewSystem: React.FC = () => {
   const isUpToDate = manualPhase?.kind === 'up-to-date' && !hasActiveDesktopUpdate && !hasWebUpdate;
   const isChecking = manualPhase?.kind === 'checking';
   const isError = manualPhase?.kind === 'error' && !hasActiveDesktopUpdate && !hasWebUpdate;
+
+  if (!isElectron) {
+    return null;
+  }
 
   return (
     <>
@@ -436,16 +643,16 @@ export const UpdateWhatsNewSystem: React.FC = () => {
 
                     <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums truncate">
                       {isChecking
-                        ? `v${APP_VERSION}`
+                        ? `v${runningVersion}`
                         : isAvailable || isDownloading || isDownloaded
-                          ? `v${APP_VERSION} -> v${popupTargetVersion}${
+                          ? `v${runningVersion} -> v${popupTargetVersion}${
                               isDownloaded ? ` · ${t.desktop.verifiedInstaller}` : ''
                             }`
                           : isUpToDate
                             ? `${manualPhase.note || t.desktop.upToDate} · v${manualPhase.version}`
                             : manualPhase?.kind === 'error'
                               ? manualPhase.message
-                              : `v${APP_VERSION}`}
+                              : `v${runningVersion}`}
                     </p>
                   </div>
                 </div>
@@ -654,8 +861,7 @@ export const UpdateWhatsNewSystem: React.FC = () => {
                       {t.desktop.whatsNewTitle}
                     </h2>
                     <p className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                      v{customModalContext?.version || activeChangelogEntry.version} ·{' '}
-                      {activeChangelogEntry.date}
+                      v{displayModalVersion} · {activeChangelogEntry.date}
                     </p>
                   </div>
                 </div>
@@ -670,69 +876,55 @@ export const UpdateWhatsNewSystem: React.FC = () => {
               </div>
 
               <div className="p-5 max-h-[65vh] overflow-y-auto space-y-4">
-                {dynamicNotesLines.length > 0 ? (
-                  <div className="space-y-2.5">
-                    <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                      {activeChangelogEntry.title}
+                <div className="space-y-4">
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                        {activeChangelogEntry.title}
+                      </h3>
+                      {loadingLiveNotes && (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600 dark:text-blue-400 shrink-0" />
+                      )}
+                    </div>
+                    <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                      {activeChangelogEntry.summary}
                     </p>
-                    <ul className="space-y-2 text-xs text-slate-600 dark:text-slate-300">
-                      {dynamicNotesLines.map((line, idx) => (
+                    <ul className="space-y-2 pt-1 text-xs text-slate-700 dark:text-slate-200">
+                      {activeChangelogEntry.highlights.map((item, idx) => (
                         <li key={idx} className="flex items-start gap-2">
                           <CheckCircle2 className="w-3.5 h-3.5 mt-0.5 text-emerald-500 shrink-0" />
-                          <span>{line}</span>
+                          <span>{item}</span>
                         </li>
                       ))}
                     </ul>
                   </div>
-                ) : (
-                  <div className="space-y-4">
-                    <div className="space-y-2">
-                      <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-                        {activeChangelogEntry.title}
-                      </h3>
-                      <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                        {activeChangelogEntry.summary}
-                      </p>
-                      <ul className="space-y-2 pt-1 text-xs text-slate-700 dark:text-slate-200">
-                        {activeChangelogEntry.highlights.map((item, idx) => (
-                          <li key={idx} className="flex items-start gap-2">
-                            <CheckCircle2 className="w-3.5 h-3.5 mt-0.5 text-emerald-500 shrink-0" />
-                            <span>{item}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
 
-                    {CHANGELOG_RELEASES.filter((r) => r.version !== activeChangelogEntry.version)
-                      .length > 0 && (
-                      <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
-                        <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                          Previous Releases
-                        </p>
-                        {CHANGELOG_RELEASES.filter(
-                          (r) => r.version !== activeChangelogEntry.version
-                        ).map((rel) => (
-                          <div
-                            key={rel.version}
-                            className="rounded-xl border border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 p-3 space-y-1"
-                          >
-                            <div className="flex items-center justify-between text-xs font-medium text-slate-800 dark:text-slate-200">
-                              <span>
-                                v{rel.version} — {rel.title}
-                              </span>
-                              <span className="font-mono tabular-nums text-[10px] text-slate-400">
-                                {rel.date}
-                              </span>
-                            </div>
-                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                              {rel.summary}
-                            </p>
+                  {previousReleases.length > 0 && (
+                    <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
+                      <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                        Previous Releases
+                      </p>
+                      {previousReleases.map((rel) => (
+                        <div
+                          key={rel.version}
+                          className="rounded-xl border border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 p-3 space-y-1"
+                        >
+                          <div className="flex items-start justify-between gap-3 text-xs font-medium text-slate-800 dark:text-slate-200">
+                            <span>
+                              v{rel.version} — {rel.title}
+                            </span>
+                            <span className="font-mono tabular-nums text-[10px] text-slate-400 whitespace-nowrap shrink-0 pt-0.5">
+                              {rel.date}
+                            </span>
                           </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {rel.summary}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
 
               <div className="px-5 py-3.5 border-t border-slate-100 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900 flex flex-wrap items-center justify-end gap-2">

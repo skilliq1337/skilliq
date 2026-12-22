@@ -14,6 +14,8 @@ import {
   formatChangelogMarkdown,
   getChangelogEntryForVersion,
   getLatestChangelogEntry,
+  parseMarkdownReleaseNotes,
+  resolveChangelogEntryForVersion,
 } from '../src/shared/changelog.ts';
 
 const VALID_SHA512 = `${'A'.repeat(86)}==`;
@@ -298,16 +300,35 @@ describe('Electron Auto-Updater Security & Validation', () => {
     expect(unsafeUrl.ok).toBe(false);
   });
 
-  it('exposes structured What\'s New changelog notes for current and tagged releases', () => {
+  it('exposes structured What\'s New changelog notes for current, tagged, and future versions', () => {
     const latest = getLatestChangelogEntry();
-    expect(latest.version).toBe('1.0.2');
+    expect(latest.version).toBe('1.0.4');
     expect(latest.highlights.length).toBeGreaterThan(0);
 
     const prefixed = getChangelogEntryForVersion('v1.0.2');
     expect(prefixed?.version).toBe('1.0.2');
 
-    const md = formatChangelogMarkdown(latest);
-    expect(md).toContain("What's New in v1.0.2");
-    expect(md).toContain('- ');
+    const dynamicFuture = resolveChangelogEntryForVersion('v1.0.9', {
+      date: '2026-12-25',
+      highlights: ['Added keyboard shortcuts', 'Fixed updater retry loop'],
+    });
+    expect(dynamicFuture.version).toBe('1.0.9');
+    expect(dynamicFuture.date).toBe('2026-12-25');
+    expect(dynamicFuture.highlights).toHaveLength(2);
+
+    const md = formatChangelogMarkdown(dynamicFuture);
+    expect(md).toContain("What's New in v1.0.9");
+    expect(md).toContain('Released: 2026-12-25');
+    expect(md).toContain('- Added keyboard shortcuts');
+
+    const parsed = parseMarkdownReleaseNotes(
+      `${md}\n\n### Installation & Integrity Notes\n- Verify installer integrity before running by checking \`SHA256SUMS.txt\`.\n- **Windows (unsigned release)**: SmartScreen note`
+    );
+    expect(parsed.version).toBe('1.0.9');
+    expect(parsed.date).toBe('2026-12-25');
+    expect(parsed.highlights).toEqual([
+      'Added keyboard shortcuts',
+      'Fixed updater retry loop',
+    ]);
   });
 });

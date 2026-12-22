@@ -1097,9 +1097,11 @@ export default function App() {
                   />
                 </Suspense>
               )}
-              <Suspense fallback={null}>
-                <UpdateWhatsNewSystem />
-              </Suspense>
+              {isElectronEnvironment() && (
+                <Suspense fallback={null}>
+                  <UpdateWhatsNewSystem />
+                </Suspense>
+              )}
               <DesktopReloadOverlay />
               <SlowCustomCursor />
             </PlatformProvider>

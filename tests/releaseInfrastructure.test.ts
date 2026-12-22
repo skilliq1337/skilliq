@@ -48,14 +48,25 @@ describe('Release Infrastructure, Versioning & Integrity', () => {
     expect(workflowRes.ok).toBe(true);
 
     const winLinuxNotes = runBuildReleaseNotes({
-      version: '1.0.2',
+      version: '1.0.4',
       winSigned: false,
       macSigned: false,
       macNotarized: false,
       platforms: ['windows', 'linux'],
     });
+    expect(winLinuxNotes).toContain("What's New in v1.0.4");
     expect(winLinuxNotes).toContain('Windows (unsigned release)');
     expect(winLinuxNotes).not.toContain('macOS (unsigned');
+
+    const futureVersionNotes = runBuildReleaseNotes({
+      version: '1.0.99',
+      winSigned: false,
+      macSigned: false,
+      macNotarized: false,
+      platforms: ['windows', 'linux'],
+    });
+    expect(futureVersionNotes).toContain("What's New in v1.0.99");
+    expect(futureVersionNotes).not.toContain("What's New in v1.0.2");
 
     const builderYml = fs.readFileSync(path.join(process.cwd(), 'electron-builder.yml'), 'utf8');
     expect(builderYml).toContain('signingHashAlgorithms:');

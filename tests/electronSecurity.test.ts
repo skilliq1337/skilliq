@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   buildDesktopCsp,
@@ -65,6 +67,14 @@ describe('Electron Security Policy & Bounds Guard', () => {
     expect(csp).toContain("img-src 'self' data: blob: https:");
     expect(csp).toContain('https://www.youtube.com');
     expect(csp).toContain('https://api.skilliq1337.online');
+    expect(csp).toContain("style-src 'self' 'unsafe-inline' https://fonts.googleapis.com");
+    expect(csp).toContain("font-src 'self' https://fonts.gstatic.com data:");
+
+    const indexHtml = fs.readFileSync(path.join(process.cwd(), 'index.html'), 'utf8');
+    expect(indexHtml).toContain('fonts.googleapis.com/css2?');
+    expect(indexHtml).toContain('Great+Vibes');
+    expect(indexHtml).not.toMatch(/media=["']print["']/i);
+    expect(indexHtml).not.toMatch(/\bonload=/i);
   });
 
   it('applies desktop CSP strictly to SKILLIQ loopback/dev documents and leaves third-party origins untouched', () => {

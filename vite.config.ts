@@ -1,18 +1,45 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
+import {execFileSync} from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 import {
   getChangelogEntryForVersion,
-  getLatestChangelogEntry,
+  resolveChangelogEntryForVersion,
 } from './src/shared/changelog.ts';
+
+function readRecentGitHighlights(maxCount = 8): string[] {
+  try {
+    const raw = execFileSync(
+      'git',
+      ['log', '--no-merges', '-n', String(maxCount), '--pretty=format:%s'],
+      { cwd: __dirname, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }
+    );
+    const seen = new Set<string>();
+    return raw
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => {
+        if (!line) return false;
+        const lower = line.toLowerCase();
+        if (lower.startsWith('merge pull request') || lower.startsWith('merge branch')) {
+          return false;
+        }
+        if (seen.has(lower)) return false;
+        seen.add(lower);
+        return true;
+      });
+  } catch {
+    return [];
+  }
+}
 
 export default defineConfig(({ mode }) => {
   const isElectronBuild =
     mode === 'electron' || process.env.BUILD_TARGET === 'electron';
 
-  let packageVersion = '1.0.2';
+  let packageVersion = '1.0.4';
   try {
     const pkg = JSON.parse(
       fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf8')
@@ -32,7 +59,11 @@ export default defineConfig(({ mode }) => {
     `${packageVersion}-${buildTimeIso}`
   ).trim();
   const changelogEntry =
-    getChangelogEntryForVersion(packageVersion) || getLatestChangelogEntry();
+    getChangelogEntryForVersion(packageVersion) ||
+    resolveChangelogEntryForVersion(packageVersion, {
+      date: buildTimeIso.slice(0, 10),
+      highlights: readRecentGitHighlights(8),
+    });
 
   return {
     base: '/',
@@ -40,6 +71,7 @@ export default defineConfig(({ mode }) => {
       __SKILLIQ_APP_VERSION__: JSON.stringify(packageVersion),
       __SKILLIQ_BUILD_ID__: JSON.stringify(resolvedBuildId),
       __SKILLIQ_BUILD_TIME__: JSON.stringify(buildTimeIso),
+      __SKILLIQ_WHATS_NEW__: JSON.stringify(changelogEntry),
     },
     plugins: [
       react(),

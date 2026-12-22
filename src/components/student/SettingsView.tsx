@@ -1999,19 +1999,27 @@ export function SettingsView({ onOpenProfile }: { onOpenProfile?: () => void }) 
                 {t.desktop.versionLabel}: v{desktopUpdateState?.currentVersion || APP_VERSION}
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() =>
-                    triggerOpenWhatsNewModal({
-                      version: desktopUpdateState?.version || APP_VERSION,
-                      notes: desktopUpdateState?.notes,
-                    })
-                  }
-                  className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800"
-                >
-                  <Sparkles className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-                  <span>{t.desktop.whatsNew}</span>
-                </button>
+                {isElectronEnvironment() && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const hasPendingUpdate =
+                        desktopUpdateState?.status === 'available' ||
+                        desktopUpdateState?.status === 'downloading' ||
+                        desktopUpdateState?.status === 'downloaded';
+                      triggerOpenWhatsNewModal({
+                        version: hasPendingUpdate
+                          ? desktopUpdateState?.version || APP_VERSION
+                          : desktopUpdateState?.currentVersion || APP_VERSION,
+                        notes: hasPendingUpdate ? desktopUpdateState?.notes : undefined,
+                      });
+                    }}
+                    className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                    <span>{t.desktop.whatsNew}</span>
+                  </button>
+                )}
                 {isElectronEnvironment() && (
                   <select
                     aria-label="Update Channel"
