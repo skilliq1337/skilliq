@@ -1,4 +1,4 @@
-import { isSafePublicExternalHttpsUrl } from '@skilliq/platform-adapters';
+import { isSafePublicExternalHttpsUrl } from '../../packages/platform-adapters/src/index.ts';
 import type {
   DesktopBridgeAPI,
   DesktopUpdateChannel,

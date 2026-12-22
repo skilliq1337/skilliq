@@ -1,19 +1,46 @@
 {
   "compilerOptions": {
     "target": "ES2022",
+    "experimentalDecorators": true,
+    "useDefineForClassFields": false,
     "module": "ESNext",
-    "moduleResolution": "bundler",
-    "lib": ["ES2022", "DOM"],
-    "jsx": "react-jsx",
-    "strict": true,
+    "types": ["vite/client", "node"],
+    "lib": [
+      "ES2022",
+      "DOM",
+      "DOM.Iterable"
+    ],
     "skipLibCheck": true,
-    "allowImportingTsExtensions": true,
-    "noEmit": true,
+    "moduleResolution": "bundler",
+    "isolatedModules": true,
+    "moduleDetection": "force",
+    "allowJs": true,
+    "jsx": "react-jsx",
     "paths": {
-      "@skilliq/shared-core": ["../../packages/shared-core/src/index.ts"],
-      "@skilliq/platform-adapters": ["../../packages/platform-adapters/src/index.ts"],
-      "@skilliq/release-contracts": ["../../packages/release-contracts/src/index.ts"]
-    }
+      "@/*": [
+        "./*"
+      ],
+      "@skilliq/shared-core": [
+        "./packages/shared-core/src/index.ts"
+      ],
+      "@skilliq/platform-adapters": [
+        "./packages/platform-adapters/src/index.ts"
+      ],
+      "@skilliq/release-contracts": [
+        "./packages/release-contracts/src/index.ts"
+      ]
+    },
+    "allowImportingTsExtensions": true,
+    "noEmit": true
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx"]
+  "exclude": [
+    "dist",
+    "dist-electron",
+    "dist-server",
+    "release",
+    "apps/mobile",
+    "electron/main.ts",
+    "electron/preload.ts",
+    "electron/preload.cts"
+  ]
 }
