@@ -122,6 +122,8 @@ export const ar: TranslationDictionary = {
     gmailOnlyError: 'يُسمح فقط باستخدام عناوين البريد الإلكتروني @gmail.com لتسجيل الدخول وإنشاء الحساب واستعادة كلمة المرور.',
     gmailOnlyHint: 'يتم قبول عناوين @gmail.com فقط.',
     googlePopupClosed: 'تم إلغاء تسجيل الدخول باستخدام Google قبل اكتماله. يرجى المحاولة مرة أخرى.',
+    googlePopupBlocked:
+      'حظر المتصفح نافذة تسجيل الدخول المنبثقة من Google. يرجى السماح بالنوافذ المنبثقة لهذا الموقع أو فتح SKILLIQ في علامة تبويب جديدة ثم المحاولة مرة أخرى.',
   },
   learning: {
     continueLearning: 'متابعة التعلم',

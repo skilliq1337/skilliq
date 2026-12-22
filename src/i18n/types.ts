@@ -118,6 +118,7 @@ export interface TranslationDictionary {
     gmailOnlyError: string;
     gmailOnlyHint: string;
     googlePopupClosed: string;
+    googlePopupBlocked: string;
   };
   learning: {
     continueLearning: string;

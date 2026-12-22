@@ -250,13 +250,12 @@ function SkillIqShell() {
         e.preventDefault();
         setSearchOpen((prev) => !prev);
       } else if (
-        (e.metaKey || e.ctrlKey) &&
-        !e.altKey &&
-        e.key.toLowerCase() === 'r'
+        ((e.metaKey || e.ctrlKey) &&
+          !e.shiftKey &&
+          !e.altKey &&
+          e.key.toLowerCase() === 'r') ||
+        (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.key === 'F5')
       ) {
-        e.preventDefault();
-        triggerDesktopReload();
-      } else if (e.key === 'F5') {
         e.preventDefault();
         triggerDesktopReload();
       }
@@ -268,6 +267,7 @@ function SkillIqShell() {
     });
     const unsubCmd = window.skilliqDesktop?.onCommand((cmd) => {
       if (cmd === 'open-search') setSearchOpen(true);
+      if (cmd === 'reload-app') triggerDesktopReload();
     });
 
     const onOpenHomeEvent = () => {
@@ -1070,20 +1070,16 @@ function SkillIqShell() {
 
 function InitialBootOverlay() {
   const { isAuthReady } = useAuth();
-  const inElectron = isElectronEnvironment();
   const [skippedAfterReload] = useState<boolean>(() => wasRecentlyReloaded());
-  const [minBootDone, setMinBootDone] = useState<boolean>(() => !inElectron);
+  const [minElapsed, setMinElapsed] = useState<boolean>(() => skippedAfterReload);
 
   useEffect(() => {
-    if (!inElectron || skippedAfterReload) {
-      setMinBootDone(true);
-      return;
-    }
+    if (skippedAfterReload) return;
     const timer = window.setTimeout(() => {
-      setMinBootDone(true);
+      setMinElapsed(true);
     }, MIN_RELOAD_DISPLAY_MS);
     return () => window.clearTimeout(timer);
-  }, [inElectron, skippedAfterReload]);
+  }, [skippedAfterReload]);
 
   if (skippedAfterReload) {
     return null;
@@ -1091,7 +1087,9 @@ function InitialBootOverlay() {
 
   return (
     <AnimatePresence>
-      {(!isAuthReady || !minBootDone) && <AppBootLoader key="initial-boot-loader" mode="boot" />}
+      {(!isAuthReady || !minElapsed) && (
+        <AppBootLoader key="initial-boot-loader" mode="boot" />
+      )}
     </AnimatePresence>
   );
 }

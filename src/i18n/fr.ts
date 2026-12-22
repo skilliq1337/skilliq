@@ -122,6 +122,8 @@ export const fr: TranslationDictionary = {
     gmailOnlyError: 'Seules les adresses @gmail.com sont autorisées pour la connexion, l’inscription et la réinitialisation.',
     gmailOnlyHint: 'Seules les adresses @gmail.com sont acceptées.',
     googlePopupClosed: 'La connexion Google a été annulée avant la fin. Veuillez réessayer.',
+    googlePopupBlocked:
+      'Votre navigateur a bloqué la fenêtre pop-up de connexion Google. Autorisez les pop-ups pour ce site ou ouvrez SKILLIQ dans un nouvel onglet puis réessayez.',
   },
   learning: {
     continueLearning: 'Continuer l’apprentissage',

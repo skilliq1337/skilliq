@@ -122,6 +122,8 @@ export const en: TranslationDictionary = {
     gmailOnlyError: 'Only @gmail.com email addresses are allowed for sign in, sign up, and password reset.',
     gmailOnlyHint: 'Only @gmail.com addresses are accepted.',
     googlePopupClosed: 'Google sign-in was cancelled before completing. Please try again.',
+    googlePopupBlocked:
+      'Your browser blocked the Google sign-in popup. Please allow popups for this site or open SKILLIQ in a new browser tab and try again.',
   },
   learning: {
     continueLearning: 'Continue Learning',

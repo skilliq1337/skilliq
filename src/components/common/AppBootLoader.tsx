@@ -24,6 +24,7 @@ import {
   playReloadStageSound,
   playReloadStartSound,
 } from '../../lib/reloadSoundEffects.ts';
+import { useTheme } from '../../contexts/ThemeContext.tsx';
 import { BrandLogo } from './BrandLogo.tsx';
 
 const DESKTOP_RELOAD_EVENT = 'skilliq:trigger-desktop-reload';
@@ -81,11 +82,20 @@ const ORBIT_STATIONS = [
  * Silky Apple-style cursive signature reveal ("Internet For EveryOne"):
  * Synchronized left-to-right clip sweep + fine luminous nib outline + calligraphic flourish.
  */
-function AppleSignatureMark({ reducedMotion }: { reducedMotion: boolean | null }) {
+function AppleSignatureMark({
+  reducedMotion,
+  isDark,
+}: {
+  reducedMotion: boolean | null;
+  isDark: boolean;
+}) {
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const clipId = `sig-clip-${uid}`;
   const inkGradId = `sig-ink-${uid}`;
   const strokeGradId = `sig-stroke-${uid}`;
+  const inkStart = isDark ? '#F8FAFC' : '#0F172A';
+  const inkAccent = isDark ? '#60A5FA' : '#2563EB';
+  const signatureFontFamily = "'Great Vibes', 'Brush Script MT', 'Segoe Script', cursive";
 
   return (
     <div className="relative w-full max-w-[660px] mx-auto px-2">
@@ -97,9 +107,9 @@ function AppleSignatureMark({ reducedMotion }: { reducedMotion: boolean | null }
       >
         <defs>
           <linearGradient id={inkGradId} x1="0%" y1="0%" x2="100%" y2="0%">
-            <stop offset="0%" stopColor="currentColor" />
-            <stop offset="56%" stopColor="currentColor" />
-            <stop offset="100%" stopColor="#2563EB" />
+            <stop offset="0%" stopColor={inkStart} />
+            <stop offset="56%" stopColor={inkStart} />
+            <stop offset="100%" stopColor={inkAccent} />
           </linearGradient>
 
           <linearGradient id={strokeGradId} x1="0%" y1="0%" x2="100%" y2="0%">
@@ -142,7 +152,7 @@ function AppleSignatureMark({ reducedMotion }: { reducedMotion: boolean | null }
             strokeLinecap="round"
             strokeLinejoin="round"
             style={{
-              fontFamily: "'Great Vibes', 'Brush Script MT', cursive",
+              fontFamily: signatureFontFamily,
               fontSize: '76px',
               letterSpacing: '0.015em',
             }}
@@ -158,9 +168,8 @@ function AppleSignatureMark({ reducedMotion }: { reducedMotion: boolean | null }
             y="94"
             textAnchor="middle"
             fill={`url(#${inkGradId})`}
-            className="text-slate-900 dark:text-slate-50"
             style={{
-              fontFamily: "'Great Vibes', 'Brush Script MT', cursive",
+              fontFamily: signatureFontFamily,
               fontSize: '76px',
               letterSpacing: '0.015em',
             }}
@@ -200,19 +209,16 @@ function useSmoothReloadProgress(active: boolean, durationMs: number): number {
   const [progress, setProgress] = useState(4);
 
   useEffect(() => {
-    if (!active) {
-      setProgress(4);
-      return;
-    }
+    if (!active) return;
     let rafId = 0;
     const start = performance.now();
 
     const tick = (now: number) => {
       const elapsed = now - start;
       const t = Math.min(1, Math.max(0, elapsed / durationMs));
-      // Smooth cubic ease-in-out glide aligned with reload stage transitions
+      // Smooth quintic ease-in-out glide
       const eased =
-        t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+        t < 0.5 ? 16 * t * t * t * t * t : 1 - Math.pow(-2 * t + 2, 5) / 2;
       const pct = Math.min(100, Math.max(4, Math.round(4 + eased * 96)));
       setProgress(pct);
       if (t < 1) {
@@ -233,10 +239,12 @@ export function AppBootLoader({
   progress,
 }: AppBootLoaderProps) {
   const { t } = useI18n();
+  const { resolvedTheme } = useTheme();
   const prefersReducedMotion = useReducedMotion();
   const inElectron = isElectronEnvironment();
   const [autoStage, setAutoStage] = useState(0);
-  const smoothProgress = useSmoothReloadProgress(typeof progress !== 'number', MIN_RELOAD_DISPLAY_MS - 180);
+  const progressDurationMs = Math.max(400, MIN_RELOAD_DISPLAY_MS - 260);
+  const smoothProgress = useSmoothReloadProgress(typeof progress !== 'number', progressDurationMs);
 
   const activeStage = typeof stageIndex === 'number' ? stageIndex : autoStage;
   const activeProgress =
@@ -410,7 +418,7 @@ export function AppBootLoader({
           transition={{ duration: 0.55, delay: 0.06, ease: [0.19, 1, 0.22, 1] }}
           className="mt-2 w-full flex flex-col items-center text-center"
         >
-          <AppleSignatureMark reducedMotion={prefersReducedMotion} />
+          <AppleSignatureMark reducedMotion={prefersReducedMotion} isDark={resolvedTheme === 'dark'} />
 
           {/* Smoothly Crossfading Stage Status + Tabular Percentage */}
           <div className="mt-1 h-6 flex items-center justify-center gap-2 text-xs sm:text-sm text-slate-600 dark:text-slate-400">
@@ -460,7 +468,7 @@ export function AppBootLoader({
 export function DesktopReloadOverlay() {
   const [reloading, setReloading] = useState(false);
   const [stageIndex, setStageIndex] = useState(0);
-  const smoothProgress = useSmoothReloadProgress(reloading, MIN_RELOAD_DISPLAY_MS - 180);
+  const smoothProgress = useSmoothReloadProgress(reloading, Math.max(400, MIN_RELOAD_DISPLAY_MS - 260));
 
   useEffect(() => {
     const onTriggerReload = () => {
@@ -473,15 +481,7 @@ export function DesktopReloadOverlay() {
     };
 
     window.addEventListener(DESKTOP_RELOAD_EVENT, onTriggerReload);
-    const unsubCmd = window.skilliqDesktop?.onCommand((cmd) => {
-      if (cmd === 'reload-app') {
-        onTriggerReload();
-      }
-    });
-    return () => {
-      window.removeEventListener(DESKTOP_RELOAD_EVENT, onTriggerReload);
-      unsubCmd?.();
-    };
+    return () => window.removeEventListener(DESKTOP_RELOAD_EVENT, onTriggerReload);
   }, []);
 
   useEffect(() => {

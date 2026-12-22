@@ -122,6 +122,8 @@ export const es: TranslationDictionary = {
     gmailOnlyError: 'Solo se permiten direcciones de correo @gmail.com para iniciar sesión, registrarse y recuperar la contraseña.',
     gmailOnlyHint: 'Solo se aceptan correos @gmail.com.',
     googlePopupClosed: 'Se canceló el inicio de sesión con Google antes de completarse. Inténtalo de nuevo.',
+    googlePopupBlocked:
+      'Tu navegador bloqueó la ventana emergente de inicio de sesión de Google. Permite las ventanas emergentes para este sitio o abre SKILLIQ en una pestaña nueva e inténtalo de nuevo.',
   },
   learning: {
     continueLearning: 'Continuar aprendiendo',

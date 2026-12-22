@@ -38,10 +38,20 @@ import { useTheme } from './ThemeContext.tsx';
 import { normalizeContentLanguages } from '../shared/learning.ts';
 import {
   createGmailOnlyError,
+  extractFirebaseErrorCode,
   isAllowedGmailAddress,
   normalizeEmailAddress,
 } from '../shared/authValidation.ts';
 import type { AppLanguage, UserAccount, UserProfile, UserRole } from '../shared/types.ts';
+
+function isEmbeddedIframe(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
 
 export type StudentProfileUpdates = Partial<
   Pick<
@@ -416,7 +426,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     void testFirestoreConnection().then((res) => setFirebaseConnected(res.ok));
     if (!isElectronEnvironment()) {
       void getRedirectResult(auth).catch((err) => {
-        console.warn('Google redirect sign-in did not complete:', err);
+        console.warn('Google redirect sign-in result check failed:', err);
       });
     }
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
@@ -480,24 +490,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       await signInWithPopup(auth, provider);
     } catch (err) {
-      const code =
-        err && typeof err === 'object' && 'code' in err
-          ? String((err as { code?: unknown }).code || '')
-          : '';
-      const shouldFallbackToRedirect =
-        code === 'auth/popup-blocked' ||
-        code === 'auth/operation-not-supported-in-this-environment';
-      if (shouldFallbackToRedirect) {
-        let isTopLevel = false;
-        try {
-          isTopLevel = window.self === window.top;
-        } catch {
-          isTopLevel = false;
-        }
-        if (isTopLevel) {
-          await signInWithRedirect(auth, provider);
-          return;
-        }
+      const code = extractFirebaseErrorCode(err);
+      if (
+        (code === 'auth/popup-blocked' ||
+          code === 'auth/operation-not-supported-in-this-environment') &&
+        !isEmbeddedIframe()
+      ) {
+        await signInWithRedirect(auth, provider);
+        return;
       }
       throw err;
     }

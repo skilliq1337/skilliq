@@ -2,72 +2,20 @@
   "expo": {
     "name": "SKILLIQ",
     "slug": "skilliq-mobile",
-    "version": "1.0.4",
-    "orientation": "default",
+    "version": "1.0.1",
+    "orientation": "portrait",
     "scheme": "skilliq",
-    "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
-    "newArchEnabled": true,
-    "splash": {
-      "image": "./assets/splash-icon.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#060913"
-    },
     "ios": {
       "bundleIdentifier": "edu.skilliq.mobile",
       "supportsTablet": true
     },
     "android": {
-      "package": "edu.skilliq.mobile",
-      "versionCode": 4,
-      "adaptiveIcon": {
-        "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#060913"
-      },
-      "permissions": [
-        "android.permission.INTERNET",
-        "android.permission.ACCESS_NETWORK_STATE"
-      ],
-      "blockedPermissions": [
-        "android.permission.READ_EXTERNAL_STORAGE",
-        "android.permission.WRITE_EXTERNAL_STORAGE",
-        "android.permission.RECORD_AUDIO",
-        "android.permission.CAMERA"
-      ],
-      "intentFilters": [
-        {
-          "action": "VIEW",
-          "autoVerify": false,
-          "data": [
-            {
-              "scheme": "skilliq"
-            }
-          ],
-          "category": ["BROWSABLE", "DEFAULT"]
-        }
-      ]
+      "package": "edu.skilliq.mobile"
     },
-    "plugins": [
-      "expo-secure-store",
-      [
-        "expo-build-properties",
-        {
-          "android": {
-            "usesCleartextTraffic": false,
-            "minSdkVersion": 24,
-            "compileSdkVersion": 35,
-            "targetSdkVersion": 35,
-            "enableProguardInReleaseBuilds": true,
-            "enableShrinkResourcesInReleaseBuilds": true
-          }
-        }
-      ]
-    ],
     "extra": {
       "firebaseProjectId": "skilliq1337school",
-      "youtubePolicy": "official-embed-only",
-      "supportsRTL": true,
-      "releaseChannel": "android-independent"
+      "youtubePolicy": "official-embed-only"
     }
   }
 }

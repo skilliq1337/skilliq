@@ -760,29 +760,55 @@ export function collectGitCommitChanges({
 } = {}) {
   try {
     const cleanTarget = String(commit || 'HEAD').trim();
-    const safeTarget = /^[a-f0-9]{7,40}$/i.test(cleanTarget) || cleanTarget === 'HEAD' ? cleanTarget : 'HEAD';
+    const safeTarget =
+      /^[a-f0-9]{7,40}$/i.test(cleanTarget) || cleanTarget === 'HEAD' ? cleanTarget : 'HEAD';
     const currentTag = String(tag || '').trim();
     let baseRef = '';
-    try {
-      const tagsRaw = execFileSync(
-        'git',
-        ['tag', '--list', 'v*', '--sort=-creatordate'],
-        { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }
-      );
-      const prevTag = tagsRaw
-        .split(/\r?\n/)
-        .map((t) => t.trim())
-        .find((t) => t && t !== currentTag);
-      if (prevTag) {
-        baseRef = prevTag;
+    let isSameVersionRebuild = false;
+
+    const resolveSha = (ref) => {
+      try {
+        return execFileSync('git', ['rev-parse', `${ref}^{commit}`], {
+          cwd,
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'ignore'],
+        }).trim();
+      } catch {
+        return '';
       }
-    } catch {
-      baseRef = '';
+    };
+
+    const targetSha = resolveSha(safeTarget);
+    if (currentTag) {
+      const existingTagSha = resolveSha(currentTag);
+      if (existingTagSha && targetSha && existingTagSha !== targetSha) {
+        baseRef = currentTag;
+        isSameVersionRebuild = true;
+      }
+    }
+
+    if (!baseRef) {
+      try {
+        const tagsRaw = execFileSync(
+          'git',
+          ['tag', '--list', 'v*', '--sort=-creatordate'],
+          { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }
+        );
+        const prevTag = tagsRaw
+          .split(/\r?\n/)
+          .map((t) => t.trim())
+          .find((t) => t && t !== currentTag);
+        if (prevTag) {
+          baseRef = prevTag;
+        }
+      } catch {
+        baseRef = '';
+      }
     }
 
     const args = baseRef
-      ? ['log', `${baseRef}..${safeTarget}`, '--no-merges', `-n`, String(maxCount), '--pretty=format:%s']
-      : ['log', safeTarget, '--no-merges', `-n`, String(maxCount), '--pretty=format:%s'];
+      ? ['log', `${baseRef}..${safeTarget}`, '--no-merges', '-n', String(maxCount), '--pretty=format:%s']
+      : ['log', safeTarget, '--no-merges', '-n', String(maxCount), '--pretty=format:%s'];
 
     let rawLog = execFileSync('git', args, {
       cwd,
@@ -795,22 +821,25 @@ export function collectGitCommitChanges({
         ['log', safeTarget, '--no-merges', '-n', String(Math.min(maxCount, 6)), '--pretty=format:%s'],
         { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }
       );
+      isSameVersionRebuild = false;
     }
 
     const seen = new Set();
-    return rawLog
+    const changes = rawLog
       .split(/\r?\n/)
       .map((line) => line.trim())
       .filter((line) => {
         if (!line) return false;
         const lower = line.toLowerCase();
         if (lower.startsWith('merge pull request') || lower.startsWith('merge branch')) return false;
+        if (lower.includes('[skip ci]')) return false;
         if (seen.has(lower)) return false;
         seen.add(lower);
         return true;
       });
+    return { changes, isSameVersionRebuild };
   } catch {
-    return [];
+    return { changes: [], isSameVersionRebuild: false };
   }
 }
 
@@ -825,17 +854,46 @@ export function runBuildReleaseNotes({
 } = {}) {
   const pkg = JSON.parse(fs.readFileSync(path.resolve('package.json'), 'utf8'));
   const targetVersion = String(version || pkg.version || '').trim().replace(/^v/i, '');
+  const resolvedCommit = String(commit || process.env.GITHUB_SHA || '').trim();
+  const shortSha = /^[a-f0-9]{7,40}$/i.test(resolvedCommit) ? resolvedCommit.slice(0, 7) : '';
   const exactEntry = getChangelogEntryForVersion(targetVersion);
+  const { changes: gitChanges, isSameVersionRebuild } = collectGitCommitChanges({
+    tag: tag || `v${targetVersion}`,
+    commit: resolvedCommit || 'HEAD',
+  });
+  const releaseDate = new Date().toISOString().slice(0, 10);
+
   const entry =
-    exactEntry ||
-    resolveChangelogEntryForVersion(targetVersion, {
-      highlights: collectGitCommitChanges({
-        tag: tag || `v${targetVersion}`,
-        commit: commit || process.env.GITHUB_SHA || 'HEAD',
-      }),
-    });
+    gitChanges.length > 0
+      ? {
+          version: targetVersion,
+          date: releaseDate,
+          title:
+            isSameVersionRebuild && exactEntry
+              ? `${exactEntry.title} (Updated Build)`
+              : exactEntry?.title || `SKILLIQ v${targetVersion} Update`,
+          summary: isSameVersionRebuild
+            ? `Updated release build of v${targetVersion} containing the latest changes below.`
+            : exactEntry?.summary ||
+              `Latest real-time updates and improvements included in v${targetVersion}.`,
+          highlights: gitChanges,
+        }
+      : exactEntry ||
+        resolveChangelogEntryForVersion(targetVersion, {
+          date: releaseDate,
+        });
+
   const activePlatforms = new Set(parsePlatformsList(platforms));
-  const sections = [formatChangelogMarkdown(entry), '', '### Installation & Integrity Notes', ''];
+  const markdownLines = formatChangelogMarkdown(entry).split('\n');
+  if (shortSha) {
+    const releasedIdx = markdownLines.findIndex((l) => /^Released:\s*/i.test(l));
+    if (releasedIdx !== -1) {
+      markdownLines.splice(releasedIdx + 1, 0, `Build: ${shortSha}`);
+    } else {
+      markdownLines.push(`Build: ${shortSha}`);
+    }
+  }
+  const sections = [markdownLines.join('\n'), '', '### Installation & Integrity Notes', ''];
   sections.push('- Verify installer integrity before running by checking `SHA256SUMS.txt`.');
   if (activePlatforms.has('windows') && !winSigned) {
     sections.push(

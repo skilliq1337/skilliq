@@ -300,6 +300,8 @@ export function SettingsView({ onOpenProfile }: { onOpenProfile?: () => void }) 
         code === 'auth/cancelled-popup-request'
       ) {
         setDeleteAccountError(t.auth.deleteAccountCancelledError);
+      } else if (code === 'auth/popup-blocked') {
+        setDeleteAccountError(t.auth.googlePopupBlocked);
       } else if (code === 'auth/network-request-failed') {
         setDeleteAccountError(t.auth.deleteAccountOfflineError);
       } else {

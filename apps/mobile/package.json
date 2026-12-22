@@ -1,44 +1,14 @@
 {
   "name": "@skilliq/mobile",
-  "version": "1.0.6",
+  "version": "1.0.4",
   "private": true,
-  "description": "SKILLIQ native Android & iOS application (Expo + React Native + TypeScript)",
-  "main": "index.ts",
+  "description": "SKILLIQ Android & iOS foundation (React Native / Expo compatible architecture)",
+  "main": "src/screens/MobileAppFoundation.tsx",
   "scripts": {
-    "start": "expo start",
-    "android": "expo start --android",
-    "typecheck": "tsc --noEmit",
-    "prebuild:android": "expo prebuild --platform android --no-install",
-    "export:android": "expo export --platform android --output-dir dist-android",
-    "build:android:apk": "eas build --platform android --profile preview",
-    "build:android:apk:prod": "eas build --platform android --profile production-apk",
-    "build:android:aab": "eas build --platform android --profile production",
-    "verify:config": "node scripts/verify-android-config.mjs"
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@expo/vector-icons": "~14.1.0",
-    "@react-native-async-storage/async-storage": "2.1.2",
-    "@react-navigation/bottom-tabs": "^7.4.0",
-    "@react-navigation/native": "^7.1.14",
-    "@react-navigation/native-stack": "^7.3.21",
     "@skilliq/platform-adapters": "*",
-    "@skilliq/shared-core": "*",
-    "expo": "~53.0.27",
-    "expo-build-properties": "~0.14.8",
-    "expo-linking": "~7.1.7",
-    "expo-network": "~7.1.5",
-    "expo-secure-store": "~14.2.3",
-    "expo-splash-screen": "~0.30.10",
-    "expo-status-bar": "~2.2.3",
-    "expo-system-ui": "~5.0.10",
-    "firebase": "^13.4.0",
-    "react": "19.0.1",
-    "react-native": "0.79.6",
-    "react-native-safe-area-context": "5.4.0",
-    "react-native-screens": "~4.11.1",
-    "react-native-webview": "13.13.5"
-  },
-  "devDependencies": {
-    "@babel/core": "^7.26.0"
+    "@skilliq/shared-core": "*"
   }
 }

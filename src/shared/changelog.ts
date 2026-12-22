@@ -9,6 +9,7 @@ export interface ChangelogEntry {
 export interface ParsedReleaseNotes {
   version?: string;
   date?: string;
+  buildId?: string;
   title?: string;
   summary?: string;
   highlights: string[];
@@ -161,7 +162,8 @@ export function parseMarkdownReleaseNotes(rawNotes: string): ParsedReleaseNotes 
       /^-?\s*Verify installer integrity/i.test(line) ||
       /^-?\s*\*\*Windows \(unsigned/i.test(line) ||
       /^-?\s*\*\*macOS \(unsigned/i.test(line) ||
-      /^-?\s*\*\*macOS \(signed/i.test(line)
+      /^-?\s*\*\*macOS \(signed/i.test(line) ||
+      /^\*\*Full Changelog\*\*\s*:/i.test(line)
     ) {
       continue;
     }
@@ -177,7 +179,7 @@ export function parseMarkdownReleaseNotes(rawNotes: string): ParsedReleaseNotes 
       continue;
     }
 
-    const dateLineMatch = /^(?:Released|Date)\s*:\s*(\d{4}-\d{2}-\d{2})/i.exec(
+    const dateLineMatch = /^(?:Released|Updated|Date)\s*:\s*(\d{4}-\d{2}-\d{2})/i.exec(
       stripInlineMarkdown(line)
     );
     if (dateLineMatch) {
@@ -185,16 +187,27 @@ export function parseMarkdownReleaseNotes(rawNotes: string): ParsedReleaseNotes 
       continue;
     }
 
+    const buildLineMatch = /^(?:Build|Commit)\s*:\s*([a-f0-9]{7,40})/i.exec(
+      stripInlineMarkdown(line)
+    );
+    if (buildLineMatch) {
+      result.buildId = buildLineMatch[1].toLowerCase();
+      continue;
+    }
+
     if (/^#{1,6}\s+/.test(line)) {
       const headingText = stripInlineMarkdown(line.replace(/^#{1,6}\s+/, ''));
-      if (!result.title && headingText) {
+      if (!result.title && headingText && !/^What's\s+Changed$/i.test(headingText)) {
         result.title = headingText;
       }
       continue;
     }
 
     if (/^[-*•]\s+/.test(line)) {
-      const bullet = stripInlineMarkdown(line.replace(/^[-*•]\s+/, ''));
+      const bullet = stripInlineMarkdown(line.replace(/^[-*•]\s+/, ''))
+        .replace(/\s+by\s+@[\w-]+\s+in\s+https?:\/\/\S+$/i, '')
+        .replace(/\s+in\s+https?:\/\/github\.com\/\S+\/pull\/\d+$/i, '')
+        .trim();
       if (bullet) {
         result.highlights.push(bullet);
       }

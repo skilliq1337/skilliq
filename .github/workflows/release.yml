@@ -667,12 +667,6 @@ jobs:
             PRERELEASE_FLAG="--prerelease"
             LATEST_FLAG="--latest=false"
           fi
-          if [ "${{ github.ref }}" != "refs/tags/${TAG_NAME}" ]; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git tag -f "$TAG_NAME" "$TARGET_COMMIT"
-            git push origin "refs/tags/${TAG_NAME}" --force
-          fi
           NOTES_FILE="${RUNNER_TEMP}/release-notes.md"
           node scripts/release-tools.mjs release-notes \
             --version "$VERSION" \
@@ -683,6 +677,12 @@ jobs:
             --mac-signed "$MAC_SIGNED" \
             --mac-notarized "$MAC_NOTARIZED" \
             --out "$NOTES_FILE"
+          if [ "${{ github.ref }}" != "refs/tags/${TAG_NAME}" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -f "$TAG_NAME" "$TARGET_COMMIT"
+            git push origin "refs/tags/${TAG_NAME}" --force
+          fi
           if ! gh release view "$TAG_NAME" >/dev/null 2>&1; then
             gh release create "$TAG_NAME" --draft $PRERELEASE_FLAG --target "$TARGET_COMMIT" --title "SKILLIQ Desktop $TAG_NAME" --notes-file "$NOTES_FILE"
           fi

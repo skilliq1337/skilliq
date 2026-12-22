@@ -610,10 +610,12 @@ async function fetchGitHubReleaseNotesForTag(tagName: string): Promise<string | 
   if (!cleanTag) return undefined;
   try {
     const res = await fetch(
-      `https://api.github.com/repos/${GITHUB_RELEASE_REPO}/releases/tags/${encodeURIComponent(cleanTag)}`,
+      `https://api.github.com/repos/${GITHUB_RELEASE_REPO}/releases/tags/${encodeURIComponent(cleanTag)}?_=${Date.now()}`,
       {
+        cache: 'no-store',
         headers: {
           Accept: 'application/vnd.github+json',
+          'Cache-Control': 'no-cache',
           'User-Agent': 'SKILLIQ-Desktop-Updater',
         },
         signal: AbortSignal.timeout(6000),
@@ -636,10 +638,15 @@ async function checkFallbackGitHubReleaseUpdate(channel: UpdateChannel): Promise
   | { ok: false; message: string; category: string; recoverable: boolean; requiresManualReinstall: boolean }
 > {
   const aliasTag = `desktop-${channel}`;
-  const manifestUrl = `https://github.com/${GITHUB_RELEASE_REPO}/releases/download/${aliasTag}/channel-manifest-${channel}.json`;
+  const manifestUrl = `https://github.com/${GITHUB_RELEASE_REPO}/releases/download/${aliasTag}/channel-manifest-${channel}.json?_=${Date.now()}`;
   try {
     const res = await fetch(manifestUrl, {
-      headers: { Accept: 'application/json', 'User-Agent': 'SKILLIQ-Desktop-Updater' },
+      cache: 'no-store',
+      headers: {
+        Accept: 'application/json',
+        'Cache-Control': 'no-cache',
+        'User-Agent': 'SKILLIQ-Desktop-Updater',
+      },
       signal: AbortSignal.timeout(10_000),
     });
     if (!res.ok) {
@@ -662,9 +669,14 @@ async function checkFallbackGitHubReleaseUpdate(channel: UpdateChannel): Promise
     if (!remoteCommit && releaseTag) {
       try {
         const relManifestRes = await fetch(
-          `https://github.com/${GITHUB_RELEASE_REPO}/releases/download/${encodeURIComponent(releaseTag)}/release-manifest.json`,
+          `https://github.com/${GITHUB_RELEASE_REPO}/releases/download/${encodeURIComponent(releaseTag)}/release-manifest.json?_=${Date.now()}`,
           {
-            headers: { Accept: 'application/json', 'User-Agent': 'SKILLIQ-Desktop-Updater' },
+            cache: 'no-store',
+            headers: {
+              Accept: 'application/json',
+              'Cache-Control': 'no-cache',
+              'User-Agent': 'SKILLIQ-Desktop-Updater',
+            },
             signal: AbortSignal.timeout(6000),
           }
         );
@@ -1892,18 +1904,6 @@ function createMainWindow(): void {
       if (isAllowedExternalUrl(targetUrl)) {
         void shell.openExternal(targetUrl);
       }
-    }
-  });
-
-  // Route reload shortcuts (F5, Ctrl/Cmd+R, Ctrl/Cmd+Shift+R) through the animated reload overlay
-  mainWindow.webContents.on('before-input-event', (event, input) => {
-    if (input.type !== 'keyDown') return;
-    const isF5 = input.key === 'F5';
-    const isReloadCombo =
-      (input.control || input.meta) && !input.alt && input.key.toLowerCase() === 'r';
-    if (isF5 || isReloadCombo) {
-      event.preventDefault();
-      sendToRenderer('desktop:command', 'reload-app');
     }
   });
 
