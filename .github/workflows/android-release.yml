@@ -1,0 +1,750 @@
+name: Release — Android (APK & Play Store AAB)
+
+# Note on Action SHA pinning: Official commit SHAs for third-party actions cannot be
+# queried/verified in this offline build environment, so major tags (@v4/@v3/@v2) are kept
+# rather than guessing unverified SHAs. Pin to verified SHAs during GitHub repository setup.
+
+on:
+  push:
+    tags:
+      - 'android-v*.*.*'
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: 'Android artifact to build (both, apk, aab)'
+        required: true
+        type: choice
+        default: both
+        options:
+          - both
+          - apk
+          - aab
+      publish_release:
+        description: 'Publish signed GitHub Release android-vX.Y.Z (main or matching android-v* tag only)'
+        required: true
+        type: boolean
+        default: false
+      update_alias:
+        description: 'Promote permanent android-latest (or android-beta/alpha) download links after staging'
+        required: true
+        type: boolean
+        default: true
+
+concurrency:
+  group: android-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify Android Version, Ref, Config, Types, Bundle & Tests
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      version_code: ${{ steps.version.outputs.version_code }}
+      channel: ${{ steps.version.outputs.channel }}
+      git_tag: ${{ steps.version.outputs.git_tag }}
+      alias_tag: ${{ steps.version.outputs.alias_tag }}
+      is_prerelease: ${{ steps.version.outputs.is_prerelease }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install dependencies cleanly from lockfile
+        run: bun install --frozen-lockfile
+
+      - name: Verify independent Android SemVer, publish ref, security flags & workflow isolation
+        id: version
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF_FULL: ${{ github.ref }}
+          GITHUB_REF_NAME_VAL: ${{ github.ref_name }}
+          PUBLISH_RELEASE: ${{ inputs.publish_release || false }}
+        run: |
+          if [[ "$GITHUB_REF_FULL" == refs/tags/android-v* ]]; then
+            OUT="$(node scripts/android-release-tools.mjs verify-android-version --tag "$GITHUB_REF_NAME_VAL")"
+          else
+            OUT="$(node scripts/android-release-tools.mjs verify-android-version)"
+          fi
+          echo "$OUT"
+          GIT_TAG="$(node -e 'console.log(JSON.parse(process.argv[1]).gitTag)' "$OUT")"
+          node scripts/android-release-tools.mjs validate-publish-ref \
+            --event-name "$EVENT_NAME" \
+            --ref "$GITHUB_REF_FULL" \
+            --ref-name "$GITHUB_REF_NAME_VAL" \
+            --expected-tag "$GIT_TAG" \
+            --publish-release "$PUBLISH_RELEASE"
+          node scripts/android-release-tools.mjs verify-android-workflow
+          echo "version=$(node -e 'console.log(JSON.parse(process.argv[1]).version)' "$OUT")" >> "$GITHUB_OUTPUT"
+          echo "version_code=$(node -e 'console.log(JSON.parse(process.argv[1]).versionCode)' "$OUT")" >> "$GITHUB_OUTPUT"
+          echo "channel=$(node -e 'console.log(JSON.parse(process.argv[1]).channel)' "$OUT")" >> "$GITHUB_OUTPUT"
+          echo "git_tag=${GIT_TAG}" >> "$GITHUB_OUTPUT"
+          echo "alias_tag=$(node -e 'console.log(JSON.parse(process.argv[1]).aliasTag)' "$OUT")" >> "$GITHUB_OUTPUT"
+          echo "is_prerelease=$(node -e 'console.log(String(JSON.parse(process.argv[1]).isPrerelease))' "$OUT")" >> "$GITHUB_OUTPUT"
+
+      - name: Validate Expo SDK 53 configuration
+        run: node apps/mobile/node_modules/expo/bin/cli config apps/mobile --type public --json > /dev/null
+
+      - name: TypeScript check (Mobile & Web) & Vitest tests
+        run: |
+          npx tsc -p apps/mobile/tsconfig.json --noEmit
+          bun run lint
+          bun run test
+
+      - name: Verify real Android Hermes JS bundle export
+        working-directory: apps/mobile
+        run: |
+          node node_modules/expo/bin/cli export --platform android --output-dir .expo-export-ci
+          HBC="$(find .expo-export-ci -name '*.hbc' | head -n 1)"
+          if [ -z "$HBC" ]; then
+            echo "::error::Expo Android export did not produce a Hermes bytecode (.hbc) bundle."
+            exit 1
+          fi
+          echo "Verified Android Hermes bundle: $HBC"
+          rm -rf .expo-export-ci
+
+  build-android:
+    name: Build Android APK & AAB (Expo Prebuild + Gradle)
+    needs: verify
+    timeout-minutes: 45
+    runs-on: ubuntu-latest
+    outputs:
+      signed: ${{ steps.signing.outputs.signed }}
+      signer_sha256: ${{ steps.gradle_build.outputs.signer_sha256 }}
+      artifact_name: skilliq-android-${{ needs.verify.outputs.version }}-${{ needs.verify.outputs.version_code }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Setup Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Cache Gradle packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-android-gradle-${{ hashFiles('apps/mobile/package.json', 'apps/mobile/app.json', 'apps/mobile/plugins/withAndroidReleaseSigning.js', 'bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-android-gradle-
+
+      - name: Install dependencies cleanly from lockfile
+        run: bun install --frozen-lockfile
+
+      - name: Generate native Android Gradle project via Expo prebuild
+        working-directory: apps/mobile
+        env:
+          EXPO_PUBLIC_API_BASE_URL: ${{ vars.EXPO_PUBLIC_API_BASE_URL || secrets.EXPO_PUBLIC_API_BASE_URL || 'https://www.skilliq1337.online' }}
+          EXPO_PUBLIC_PUBLIC_APP_URL: ${{ vars.EXPO_PUBLIC_PUBLIC_APP_URL || secrets.EXPO_PUBLIC_PUBLIC_APP_URL || 'https://www.skilliq1337.online' }}
+          EXPO_PUBLIC_FIREBASE_API_KEY: ${{ vars.EXPO_PUBLIC_FIREBASE_API_KEY || secrets.EXPO_PUBLIC_FIREBASE_API_KEY }}
+          EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN: ${{ vars.EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN || 'skilliq1337school.firebaseapp.com' }}
+          EXPO_PUBLIC_FIREBASE_PROJECT_ID: ${{ vars.EXPO_PUBLIC_FIREBASE_PROJECT_ID || 'skilliq1337school' }}
+          EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET: ${{ vars.EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET || 'skilliq1337school.firebasestorage.app' }}
+          EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID: ${{ vars.EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID || '122781032523' }}
+          EXPO_PUBLIC_FIREBASE_APP_ID: ${{ vars.EXPO_PUBLIC_FIREBASE_APP_ID || secrets.EXPO_PUBLIC_FIREBASE_APP_ID }}
+          EXPO_PUBLIC_FIREBASE_DATABASE_ID: ${{ vars.EXPO_PUBLIC_FIREBASE_DATABASE_ID || '(default)' }}
+          EXPO_PUBLIC_YOUTUBE_EMBED_ORIGIN: 'https://www.youtube.com'
+        run: node node_modules/expo/bin/cli prebuild --platform android --no-install --clean
+
+      - name: Verify signing secrets & decode temporary release keystore
+        id: signing
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PUBLISH_RELEASE: ${{ inputs.publish_release || false }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          REQUIRE_SIGNING="false"
+          if [ "$EVENT_NAME" = "push" ] || [ "$PUBLISH_RELEASE" = "true" ]; then
+            REQUIRE_SIGNING="true"
+          fi
+          SIGNED="false"
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            node -e 'require("node:fs").writeFileSync("apps/mobile/android/app/skilliq-release.jks", Buffer.from(process.env.ANDROID_KEYSTORE_BASE64.trim(), "base64"))'
+            chmod 600 apps/mobile/android/app/skilliq-release.jks
+            SIGNED="true"
+            echo "Release keystore decoded for Gradle signing (credentials passed via env vars only)."
+          elif [ "$REQUIRE_SIGNING" = "true" ]; then
+            echo "::error::Missing Android release signing secrets (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD). Refusing to publish a debug-signed release."
+            exit 1
+          else
+            echo "::notice::Android signing keystore secrets not configured; Gradle will build a debug-signed preview artifact for internal validation only."
+          fi
+          if ! grep -q "SKILLIQ_RELEASE_SIGNING_CONFIG_START" apps/mobile/android/app/build.gradle; then
+            echo "::error::withAndroidReleaseSigning plugin did not patch apps/mobile/android/app/build.gradle."
+            exit 1
+          fi
+          echo "signed=$SIGNED" >> "$GITHUB_OUTPUT"
+
+      - name: Build standalone APK and/or Play Store AAB with Gradle & verify production signing identity
+        id: gradle_build
+        shell: bash
+        env:
+          BUILD_TYPE: ${{ inputs.build_type || 'both' }}
+          VERSION: ${{ needs.verify.outputs.version }}
+          VERSION_CODE: ${{ needs.verify.outputs.version_code }}
+          SIGNED: ${{ steps.signing.outputs.signed }}
+          EXPECTED_SIGNER_SHA256: ${{ vars.ANDROID_SIGNING_CERT_SHA256 || secrets.ANDROID_SIGNING_CERT_SHA256 || '' }}
+          ORG_GRADLE_PROJECT_MYAPP_UPLOAD_STORE_FILE: ${{ steps.signing.outputs.signed == 'true' && 'skilliq-release.jks' || '' }}
+          ORG_GRADLE_PROJECT_MYAPP_UPLOAD_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ORG_GRADLE_PROJECT_MYAPP_UPLOAD_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ORG_GRADLE_PROJECT_MYAPP_UPLOAD_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          EXPO_PUBLIC_API_BASE_URL: ${{ vars.EXPO_PUBLIC_API_BASE_URL || secrets.EXPO_PUBLIC_API_BASE_URL || 'https://www.skilliq1337.online' }}
+          EXPO_PUBLIC_PUBLIC_APP_URL: ${{ vars.EXPO_PUBLIC_PUBLIC_APP_URL || secrets.EXPO_PUBLIC_PUBLIC_APP_URL || 'https://www.skilliq1337.online' }}
+          EXPO_PUBLIC_FIREBASE_API_KEY: ${{ vars.EXPO_PUBLIC_FIREBASE_API_KEY || secrets.EXPO_PUBLIC_FIREBASE_API_KEY }}
+          EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN: ${{ vars.EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN || 'skilliq1337school.firebaseapp.com' }}
+          EXPO_PUBLIC_FIREBASE_PROJECT_ID: ${{ vars.EXPO_PUBLIC_FIREBASE_PROJECT_ID || 'skilliq1337school' }}
+          EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET: ${{ vars.EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET || 'skilliq1337school.firebasestorage.app' }}
+          EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID: ${{ vars.EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID || '122781032523' }}
+          EXPO_PUBLIC_FIREBASE_APP_ID: ${{ vars.EXPO_PUBLIC_FIREBASE_APP_ID || secrets.EXPO_PUBLIC_FIREBASE_APP_ID }}
+          EXPO_PUBLIC_FIREBASE_DATABASE_ID: ${{ vars.EXPO_PUBLIC_FIREBASE_DATABASE_ID || '(default)' }}
+          EXPO_PUBLIC_YOUTUBE_EMBED_ORIGIN: 'https://www.youtube.com'
+        run: |
+          SIG_DIR="$(mktemp -d)"
+          trap 'rm -rf "$SIG_DIR"' EXIT
+          mkdir -p apps/mobile/dist-android
+
+          pushd apps/mobile/android >/dev/null
+          chmod +x gradlew
+
+          if [ "$BUILD_TYPE" = "both" ] || [ "$BUILD_TYPE" = "apk" ]; then
+            ./gradlew assembleRelease --no-daemon
+            APK_SRC=(app/build/outputs/apk/release/*.apk)
+            if [ "${#APK_SRC[@]}" -ne 1 ] || [ ! -f "${APK_SRC[0]}" ]; then
+              echo "::error::Expected exactly 1 release APK output, found ${#APK_SRC[@]}."
+              exit 1
+            fi
+            APK_VER="../dist-android/SKILLIQ-Android-${VERSION}-${VERSION_CODE}.apk"
+            APK_ALIAS="../dist-android/SKILLIQ-Android.apk"
+            cp "${APK_SRC[0]}" "$APK_VER"
+            cp "$APK_VER" "$APK_ALIAS"
+            if [ "$SIGNED" = "true" ]; then
+              if [ -z "${ANDROID_HOME:-}" ]; then
+                echo "::error::ANDROID_HOME is unset; cannot verify signed APK with apksigner."
+                exit 1
+              fi
+              APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1 || true)"
+              if [ -z "$APKSIGNER" ] || [ ! -x "$APKSIGNER" ]; then
+                echo "::error::apksigner not found under ANDROID_HOME/build-tools; refusing to accept unverified signed APK."
+                exit 1
+              fi
+              "$APKSIGNER" verify --print-certs "$APK_VER" > "${SIG_DIR}/apk-certs.txt"
+              cat "${SIG_DIR}/apk-certs.txt"
+            fi
+          fi
+
+          if [ "$BUILD_TYPE" = "both" ] || [ "$BUILD_TYPE" = "aab" ]; then
+            ./gradlew bundleRelease --no-daemon
+            AAB_SRC=(app/build/outputs/bundle/release/*.aab)
+            if [ "${#AAB_SRC[@]}" -ne 1 ] || [ ! -f "${AAB_SRC[0]}" ]; then
+              echo "::error::Expected exactly 1 release AAB output, found ${#AAB_SRC[@]}."
+              exit 1
+            fi
+            AAB_VER="../dist-android/SKILLIQ-Android-${VERSION}-${VERSION_CODE}.aab"
+            AAB_ALIAS="../dist-android/SKILLIQ-Android.aab"
+            cp "${AAB_SRC[0]}" "$AAB_VER"
+            cp "$AAB_VER" "$AAB_ALIAS"
+            if [ "$SIGNED" = "true" ]; then
+              if ! command -v jarsigner >/dev/null 2>&1; then
+                echo "::error::jarsigner is not available; refusing to accept unverified signed AAB."
+                exit 1
+              fi
+              if ! command -v keytool >/dev/null 2>&1; then
+                echo "::error::keytool is not available; refusing to accept unverified signed AAB."
+                exit 1
+              fi
+              JARSIGNER_EXIT=0
+              jarsigner -verify -verbose -certs "$AAB_VER" > "${SIG_DIR}/jarsigner.txt" 2>&1 || JARSIGNER_EXIT=$?
+              echo "$JARSIGNER_EXIT" > "${SIG_DIR}/jarsigner-exit.txt"
+              keytool -printcert -jarfile "$AAB_VER" > "${SIG_DIR}/keytool-certs.txt" 2>&1 || true
+              cat "${SIG_DIR}/keytool-certs.txt"
+            fi
+          fi
+          popd >/dev/null
+
+          SIGNER_SHA256=""
+          if [ "$SIGNED" = "true" ]; then
+            JARSIGNER_EXIT_VAL="0"
+            if [ -f "${SIG_DIR}/jarsigner-exit.txt" ]; then
+              JARSIGNER_EXIT_VAL="$(cat "${SIG_DIR}/jarsigner-exit.txt")"
+            fi
+            SIG_ARGS=(--build-type "$BUILD_TYPE")
+            [ -f "${SIG_DIR}/apk-certs.txt" ] && SIG_ARGS+=(--apk-certs-file "${SIG_DIR}/apk-certs.txt")
+            [ -f "${SIG_DIR}/jarsigner.txt" ] && SIG_ARGS+=(--jarsigner-file "${SIG_DIR}/jarsigner.txt" --jarsigner-exit "$JARSIGNER_EXIT_VAL")
+            [ -f "${SIG_DIR}/keytool-certs.txt" ] && SIG_ARGS+=(--keytool-file "${SIG_DIR}/keytool-certs.txt")
+            [ -n "$EXPECTED_SIGNER_SHA256" ] && SIG_ARGS+=(--expected-sha256 "$EXPECTED_SIGNER_SHA256")
+            SIG_OUT="$(node scripts/android-release-tools.mjs verify-signatures "${SIG_ARGS[@]}")"
+            echo "$SIG_OUT"
+            SIGNER_SHA256="$(node -e 'console.log(JSON.parse(process.argv[1]).signerSha256)' "$SIG_OUT")"
+          fi
+          echo "signer_sha256=${SIGNER_SHA256}" >> "$GITHUB_OUTPUT"
+
+      - name: Generate Android release manifest & verify full archive integrity
+        shell: bash
+        env:
+          BUILD_TYPE: ${{ inputs.build_type || 'both' }}
+          VERSION: ${{ needs.verify.outputs.version }}
+          VERSION_CODE: ${{ needs.verify.outputs.version_code }}
+          CHANNEL: ${{ needs.verify.outputs.channel }}
+          GIT_TAG: ${{ needs.verify.outputs.git_tag }}
+          SIGNED: ${{ steps.signing.outputs.signed }}
+          SIGNER_SHA256: ${{ steps.gradle_build.outputs.signer_sha256 }}
+          EXPECTED_SIGNER_SHA256: ${{ vars.ANDROID_SIGNING_CERT_SHA256 || secrets.ANDROID_SIGNING_CERT_SHA256 || '' }}
+          COMMIT: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          GEN_ARGS=(
+            --dir apps/mobile/dist-android
+            --version "$VERSION"
+            --version-code "$VERSION_CODE"
+            --channel "$CHANNEL"
+            --tag "$GIT_TAG"
+            --commit "$COMMIT"
+            --signed "$SIGNED"
+            --repository "$REPO"
+          )
+          [ -n "$SIGNER_SHA256" ] && GEN_ARGS+=(--signer-sha256 "$SIGNER_SHA256")
+          node scripts/android-release-tools.mjs generate-android-manifest "${GEN_ARGS[@]}"
+
+          VERIFY_ARGS=(
+            --dir apps/mobile/dist-android
+            --build-type "$BUILD_TYPE"
+            --version "$VERSION"
+            --version-code "$VERSION_CODE"
+            --tag "$GIT_TAG"
+            --channel "$CHANNEL"
+            --commit "$COMMIT"
+            --require-android-entries true
+          )
+          if [ "$SIGNED" = "true" ]; then
+            VERIFY_ARGS+=(--require-signed true)
+            if [ -n "$EXPECTED_SIGNER_SHA256" ]; then
+              VERIFY_ARGS+=(--expected-signer-sha256 "$EXPECTED_SIGNER_SHA256")
+            elif [ -n "$SIGNER_SHA256" ]; then
+              VERIFY_ARGS+=(--expected-signer-sha256 "$SIGNER_SHA256")
+            fi
+          fi
+          node scripts/android-release-tools.mjs verify-android-artifacts "${VERIFY_ARGS[@]}"
+
+      - name: Cleanup temporary keystore file
+        if: always()
+        shell: bash
+        run: rm -f apps/mobile/android/app/skilliq-release.jks
+
+      - name: Upload Android build artifacts
+        id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: skilliq-android-${{ needs.verify.outputs.version }}-${{ needs.verify.outputs.version_code }}
+          if-no-files-found: error
+          retention-days: 30
+          path: |
+            apps/mobile/dist-android/*.apk
+            apps/mobile/dist-android/*.aab
+            apps/mobile/dist-android/android-manifest.json
+            apps/mobile/dist-android/SHA256SUMS-android.txt
+
+      - name: Write Android artifact summary & checksums
+        shell: bash
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+          VERSION_CODE: ${{ needs.verify.outputs.version_code }}
+          SIGNED: ${{ steps.signing.outputs.signed }}
+          SIGNER_SHA256: ${{ steps.gradle_build.outputs.signer_sha256 }}
+          ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
+        run: |
+          {
+            echo "## SKILLIQ Android Build Summary"
+            echo ""
+            echo "- **Version**: \`${VERSION}\` (\`versionCode: ${VERSION_CODE}\`)"
+            echo "- **Signed (Release Keystore)**: \`${SIGNED}\`"
+            if [ -n "$SIGNER_SHA256" ]; then
+              echo "- **Signer Certificate SHA-256**: \`${SIGNER_SHA256}\`"
+            fi
+            echo "- **Workflow Artifact**: [Download APK/AAB bundle](${ARTIFACT_URL})"
+            echo ""
+            echo "### SHA-256 Checksums"
+            echo '```'
+            cat apps/mobile/dist-android/SHA256SUMS-android.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  publish-android-release:
+    name: Publish Independent Android Release & Stable Aliases
+    needs: [verify, build-android]
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
+    runs-on: ubuntu-latest
+    environment:
+      name: android-production
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository at triggering commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Enforce allowed production publish ref (main or matching android-v* tag)
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF_FULL: ${{ github.ref }}
+          GITHUB_REF_NAME_VAL: ${{ github.ref_name }}
+          EXPECTED_TAG: ${{ needs.verify.outputs.git_tag }}
+          PUBLISH_RELEASE: ${{ inputs.publish_release || false }}
+        run: |
+          node scripts/android-release-tools.mjs validate-publish-ref \
+            --event-name "$EVENT_NAME" \
+            --ref "$GITHUB_REF_FULL" \
+            --ref-name "$GITHUB_REF_NAME_VAL" \
+            --expected-tag "$EXPECTED_TAG" \
+            --publish-release "$PUBLISH_RELEASE"
+
+      - name: Download verified Android artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build-android.outputs.artifact_name }}
+          path: android-artifacts
+
+      - name: Verify production signing gate, manifest fields, archive integrity & checksums
+        shell: bash
+        env:
+          SIGNED: ${{ needs.build-android.outputs.signed }}
+          SIGNER_SHA256: ${{ needs.build-android.outputs.signer_sha256 }}
+          EXPECTED_SIGNER_SHA256: ${{ vars.ANDROID_SIGNING_CERT_SHA256 || secrets.ANDROID_SIGNING_CERT_SHA256 || '' }}
+          BUILD_TYPE: ${{ inputs.build_type || 'both' }}
+          VERSION: ${{ needs.verify.outputs.version }}
+          VERSION_CODE: ${{ needs.verify.outputs.version_code }}
+          GIT_TAG: ${{ needs.verify.outputs.git_tag }}
+          CHANNEL: ${{ needs.verify.outputs.channel }}
+          TARGET_COMMIT: ${{ github.sha }}
+        run: |
+          if [ "$SIGNED" != "true" ]; then
+            echo "::error::Refusing to publish unsigned/debug-signed Android release."
+            exit 1
+          fi
+          TARGET_COMMIT_FULL="$(git rev-parse "${TARGET_COMMIT}^{commit}")"
+          CHECK_SHA="$SIGNER_SHA256"
+          if [ -n "$EXPECTED_SIGNER_SHA256" ]; then
+            CHECK_SHA="$EXPECTED_SIGNER_SHA256"
+          fi
+          if [ -z "$CHECK_SHA" ]; then
+            echo "::error::Missing verified signing certificate SHA-256 fingerprint."
+            exit 1
+          fi
+          node scripts/android-release-tools.mjs verify-android-artifacts \
+            --dir android-artifacts \
+            --build-type "$BUILD_TYPE" \
+            --version "$VERSION" \
+            --version-code "$VERSION_CODE" \
+            --tag "$GIT_TAG" \
+            --channel "$CHANNEL" \
+            --commit "$TARGET_COMMIT_FULL" \
+            --require-signed true \
+            --expected-signer-sha256 "$CHECK_SHA" \
+            --require-android-entries true
+
+      - name: Protect historical version tags & publish immutable versioned release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ needs.verify.outputs.git_tag }}
+          VERSION: ${{ needs.verify.outputs.version }}
+          VERSION_CODE: ${{ needs.verify.outputs.version_code }}
+          BUILD_TYPE: ${{ inputs.build_type || 'both' }}
+          IS_PRE: ${{ needs.verify.outputs.is_prerelease }}
+          TARGET_COMMIT: ${{ github.sha }}
+        run: |
+          WORK_DIR="$(mktemp -d)"
+          trap 'rm -rf "$WORK_DIR"' EXIT
+          PRE_FLAG=""
+          if [ "$IS_PRE" = "true" ]; then
+            PRE_FLAG="--prerelease"
+          fi
+          TARGET_COMMIT_FULL="$(git rev-parse "${TARGET_COMMIT}^{commit}")"
+
+          # Distinguish missing remote tag (exit 2) from authentication/network failures (other non-zero).
+          LS_EXIT=0
+          git ls-remote --exit-code --tags origin "refs/tags/${TAG_NAME}" >/dev/null 2>"${WORK_DIR}/ls-remote.err" || LS_EXIT=$?
+          if [ "$LS_EXIT" -eq 0 ]; then
+            git fetch origin "refs/tags/${TAG_NAME}:refs/tags/${TAG_NAME}" --force
+            EXISTING_COMMIT="$(git rev-parse "refs/tags/${TAG_NAME}^{commit}")"
+            if [ "$EXISTING_COMMIT" != "$TARGET_COMMIT_FULL" ]; then
+              echo "::error::Refusing to overwrite historical Android version tag ${TAG_NAME} (existing: ${EXISTING_COMMIT}, requested: ${TARGET_COMMIT_FULL}). Bump apps/mobile version instead."
+              exit 1
+            fi
+            echo "Version tag ${TAG_NAME} already points to ${TARGET_COMMIT_FULL}; verifying existing release state."
+          elif [ "$LS_EXIT" -eq 2 ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag "$TAG_NAME" "$TARGET_COMMIT_FULL"
+            git push origin "refs/tags/${TAG_NAME}"
+          else
+            echo "::error::Failed to query remote tag ${TAG_NAME} (git ls-remote exit ${LS_EXIT}): $(cat "${WORK_DIR}/ls-remote.err")"
+            exit 1
+          fi
+
+          # Inspect existing versioned release (if any) and reject unsafe overwrites / partial clobbers.
+          VIEW_ARGS=()
+          VIEW_EXIT=0
+          gh release view "$TAG_NAME" --json isDraft,assets > "${WORK_DIR}/existing-release.json" 2>"${WORK_DIR}/release-view.err" || VIEW_EXIT=$?
+          if [ "$VIEW_EXIT" -eq 0 ]; then
+            VIEW_ARGS+=(--existing-json-file "${WORK_DIR}/existing-release.json")
+            if gh release download "$TAG_NAME" --pattern "android-manifest.json" --dir "${WORK_DIR}/existing-meta" >/dev/null 2>&1; then
+              VIEW_ARGS+=(--existing-manifest-file "${WORK_DIR}/existing-meta/android-manifest.json")
+            fi
+          elif ! grep -qiE "release not found|HTTP 404" "${WORK_DIR}/release-view.err"; then
+            echo "::error::Failed to query existing release ${TAG_NAME}: $(cat "${WORK_DIR}/release-view.err")"
+            exit 1
+          fi
+
+          PLAN_JSON="$(node scripts/android-release-tools.mjs check-release-update \
+            "${VIEW_ARGS[@]}" \
+            --build-type "$BUILD_TYPE" \
+            --version "$VERSION" \
+            --version-code "$VERSION_CODE" \
+            --checksums-file android-artifacts/SHA256SUMS-android.txt \
+            --commit "$TARGET_COMMIT_FULL")"
+          echo "$PLAN_JSON"
+          ACTION="$(node -e 'console.log(JSON.parse(process.argv[1]).action)' "$PLAN_JSON")"
+
+          NOTES="Independent SKILLIQ Android release ${TAG_NAME} (versionCode ${VERSION_CODE}). Verify integrity with SHA256SUMS-android.txt. Desktop releases and the repository latest release remain unaffected."
+
+          if [ "$ACTION" = "noop-identical" ]; then
+            echo "Published versioned release ${TAG_NAME} already contains byte-for-byte identical signed assets for ${TARGET_COMMIT_FULL}; skipping upload."
+          else
+            if [ "$ACTION" = "create-and-upload" ]; then
+              gh release create "$TAG_NAME" --draft $PRE_FLAG --latest=false --target "$TARGET_COMMIT_FULL" \
+                --title "SKILLIQ Android ${VERSION} (${VERSION_CODE})" \
+                --notes "$NOTES"
+              gh release upload "$TAG_NAME" android-artifacts/*
+            else
+              # Draft recovery only (evaluateVersionReleaseUpdate never allows clobbering published releases).
+              gh release upload "$TAG_NAME" android-artifacts/* --clobber
+            fi
+            gh release view "$TAG_NAME" --json assets > "${WORK_DIR}/uploaded-release.json"
+            node scripts/android-release-tools.mjs verify-uploaded-assets \
+              --remote-json-file "${WORK_DIR}/uploaded-release.json" \
+              --manifest-file android-artifacts/android-manifest.json \
+              --dir android-artifacts
+            gh release edit "$TAG_NAME" --draft=false $PRE_FLAG --latest=false --target "$TARGET_COMMIT_FULL" \
+              --title "SKILLIQ Android ${VERSION} (${VERSION_CODE})" \
+              --notes "$NOTES"
+          fi
+
+      - name: Stage, verify, and promote rolling Android alias release (android-latest / beta / alpha)
+        if: github.event_name == 'push' || inputs.update_alias != false
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ needs.verify.outputs.git_tag }}
+          ALIAS_TAG: ${{ needs.verify.outputs.alias_tag }}
+          CHANNEL: ${{ needs.verify.outputs.channel }}
+          VERSION: ${{ needs.verify.outputs.version }}
+          VERSION_CODE: ${{ needs.verify.outputs.version_code }}
+          SIGNER_SHA256: ${{ needs.build-android.outputs.signer_sha256 }}
+          EXPECTED_SIGNER_SHA256: ${{ vars.ANDROID_SIGNING_CERT_SHA256 || secrets.ANDROID_SIGNING_CERT_SHA256 || '' }}
+          TARGET_COMMIT: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          # GitHub Releases API limitation: replacing multiple assets on an existing tag
+          # (e.g. android-latest) is NOT truly atomic across files. This step mitigates risk by:
+          #   1. Uploading & verifying all assets in an isolated temporary draft staging release first.
+          #   2. Backing up existing published alias assets before replacement and attempting
+          #      automatic rollback if any promotion upload or remote digest check fails.
+          #   3. Never moving the alias tag or editing release metadata until all assets verify.
+          #   4. Always passing --draft=false when publishing or recovering a draft alias release.
+          WORK_DIR="$(mktemp -d)"
+          STAGING_TAG="android-staging-${ALIAS_TAG}-${VERSION_CODE}-${RUN_ID}-${RUN_ATTEMPT}"
+          STAGING_CREATED="false"
+          cleanup() {
+            if [ "$STAGING_CREATED" = "true" ]; then
+              gh release delete "$STAGING_TAG" --yes --cleanup-tag >/dev/null 2>&1 || true
+            fi
+            rm -rf "$WORK_DIR"
+          }
+          trap cleanup EXIT
+
+          if [ "$CHANNEL" = "latest" ]; then
+            for required in SKILLIQ-Android.apk SKILLIQ-Android.aab android-manifest.json SHA256SUMS-android.txt; do
+              if [ ! -f "android-artifacts/${required}" ]; then
+                echo "::notice::Skipping android-latest alias update because required signed asset ${required} is missing."
+                exit 0
+              fi
+            done
+            CHECK_SHA="$SIGNER_SHA256"
+            if [ -n "$EXPECTED_SIGNER_SHA256" ]; then
+              CHECK_SHA="$EXPECTED_SIGNER_SHA256"
+            fi
+            node scripts/android-release-tools.mjs verify-android-artifacts \
+              --dir android-artifacts \
+              --build-type both \
+              --version "$VERSION" \
+              --version-code "$VERSION_CODE" \
+              --tag "$TAG_NAME" \
+              --channel "$CHANNEL" \
+              --commit "$(git rev-parse "${TARGET_COMMIT}^{commit}")" \
+              --require-signed true \
+              --expected-signer-sha256 "$CHECK_SHA" \
+              --require-android-entries true
+          fi
+
+          UPLOAD_FILES=()
+          UPLOAD_NAMES=()
+          for candidate in SKILLIQ-Android.apk SKILLIQ-Android.aab android-manifest.json SHA256SUMS-android.txt; do
+            if [ -f "android-artifacts/${candidate}" ]; then
+              UPLOAD_FILES+=("android-artifacts/${candidate}")
+              UPLOAD_NAMES+=("$candidate")
+            fi
+          done
+          if [ "${#UPLOAD_FILES[@]}" -eq 0 ]; then
+            echo "::error::No verified Android alias assets available to upload for ${ALIAS_TAG}."
+            exit 1
+          fi
+          UPLOAD_NAMES_CSV="$(IFS=,; echo "${UPLOAD_NAMES[*]}")"
+
+          TARGET_COMMIT_FULL="$(git rev-parse "${TARGET_COMMIT}^{commit}")"
+          PRE_FLAG=""
+          if [ "$CHANNEL" != "latest" ]; then
+            PRE_FLAG="--prerelease"
+          fi
+          ALIAS_NOTES="Permanent rolling Android download pointer (${ALIAS_TAG} -> ${TAG_NAME}). Independent from Desktop releases and latest alias. Note: GitHub Releases replaces assets sequentially rather than atomically; verify downloads with SHA256SUMS-android.txt."
+
+          # Step 1: Stage and verify all assets in an isolated temporary draft release.
+          gh release create "$STAGING_TAG" --draft --prerelease --latest=false --target "$TARGET_COMMIT_FULL" \
+            --title "Staging ${ALIAS_TAG} -> ${TAG_NAME}" \
+            --notes "Temporary non-public staging release for verifying uploads before promoting ${ALIAS_TAG}."
+          STAGING_CREATED="true"
+          gh release upload "$STAGING_TAG" "${UPLOAD_FILES[@]}"
+          gh release view "$STAGING_TAG" --json assets > "${WORK_DIR}/staging-assets.json"
+          node scripts/android-release-tools.mjs verify-uploaded-assets \
+            --remote-json-file "${WORK_DIR}/staging-assets.json" \
+            --manifest-file android-artifacts/android-manifest.json \
+            --dir android-artifacts \
+            --names "$UPLOAD_NAMES_CSV"
+
+          # Step 2: Inspect existing alias release & plan promotion/draft-recovery.
+          PLAN_ARGS=(--channel "$CHANNEL")
+          ALIAS_VIEW_EXIT=0
+          gh release view "$ALIAS_TAG" --json isDraft,assets > "${WORK_DIR}/existing-alias.json" 2>"${WORK_DIR}/alias-view.err" || ALIAS_VIEW_EXIT=$?
+          if [ "$ALIAS_VIEW_EXIT" -eq 0 ]; then
+            PLAN_ARGS+=(--existing-json-file "${WORK_DIR}/existing-alias.json")
+          elif ! grep -qiE "release not found|HTTP 404" "${WORK_DIR}/alias-view.err"; then
+            echo "::error::Failed to query existing alias release ${ALIAS_TAG}: $(cat "${WORK_DIR}/alias-view.err")"
+            exit 1
+          fi
+
+          ALIAS_PLAN="$(node scripts/android-release-tools.mjs plan-alias-promotion "${PLAN_ARGS[@]}")"
+          echo "$ALIAS_PLAN"
+          ALIAS_MODE="$(node -e 'console.log(JSON.parse(process.argv[1]).mode)' "$ALIAS_PLAN")"
+          NEEDS_BACKUP="$(node -e 'console.log(String(JSON.parse(process.argv[1]).needsBackup))' "$ALIAS_PLAN")"
+          NEEDS_UNDRAFT="$(node -e 'console.log(String(JSON.parse(process.argv[1]).needsUnDraft))' "$ALIAS_PLAN")"
+
+          if [ "$ALIAS_MODE" = "create-draft-then-publish" ]; then
+            gh release create "$ALIAS_TAG" --draft $PRE_FLAG --latest=false --target "$TARGET_COMMIT_FULL" \
+              --title "SKILLIQ Android (${ALIAS_TAG} -> ${TAG_NAME})" \
+              --notes "$ALIAS_NOTES"
+          fi
+
+          BACKUP_DIR="${WORK_DIR}/alias-backup"
+          if [ "$NEEDS_BACKUP" = "true" ]; then
+            mkdir -p "$BACKUP_DIR"
+            gh release download "$ALIAS_TAG" --dir "$BACKUP_DIR"
+          fi
+
+          # Step 3: Promote staged, verified assets. On failure against a published alias,
+          # attempt automatic rollback from backup and do NOT move tag or edit metadata.
+          PROMOTE_OK="true"
+          if ! gh release upload "$ALIAS_TAG" "${UPLOAD_FILES[@]}" --clobber; then
+            PROMOTE_OK="false"
+          elif ! gh release view "$ALIAS_TAG" --json assets > "${WORK_DIR}/promoted-assets.json"; then
+            PROMOTE_OK="false"
+          elif ! node scripts/android-release-tools.mjs verify-uploaded-assets \
+            --remote-json-file "${WORK_DIR}/promoted-assets.json" \
+            --manifest-file android-artifacts/android-manifest.json \
+            --dir android-artifacts \
+            --names "$UPLOAD_NAMES_CSV"; then
+            PROMOTE_OK="false"
+          fi
+
+          if [ "$PROMOTE_OK" != "true" ]; then
+            if [ "$NEEDS_BACKUP" = "true" ] && [ -d "$BACKUP_DIR" ]; then
+              BACKUP_FILES=("$BACKUP_DIR"/*)
+              if [ -e "${BACKUP_FILES[0]}" ]; then
+                echo "::warning::Alias promotion failed for ${ALIAS_TAG}; attempting rollback of backed-up assets (GitHub Releases API is non-atomic)."
+                if gh release upload "$ALIAS_TAG" "${BACKUP_FILES[@]}" --clobber; then
+                  echo "::error::Alias promotion failed for ${ALIAS_TAG}. Rollback re-uploaded previous assets; tag and release metadata were NOT modified."
+                else
+                  echo "::error::Alias promotion AND automatic rollback failed for ${ALIAS_TAG}. Re-run promotion from versioned release ${TAG_NAME} or prior release immediately; tag and metadata were NOT modified."
+                fi
+              fi
+            else
+              echo "::error::Draft alias upload failed for ${ALIAS_TAG}. Release remains a draft and alias tag was NOT moved; retrying this workflow will recover and publish it."
+            fi
+            exit 1
+          fi
+
+          # Step 4: Move rolling alias tag & finalize release metadata (always --draft=false when creating/recovering draft).
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f "$ALIAS_TAG" "$TARGET_COMMIT_FULL"
+          git push origin "refs/tags/${ALIAS_TAG}" --force
+
+          EDIT_FLAGS=(--latest=false --target "$TARGET_COMMIT_FULL")
+          [ -n "$PRE_FLAG" ] && EDIT_FLAGS+=("$PRE_FLAG")
+          [ "$NEEDS_UNDRAFT" = "true" ] && EDIT_FLAGS+=(--draft=false)
+          gh release edit "$ALIAS_TAG" "${EDIT_FLAGS[@]}" \
+            --title "SKILLIQ Android (${ALIAS_TAG} -> ${TAG_NAME})" \
+            --notes "$ALIAS_NOTES"
+
+          # Step 5: Report HTTP status ONLY for assets actually uploaded by this run.
+          {
+            echo "## Published Android Stable Download Links (\`${ALIAS_TAG}\` -> \`${TAG_NAME}\`)"
+            echo ""
+            for filename in "${UPLOAD_NAMES[@]}"; do
+              URL="https://github.com/${REPO}/releases/download/${ALIAS_TAG}/${filename}"
+              CURL_EXIT=0
+              CODE="$(curl -sIL -o /dev/null -w '%{http_code}' "$URL" 2>/dev/null)" || CURL_EXIT=$?
+              if [ "$CURL_EXIT" -ne 0 ] || [ -z "$CODE" ]; then
+                CODE="000 (curl exit ${CURL_EXIT})"
+              fi
+              echo "- **${filename}**: ${URL} (HTTP ${CODE})"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -112,7 +112,15 @@ describe('Cross-Platform Availability & Permanent Desktop Release Links', () => 
       expect(entry?.downloadOptions?.length).toBeGreaterThanOrEqual(1);
     }
 
-    for (const standbyId of ['macos', 'android', 'ios'] as const) {
+    const android = getPlatformAvailabilityById('android');
+    expect(android?.status).toBe('available');
+    expect(android?.routeTarget).toBeNull();
+    expect(android?.downloadUrl).toBe(
+      'https://github.com/skilliq1337/skilliq/releases/download/android-latest/SKILLIQ-Android.apk'
+    );
+    expect(android?.downloadOptions?.length).toBe(3);
+
+    for (const standbyId of ['macos', 'ios'] as const) {
       const entry = getPlatformAvailabilityById(standbyId);
       expect(entry?.status).toBe('coming_soon');
       expect(entry?.downloadUrl).toBeNull();

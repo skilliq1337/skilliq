@@ -6,7 +6,13 @@ import {
   type MobileThemeMode,
 } from '../config/theme.ts';
 
-export type MobileTabRoute = 'explore' | 'my-learning' | 'player' | 'settings';
+export type MobileTabRoute =
+  | 'explore'
+  | 'my-learning'
+  | 'player'
+  | 'community'
+  | 'profile'
+  | 'settings';
 
 export interface MobileNavigationState {
   activeTab: MobileTabRoute;
@@ -29,9 +35,9 @@ export const MOBILE_YOUTUBE_EMBED_POLICY: MobilePlayerEmbedPolicy = {
 };
 
 /**
- * Pure React Native / Expo architectural descriptor for the upcoming Android & iOS screens.
+ * Pure React Native / Expo architectural descriptor for the Android & iOS screens.
  * Keeps theme, RTL direction, navigation state, and YouTube official-embed policy isolated
- * from DOM/Electron APIs until native Expo dependencies are installed in the mobile build phase.
+ * from DOM/Electron APIs and directly unit-testable in Node/Vitest.
  */
 export function buildMobileShellDescriptor(state: MobileNavigationState) {
   const safeVideoId = state.activeVideoId
@@ -41,7 +47,14 @@ export function buildMobileShellDescriptor(state: MobileNavigationState) {
     direction: resolveMobileLayoutDirection(state.language),
     palette: MOBILE_THEME_PALETTES[state.theme],
     activeTab: state.activeTab,
-    availableTabs: ['explore', 'my-learning', 'player', 'settings'] as readonly MobileTabRoute[],
+    availableTabs: [
+      'explore',
+      'my-learning',
+      'player',
+      'community',
+      'profile',
+      'settings',
+    ] as readonly MobileTabRoute[],
     playerPolicy: MOBILE_YOUTUBE_EMBED_POLICY,
     embedUrl: safeVideoId
       ? `https://www.youtube.com/embed/${encodeURIComponent(safeVideoId)}?rel=0&playsinline=1`

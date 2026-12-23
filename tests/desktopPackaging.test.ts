@@ -46,7 +46,18 @@ describe('Desktop Packaging & Asset Resolution', () => {
       'https://github.com/skilliq1337/skilliq/releases/latest/download/SKILLIQ-Desktop-Linux-arm64.deb',
     ]);
 
-    for (const id of ['macos', 'android', 'ios'] as const) {
+    const androidEntry = PLATFORM_AVAILABILITY.find((p) => p.platformId === 'android');
+    expect(androidEntry?.status).toBe('available');
+    expect(androidEntry?.downloadUrl).toBe(
+      'https://github.com/skilliq1337/skilliq/releases/download/android-latest/SKILLIQ-Android.apk'
+    );
+    expect(androidEntry?.downloadOptions?.map((o) => o.url)).toEqual([
+      'https://github.com/skilliq1337/skilliq/releases/download/android-latest/SKILLIQ-Android.apk',
+      'https://github.com/skilliq1337/skilliq/releases/download/android-latest/SKILLIQ-Android.aab',
+      'https://github.com/skilliq1337/skilliq/releases/download/android-latest/SHA256SUMS-android.txt',
+    ]);
+
+    for (const id of ['macos', 'ios'] as const) {
       const entry = PLATFORM_AVAILABILITY.find((p) => p.platformId === id);
       expect(entry?.status).toBe('coming_soon');
       expect(entry?.downloadUrl).toBeNull();

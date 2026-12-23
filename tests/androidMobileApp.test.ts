@@ -1,0 +1,692 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import { describe, expect, it } from 'vitest';
+import {
+  getMobileFirebaseClientConfig,
+  validateMobileApiBaseUrl,
+} from '../apps/mobile/src/config/firebaseMobileConfig.ts';
+import { buildMobileShellDescriptor } from '../apps/mobile/src/screens/MobileAppFoundation.tsx';
+import {
+  buildAndroidStableDownloadUrls,
+  computeCrc32,
+  computeExpectedVersionCode,
+  evaluateVersionReleaseUpdate,
+  hasInterpolatedGitRefInRunBlocks,
+  parseAndroidTag,
+  planAliasPromotion,
+  runGenerateAndroidManifest,
+  runVerifyAndroidArtifacts,
+  runVerifyAndroidVersion,
+  runVerifyAndroidWorkflow,
+  validatePublishRef,
+  verifyProductionSigningIdentity,
+  verifyUploadedReleaseAssets,
+  verifyZipArchiveIntegrity,
+} from '../scripts/android-release-tools.mjs';
+
+const PROD_SHA256 = 'aa11bb22cc33dd44ee55ff6600112233445566778899aabbccddeeff00112233';
+const OTHER_SHA256 = '11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff';
+const PROD_SHA256_COLON = PROD_SHA256.match(/.{2}/g)!.join(':').toUpperCase();
+const OTHER_SHA256_COLON = OTHER_SHA256.match(/.{2}/g)!.join(':').toUpperCase();
+const SAMPLE_COMMIT = '0123456789abcdef0123456789abcdef01234567';
+
+function createValidZip(entries: Array<{ name: string; data: Buffer; deflate?: boolean }>): Buffer {
+  const localParts: Buffer[] = [];
+  const cdParts: Buffer[] = [];
+  let offset = 0;
+
+  for (const entry of entries) {
+    const nameBuf = Buffer.from(entry.name, 'utf8');
+    const crc = computeCrc32(entry.data);
+    const compressed = entry.deflate ? zlib.deflateRawSync(entry.data) : entry.data;
+    const method = entry.deflate ? 8 : 0;
+
+    const localHeader = Buffer.alloc(30);
+    localHeader.writeUInt32LE(0x04034b50, 0);
+    localHeader.writeUInt16LE(20, 4);
+    localHeader.writeUInt16LE(0, 6);
+    localHeader.writeUInt16LE(method, 8);
+    localHeader.writeUInt16LE(0, 10);
+    localHeader.writeUInt16LE(0, 12);
+    localHeader.writeUInt32LE(crc, 14);
+    localHeader.writeUInt32LE(compressed.length, 18);
+    localHeader.writeUInt32LE(entry.data.length, 22);
+    localHeader.writeUInt16LE(nameBuf.length, 26);
+    localHeader.writeUInt16LE(0, 28);
+
+    localParts.push(localHeader, nameBuf, compressed);
+
+    const cdHeader = Buffer.alloc(46);
+    cdHeader.writeUInt32LE(0x02014b50, 0);
+    cdHeader.writeUInt16LE(20, 4);
+    cdHeader.writeUInt16LE(20, 6);
+    cdHeader.writeUInt16LE(0, 8);
+    cdHeader.writeUInt16LE(method, 10);
+    cdHeader.writeUInt16LE(0, 12);
+    cdHeader.writeUInt16LE(0, 14);
+    cdHeader.writeUInt32LE(crc, 16);
+    cdHeader.writeUInt32LE(compressed.length, 20);
+    cdHeader.writeUInt32LE(entry.data.length, 24);
+    cdHeader.writeUInt16LE(nameBuf.length, 28);
+    cdHeader.writeUInt16LE(0, 30);
+    cdHeader.writeUInt16LE(0, 32);
+    cdHeader.writeUInt16LE(0, 34);
+    cdHeader.writeUInt16LE(0, 36);
+    cdHeader.writeUInt32LE(0, 38);
+    cdHeader.writeUInt32LE(offset, 42);
+
+    cdParts.push(cdHeader, nameBuf);
+    offset += localHeader.length + nameBuf.length + compressed.length;
+  }
+
+  const cdBuf = Buffer.concat(cdParts);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(0, 4);
+  eocd.writeUInt16LE(0, 6);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(cdBuf.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  eocd.writeUInt16LE(0, 20);
+
+  return Buffer.concat([...localParts, cdBuf, eocd]);
+}
+
+function makeTempReleaseFixture() {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'skilliq-android-hardened-'));
+  const apkZip = createValidZip([
+    { name: 'AndroidManifest.xml', data: Buffer.from('apk-manifest-content'), deflate: true },
+    { name: 'classes.dex', data: Buffer.alloc(512, 0x42), deflate: false },
+  ]);
+  const aabZip = createValidZip([
+    { name: 'base/manifest/AndroidManifest.xml', data: Buffer.from('aab-manifest'), deflate: true },
+    { name: 'BundleConfig.pb', data: Buffer.alloc(256, 0x43), deflate: false },
+  ]);
+  fs.writeFileSync(path.join(tmpDir, 'SKILLIQ-Android-1.0.4-10004.apk'), apkZip);
+  fs.writeFileSync(path.join(tmpDir, 'SKILLIQ-Android.apk'), apkZip);
+  fs.writeFileSync(path.join(tmpDir, 'SKILLIQ-Android-1.0.4-10004.aab'), aabZip);
+  fs.writeFileSync(path.join(tmpDir, 'SKILLIQ-Android.aab'), aabZip);
+
+  const manifest = runGenerateAndroidManifest({
+    dir: tmpDir,
+    version: '1.0.4',
+    versionCode: 10004,
+    gitTag: 'android-v1.0.4',
+    channel: 'latest',
+    commit: SAMPLE_COMMIT,
+    signed: true,
+    signerSha256: PROD_SHA256,
+  });
+
+  return { tmpDir, manifest, apkZip, aabZip };
+}
+
+describe('Android Mobile App Readiness & Release Isolation', () => {
+  it('validates independent Android versioning, package ID, EAS profiles, and YouTube policy', () => {
+    const res = runVerifyAndroidVersion({ rootDir: process.cwd() });
+    expect(res.ok).toBe(true);
+    expect(res.packageName).toBe('edu.skilliq.mobile');
+    expect(res.versionCode).toBe(computeExpectedVersionCode(res.version));
+
+    const desktopPkg = JSON.parse(
+      fs.readFileSync(path.join(process.cwd(), 'package.json'), 'utf8')
+    );
+    expect(res.version).not.toBe(desktopPkg.version);
+
+    expect(parseAndroidTag('android-v1.0.4')?.version).toBe('1.0.4');
+    expect(parseAndroidTag('v1.0.4')).toBeNull();
+    expect(() =>
+      runVerifyAndroidVersion({ rootDir: process.cwd(), tag: `v${res.version}` })
+    ).toThrow(/Invalid Android release tag/);
+  });
+
+  it('keeps Firebase config aligned with skilliq1337school and enforces HTTPS API base URLs', () => {
+    const fb = getMobileFirebaseClientConfig();
+    expect(fb.projectId).toBe('skilliq1337school');
+    expect(fb.authDomain).toBe('skilliq1337school.firebaseapp.com');
+    expect(validateMobileApiBaseUrl('https://www.skilliq1337.online/')).toBe(
+      'https://www.skilliq1337.online'
+    );
+    expect(() => validateMobileApiBaseUrl('http://www.skilliq1337.online')).toThrow(/HTTPS/);
+    expect(() => validateMobileApiBaseUrl('https://user:pass@example.com')).toThrow(/credentials/);
+  });
+
+  it('exposes all six core mobile routes with RTL support and official YouTube embed-only policy', () => {
+    const shell = buildMobileShellDescriptor({
+      activeTab: 'community',
+      language: 'ar',
+      theme: 'light',
+      activeVideoId: 'https://youtu.be/dQw4w9WgXcQ',
+    });
+    expect(shell.direction).toBe('rtl');
+    expect(shell.availableTabs).toEqual([
+      'explore',
+      'my-learning',
+      'player',
+      'community',
+      'profile',
+      'settings',
+    ]);
+    expect(shell.playerPolicy.mode).toBe('official-youtube-embed-only');
+    expect(shell.playerPolicy.allowsOfflineMediaDownload).toBe(false);
+    expect(shell.embedUrl).toBe(
+      'https://www.youtube.com/embed/dQw4w9WgXcQ?rel=0&playsinline=1'
+    );
+  });
+
+  it('isolates the Android GitHub release workflow from Desktop releases', () => {
+    const workflowPath = path.join(process.cwd(), '.github/workflows/android-release.yml');
+    const raw = fs.readFileSync(workflowPath, 'utf8');
+    expect(raw).toContain('android-v*.*.*');
+    expect(raw).toContain('group: android-release');
+    expect(raw).toContain('--latest=false');
+    expect(raw).toContain('assembleRelease');
+    expect(raw).toContain('bundleRelease');
+    expect(raw).toContain('bun install --frozen-lockfile');
+    expect(raw).toContain('ORG_GRADLE_PROJECT_MYAPP_UPLOAD_STORE_PASSWORD');
+    expect(raw).toContain('Refusing to publish a debug-signed release');
+    expect(raw).toContain('jarsigner -verify');
+    expect(raw).toContain('apksigner');
+    expect(raw).toContain('android-production');
+    expect(raw).toContain('verify-signatures');
+    expect(raw).toContain('validate-publish-ref');
+    expect(raw).toContain('check-release-update');
+    expect(raw).toContain('plan-alias-promotion');
+    expect(raw).not.toContain('>> apps/mobile/android/gradle.properties');
+    expect(/^\s*if:[^\n]*\bsecrets\./m.test(raw)).toBe(false);
+    expect(hasInterpolatedGitRefInRunBlocks(raw)).toBe(false);
+  });
+
+  it('wires Android release keystore signing cleanly via withAndroidReleaseSigning config plugin', async () => {
+    const pluginPath = path.join(process.cwd(), 'apps/mobile/plugins/withAndroidReleaseSigning.js');
+    const source = fs.readFileSync(pluginPath, 'utf8');
+    expect(source).toContain('ORG_GRADLE_PROJECT_MYAPP_UPLOAD_STORE_FILE');
+    expect(source).toContain('ORG_GRADLE_PROJECT_MYAPP_UPLOAD_STORE_PASSWORD');
+    expect(source).toContain('ORG_GRADLE_PROJECT_MYAPP_UPLOAD_KEY_ALIAS');
+    expect(source).toContain('ORG_GRADLE_PROJECT_MYAPP_UPLOAD_KEY_PASSWORD');
+    expect(source).toContain('signingConfigs.release');
+  });
+
+  it('provides an AsyncStorage-backed Firebase Auth Persistence contract for React Native restarts', async () => {
+    const { createAsyncStorageAuthPersistence } = await import(
+      '../apps/mobile/src/services/mobileFirebase.ts'
+    );
+    const store = new Map<string, string>();
+    const fakeAsyncStorage = {
+      getItem: async (k: string) => store.get(k) ?? null,
+      setItem: async (k: string, v: string) => {
+        store.set(k, v);
+      },
+      removeItem: async (k: string) => {
+        store.delete(k);
+      },
+    };
+    const PersistenceCtor = createAsyncStorageAuthPersistence(
+      fakeAsyncStorage as unknown as Parameters<typeof createAsyncStorageAuthPersistence>[0]
+    ) as unknown as {
+      type: string;
+      new (): {
+        type: string;
+        _isAvailable(): Promise<boolean>;
+        _set(k: string, v: unknown): Promise<void>;
+        _get(k: string): Promise<unknown>;
+        _remove(k: string): Promise<void>;
+      };
+    };
+    expect(PersistenceCtor.type).toBe('LOCAL');
+    const instance = new PersistenceCtor();
+    expect(instance.type).toBe('LOCAL');
+    expect(await instance._isAvailable()).toBe(true);
+    await instance._set('firebase:authUser:test', { uid: 'u1', token: 't1' });
+    expect(await instance._get('firebase:authUser:test')).toEqual({ uid: 'u1', token: 't1' });
+    await instance._remove('firebase:authUser:test');
+    expect(await instance._get('firebase:authUser:test')).toBeNull();
+  });
+
+  it('rejects malformed or traversal API paths in mobileApiRequest', async () => {
+    const { mobileApiRequest } = await import('../apps/mobile/src/services/mobileApi.ts');
+    const badPaths = [
+      'https://evil.example/api/test',
+      '/api/../../etc/passwd',
+      '/api/%2e%2e/secret',
+      '//evil.example/api/test',
+      '/api/test@evil.example',
+      '/api/test\\evil',
+    ];
+    for (const p of badPaths) {
+      await expect(
+        mobileApiRequest(p, { baseUrlOverride: 'https://www.skilliq1337.online' })
+      ).rejects.toThrow(/Invalid API endpoint path/);
+    }
+  });
+
+  it('passes full Android CI workflow verification and builds permanent android-latest URLs', () => {
+    const wf = runVerifyAndroidWorkflow({ rootDir: process.cwd() });
+    expect(wf.ok).toBe(true);
+
+    const urls = buildAndroidStableDownloadUrls();
+    expect(urls.aliasTag).toBe('android-latest');
+    expect(urls.apk).toBe(
+      'https://github.com/skilliq1337/skilliq/releases/download/android-latest/SKILLIQ-Android.apk'
+    );
+    expect(urls.aab).toBe(
+      'https://github.com/skilliq1337/skilliq/releases/download/android-latest/SKILLIQ-Android.aab'
+    );
+    expect(urls.manifest).toBe(
+      'https://github.com/skilliq1337/skilliq/releases/download/android-latest/android-manifest.json'
+    );
+    expect(urls.checksums).toBe(
+      'https://github.com/skilliq1337/skilliq/releases/download/android-latest/SHA256SUMS-android.txt'
+    );
+    expect(buildAndroidStableDownloadUrls({ channel: 'beta' }).aliasTag).toBe('android-beta');
+  });
+
+  it('generates and verifies complete Android manifests, real ZIP integrity, and checksums', () => {
+    const { tmpDir, manifest } = makeTempReleaseFixture();
+    try {
+      expect(manifest.aliasTag).toBe('android-latest');
+      expect(manifest.signerSha256).toBe(PROD_SHA256);
+      expect(manifest.gitCommit).toBe(SAMPLE_COMMIT);
+
+      const verified = runVerifyAndroidArtifacts({
+        dir: tmpDir,
+        buildType: 'both',
+        version: '1.0.4',
+        versionCode: 10004,
+        releaseTag: 'android-v1.0.4',
+        channel: 'latest',
+        commit: SAMPLE_COMMIT,
+        requireSigned: true,
+        expectedSignerSha256: PROD_SHA256,
+        requireAndroidEntries: true,
+      });
+      expect(verified.ok).toBe(true);
+      expect(verified.verified).toHaveLength(4);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects unsigned AABs even when jarsigner exits 0', () => {
+    expect(() =>
+      verifyProductionSigningIdentity({
+        buildType: 'aab',
+        jarsignerExitCode: 0,
+        jarsignerOutput: 'jar is unsigned. (signatures missing or not parsable)',
+        keytoolOutput: 'Not a signed jar file',
+      })
+    ).toThrow(/unsigned/i);
+
+    expect(() =>
+      verifyProductionSigningIdentity({
+        buildType: 'aab',
+        jarsignerExitCode: 0,
+        jarsignerOutput: 'no errors reported',
+        keytoolOutput: `Owner: CN=SKILLIQ, O=SKILLIQ\nSHA256: ${PROD_SHA256_COLON}`,
+      })
+    ).toThrow(/jar verified\./i);
+  });
+
+  it('rejects Android debug certificates for both APK and AAB', () => {
+    expect(() =>
+      verifyProductionSigningIdentity({
+        buildType: 'apk',
+        apkOutput: `Signer #1 certificate DN: CN=Android Debug, O=Android, C=US\nSigner #1 certificate SHA-256 digest: ${PROD_SHA256}`,
+      })
+    ).toThrow(/debug certificate/i);
+
+    expect(() =>
+      verifyProductionSigningIdentity({
+        buildType: 'aab',
+        jarsignerExitCode: 0,
+        jarsignerOutput: 'jar verified.',
+        keytoolOutput: `Owner: CN=Android Debug, O=Android, C=US\nSHA256: ${PROD_SHA256_COLON}`,
+      })
+    ).toThrow(/debug certificate/i);
+  });
+
+  it('accepts matching APK/AAB production signing identities and rejects mismatches', () => {
+    const ok = verifyProductionSigningIdentity({
+      buildType: 'both',
+      apkOutput: `Signer #1 certificate DN: CN=SKILLIQ Release, O=SKILLIQ\nSigner #1 certificate SHA-256 digest: ${PROD_SHA256}`,
+      jarsignerExitCode: 0,
+      jarsignerOutput: 'jar verified.',
+      keytoolOutput: `Owner: CN=SKILLIQ Release, O=SKILLIQ\nCertificate fingerprints:\n\t SHA256: ${PROD_SHA256_COLON}`,
+      expectedSha256: PROD_SHA256_COLON,
+    });
+    expect(ok.ok).toBe(true);
+    expect(ok.signerSha256).toBe(PROD_SHA256);
+
+    expect(() =>
+      verifyProductionSigningIdentity({
+        buildType: 'both',
+        apkOutput: `Signer #1 certificate DN: CN=SKILLIQ Release, O=SKILLIQ\nSigner #1 certificate SHA-256 digest: ${PROD_SHA256}`,
+        jarsignerExitCode: 0,
+        jarsignerOutput: 'jar verified.',
+        keytoolOutput: `Owner: CN=Other Key, O=Other\nSHA256: ${OTHER_SHA256_COLON}`,
+      })
+    ).toThrow(/signing identity mismatch/i);
+  });
+
+  it('rejects incorrect manifest commit, version, versionCode, package ID, and unsigned status', () => {
+    const { tmpDir } = makeTempReleaseFixture();
+    try {
+      expect(() =>
+        runVerifyAndroidArtifacts({
+          dir: tmpDir,
+          buildType: 'both',
+          version: '1.0.4',
+          versionCode: 10004,
+          commit: 'ffffffffffffffffffffffffffffffffffffffff',
+        })
+      ).toThrow(/gitCommit mismatch/i);
+
+      expect(() =>
+        runVerifyAndroidArtifacts({
+          dir: tmpDir,
+          buildType: 'both',
+          version: '1.0.5',
+          versionCode: 10004,
+        })
+      ).toThrow(/Unexpected artifact file|Missing expected Android artifact|Manifest version mismatch/i);
+
+      const manifestPath = path.join(tmpDir, 'android-manifest.json');
+      const original = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+
+      fs.writeFileSync(manifestPath, JSON.stringify({ ...original, version: '9.9.9' }));
+      expect(() =>
+        runVerifyAndroidArtifacts({ dir: tmpDir, buildType: 'both', version: '1.0.4', versionCode: 10004 })
+      ).toThrow(/Manifest version mismatch/i);
+
+      fs.writeFileSync(manifestPath, JSON.stringify({ ...original, versionCode: 99999 }));
+      expect(() =>
+        runVerifyAndroidArtifacts({ dir: tmpDir, buildType: 'both', version: '1.0.4', versionCode: 10004 })
+      ).toThrow(/Manifest versionCode mismatch/i);
+
+      fs.writeFileSync(manifestPath, JSON.stringify({ ...original, packageName: 'com.evil.app' }));
+      expect(() =>
+        runVerifyAndroidArtifacts({ dir: tmpDir, buildType: 'both', version: '1.0.4', versionCode: 10004 })
+      ).toThrow(/Manifest packageName mismatch/i);
+
+      fs.writeFileSync(manifestPath, JSON.stringify({ ...original, signed: false }));
+      expect(() =>
+        runVerifyAndroidArtifacts({
+          dir: tmpDir,
+          buildType: 'both',
+          version: '1.0.4',
+          versionCode: 10004,
+          requireSigned: true,
+        })
+      ).toThrow(/not signed/i);
+
+      fs.writeFileSync(manifestPath, JSON.stringify(original));
+      fs.writeFileSync(path.join(tmpDir, 'extra-unexpected.apk'), Buffer.alloc(64));
+      expect(() =>
+        runVerifyAndroidArtifacts({ dir: tmpDir, buildType: 'both', version: '1.0.4', versionCode: 10004 })
+      ).toThrow(/Unexpected artifact file/i);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects incorrect checksums and corrupt ZIP archives (beyond first 4 magic bytes)', () => {
+    const { tmpDir, apkZip } = makeTempReleaseFixture();
+    try {
+      // Corrupt checksum
+      const checksumPath = path.join(tmpDir, 'SHA256SUMS-android.txt');
+      const goodChecksums = fs.readFileSync(checksumPath, 'utf8');
+      fs.writeFileSync(checksumPath, goodChecksums.replace(/^[0-9a-f]{64}/m, '0'.repeat(64)));
+      expect(() =>
+        runVerifyAndroidArtifacts({ dir: tmpDir, buildType: 'both', version: '1.0.4', versionCode: 10004 })
+      ).toThrow(/SHA-256 mismatch/i);
+
+      // Restore checksums, then write fake magic-bytes-only ZIP (no EOCD)
+      const fakeZip = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.alloc(2048, 0x41)]);
+      const fakePath = path.join(tmpDir, 'fake.apk');
+      fs.writeFileSync(fakePath, fakeZip);
+      expect(() => verifyZipArchiveIntegrity(fakePath)).toThrow(/missing End of Central Directory/i);
+
+      // Flip a payload byte inside a valid ZIP to trigger CRC-32 failure
+      const bitFlipped = Buffer.from(apkZip);
+      const dataIdx = bitFlipped.indexOf(Buffer.alloc(32, 0x42));
+      expect(dataIdx).toBeGreaterThan(0);
+      bitFlipped[dataIdx] ^= 0xff;
+      const badCrcPath = path.join(tmpDir, 'bad-crc.apk');
+      fs.writeFileSync(badCrcPath, bitFlipped);
+      expect(() => verifyZipArchiveIntegrity(badCrcPath)).toThrow(/CRC-32 mismatch/i);
+
+      // Valid ZIP missing AndroidManifest.xml
+      const missingEntryZip = createValidZip([{ name: 'hello.txt', data: Buffer.from('hi') }]);
+      const missingEntryPath = path.join(tmpDir, 'missing-entry.apk');
+      fs.writeFileSync(missingEntryPath, missingEntryZip);
+      expect(() =>
+        verifyZipArchiveIntegrity(missingEntryPath, { requiredEntries: ['AndroidManifest.xml'] })
+      ).toThrow(/missing required entry "AndroidManifest\.xml"/i);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('restricts production publishing to main or exact matching android-vX.Y.Z tags', () => {
+    expect(
+      validatePublishRef({
+        eventName: 'workflow_dispatch',
+        ref: 'refs/heads/main',
+        refName: 'main',
+        expectedTag: 'android-v1.0.4',
+        publishRelease: true,
+      }).refType
+    ).toBe('main');
+
+    expect(
+      validatePublishRef({
+        eventName: 'push',
+        ref: 'refs/tags/android-v1.0.4',
+        refName: 'android-v1.0.4',
+        expectedTag: 'android-v1.0.4',
+      }).refType
+    ).toBe('tag');
+
+    // Reject feature branches
+    expect(() =>
+      validatePublishRef({
+        eventName: 'workflow_dispatch',
+        ref: 'refs/heads/feature/android-fix',
+        refName: 'feature/android-fix',
+        expectedTag: 'android-v1.0.4',
+        publishRelease: true,
+      })
+    ).toThrow(/non-production ref/i);
+
+    // Reject Desktop tags
+    expect(() =>
+      validatePublishRef({
+        eventName: 'workflow_dispatch',
+        ref: 'refs/tags/v1.0.6',
+        refName: 'v1.0.6',
+        expectedTag: 'android-v1.0.4',
+        publishRelease: true,
+      })
+    ).toThrow(/unrelated tag/i);
+
+    // Reject mismatched Android tags
+    expect(() =>
+      validatePublishRef({
+        eventName: 'push',
+        ref: 'refs/tags/android-v1.0.5',
+        refName: 'android-v1.0.5',
+        expectedTag: 'android-v1.0.4',
+      })
+    ).toThrow(/Tag mismatch/i);
+
+    // Preview build (publish_release=false) still allowed on feature branch
+    expect(
+      validatePublishRef({
+        eventName: 'workflow_dispatch',
+        ref: 'refs/heads/feature/android-fix',
+        refName: 'feature/android-fix',
+        expectedTag: 'android-v1.0.4',
+        publishRelease: false,
+      }).isPublishing
+    ).toBe(false);
+  });
+
+  it('protects complete versioned releases against partial overwrites and unsafe clobbering', () => {
+    const completeRelease = {
+      isDraft: false,
+      assets: [
+        { name: 'SKILLIQ-Android-1.0.4-10004.apk' },
+        { name: 'SKILLIQ-Android.apk' },
+        { name: 'SKILLIQ-Android-1.0.4-10004.aab' },
+        { name: 'SKILLIQ-Android.aab' },
+        { name: 'android-manifest.json' },
+        { name: 'SHA256SUMS-android.txt' },
+      ],
+    };
+
+    // Partial apk-only or aab-only build rejected over complete release
+    expect(() =>
+      evaluateVersionReleaseUpdate({
+        existingRelease: completeRelease,
+        incomingBuildType: 'apk',
+        version: '1.0.4',
+        versionCode: 10004,
+      })
+    ).toThrow(/partial "apk" build overwrite/i);
+
+    expect(() =>
+      evaluateVersionReleaseUpdate({
+        existingRelease: completeRelease,
+        incomingBuildType: 'aab',
+        version: '1.0.4',
+        versionCode: 10004,
+      })
+    ).toThrow(/partial "aab" build overwrite/i);
+
+    // Different binaries cannot clobber published release
+    expect(() =>
+      evaluateVersionReleaseUpdate({
+        existingRelease: completeRelease,
+        incomingBuildType: 'both',
+        version: '1.0.4',
+        versionCode: 10004,
+        incomingAssetChecksums: {
+          'SKILLIQ-Android-1.0.4-10004.apk': 'a'.repeat(64),
+          'SKILLIQ-Android.apk': 'a'.repeat(64),
+          'SKILLIQ-Android-1.0.4-10004.aab': 'b'.repeat(64),
+          'SKILLIQ-Android.aab': 'b'.repeat(64),
+        },
+        existingManifest: {
+          version: '1.0.4',
+          versionCode: 10004,
+          gitCommit: SAMPLE_COMMIT,
+          signed: true,
+          assets: [
+            { filename: 'SKILLIQ-Android-1.0.4-10004.apk', sha256: 'c'.repeat(64) },
+          ],
+        },
+        expectedCommit: SAMPLE_COMMIT,
+      })
+    ).toThrow(/Refusing to overwrite assets/i);
+
+    // Draft recovery allowed when build_type is both
+    expect(
+      evaluateVersionReleaseUpdate({
+        existingRelease: { isDraft: true, assets: [{ name: 'SKILLIQ-Android.apk' }] },
+        incomingBuildType: 'both',
+        version: '1.0.4',
+        versionCode: 10004,
+      }).action
+    ).toBe('update-draft');
+
+    // Identical retry on published release returns noop-identical (no clobber)
+    expect(
+      evaluateVersionReleaseUpdate({
+        existingRelease: completeRelease,
+        incomingBuildType: 'both',
+        version: '1.0.4',
+        versionCode: 10004,
+        incomingAssetChecksums: {
+          'SKILLIQ-Android-1.0.4-10004.apk': 'a'.repeat(64),
+          'SKILLIQ-Android.apk': 'a'.repeat(64),
+          'SKILLIQ-Android-1.0.4-10004.aab': 'b'.repeat(64),
+          'SKILLIQ-Android.aab': 'b'.repeat(64),
+        },
+        existingManifest: {
+          version: '1.0.4',
+          versionCode: 10004,
+          gitCommit: SAMPLE_COMMIT,
+          signed: true,
+          assets: [
+            { filename: 'SKILLIQ-Android-1.0.4-10004.apk', sha256: 'a'.repeat(64) },
+            { filename: 'SKILLIQ-Android.apk', sha256: 'a'.repeat(64) },
+            { filename: 'SKILLIQ-Android-1.0.4-10004.aab', sha256: 'b'.repeat(64) },
+            { filename: 'SKILLIQ-Android.aab', sha256: 'b'.repeat(64) },
+          ],
+        },
+        expectedCommit: SAMPLE_COMMIT,
+      })
+    ).toEqual({ action: 'noop-identical', allowClobber: false });
+  });
+
+  it('plans alias promotion and recovers stuck drafts without skipping --draft=false', () => {
+    const first = planAliasPromotion({ existingRelease: null, channel: 'latest' });
+    expect(first).toEqual({
+      mode: 'create-draft-then-publish',
+      needsDraftCreate: true,
+      needsBackup: false,
+      needsUnDraft: true,
+      requiresBothBinaries: true,
+    });
+
+    // Retry after failed first-time draft upload MUST still undraft
+    const retry = planAliasPromotion({
+      existingRelease: { isDraft: true, assets: [] },
+      channel: 'latest',
+    });
+    expect(retry.mode).toBe('recover-draft-and-publish');
+    expect(retry.needsUnDraft).toBe(true);
+
+    // Existing published alias uses staged backup + replace
+    const replace = planAliasPromotion({
+      existingRelease: { isDraft: false, assets: [{ name: 'SKILLIQ-Android.apk' }] },
+      channel: 'latest',
+    });
+    expect(replace.mode).toBe('staged-backup-and-replace');
+    expect(replace.needsBackup).toBe(true);
+
+    // Failed/partial upload verification rejects missing, size-mismatched, and digest-mismatched assets
+    const expected = [{ filename: 'SKILLIQ-Android.apk', sizeBytes: 1024, sha256: PROD_SHA256 }];
+    expect(
+      verifyUploadedReleaseAssets({
+        uploadedAssets: [
+          { name: 'SKILLIQ-Android.apk', size: 1024, digest: `sha256:${PROD_SHA256}` },
+        ],
+        expectedAssets: expected,
+      }).ok
+    ).toBe(true);
+
+    expect(() =>
+      verifyUploadedReleaseAssets({ uploadedAssets: [], expectedAssets: expected })
+    ).toThrow(/missing expected asset/i);
+
+    expect(() =>
+      verifyUploadedReleaseAssets({
+        uploadedAssets: [{ name: 'SKILLIQ-Android.apk', size: 999 }],
+        expectedAssets: expected,
+      })
+    ).toThrow(/size mismatch/i);
+
+    expect(() =>
+      verifyUploadedReleaseAssets({
+        uploadedAssets: [
+          { name: 'SKILLIQ-Android.apk', size: 1024, digest: `sha256:${OTHER_SHA256}` },
+        ],
+        expectedAssets: expected,
+      })
+    ).toThrow(/SHA-256 digest mismatch/i);
+  });
+});

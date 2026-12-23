@@ -46,6 +46,20 @@ export function buildStableLatestReleaseAssetUrl(
 export const STABLE_LATEST_RELEASES_PAGE_URL = `https://github.com/${DESKTOP_RELEASE_REPOSITORY}/releases/latest`;
 export const STABLE_LATEST_SHA256_URL = buildStableLatestReleaseAssetUrl('SHA256SUMS.txt');
 
+export const ANDROID_STABLE_ALIAS_TAG = 'android-latest';
+
+export function buildStableAndroidReleaseAssetUrl(
+  filename: string,
+  repository: string = DESKTOP_RELEASE_REPOSITORY
+): string {
+  return `https://github.com/${repository}/releases/download/${ANDROID_STABLE_ALIAS_TAG}/${encodeURIComponent(filename)}`;
+}
+
+export const STABLE_ANDROID_APK_URL = buildStableAndroidReleaseAssetUrl('SKILLIQ-Android.apk');
+export const STABLE_ANDROID_AAB_URL = buildStableAndroidReleaseAssetUrl('SKILLIQ-Android.aab');
+export const STABLE_ANDROID_MANIFEST_URL = buildStableAndroidReleaseAssetUrl('android-manifest.json');
+export const STABLE_ANDROID_SHA256_URL = buildStableAndroidReleaseAssetUrl('SHA256SUMS-android.txt');
+
 /**
  * Centralized single source of truth for SKILLIQ cross-platform availability.
  * Desktop installers point to permanent version-free GitHub `/releases/latest/download/...`
@@ -127,11 +141,32 @@ export const PLATFORM_AVAILABILITY: readonly PlatformAvailabilityEntry[] = [
   {
     platformId: 'android',
     category: 'mobile',
-    status: 'coming_soon',
-    downloadUrl: null,
+    status: 'available',
+    downloadUrl: STABLE_ANDROID_APK_URL,
+    downloadOptions: [
+      {
+        id: 'android-apk',
+        label: 'Android APK (.apk)',
+        format: 'Direct Install',
+        url: STABLE_ANDROID_APK_URL,
+        primary: true,
+      },
+      {
+        id: 'android-aab',
+        label: 'Play Store Bundle (.aab)',
+        format: 'Google Play',
+        url: STABLE_ANDROID_AAB_URL,
+      },
+      {
+        id: 'android-sha256',
+        label: 'Android Checksums',
+        format: 'SHA-256',
+        url: STABLE_ANDROID_SHA256_URL,
+      },
+    ],
     routeTarget: null,
-    packageFormat: 'Android App',
-    minimumRequirements: 'Android 9.0+',
+    packageFormat: 'APK / AAB',
+    minimumRequirements: 'Android 7.0+ · API 24',
   },
   {
     platformId: 'ios',

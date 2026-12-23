@@ -2,20 +2,78 @@
   "expo": {
     "name": "SKILLIQ",
     "slug": "skilliq-mobile",
-    "version": "1.0.1",
+    "version": "1.0.4",
     "orientation": "portrait",
     "scheme": "skilliq",
     "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
+    "icon": "./assets/icon.png",
+    "splash": {
+      "image": "./assets/icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#060913"
+    },
     "ios": {
       "bundleIdentifier": "edu.skilliq.mobile",
-      "supportsTablet": true
+      "supportsTablet": true,
+      "buildNumber": "10004"
     },
     "android": {
-      "package": "edu.skilliq.mobile"
+      "package": "edu.skilliq.mobile",
+      "versionCode": 10004,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#060913"
+      },
+      "softwareKeyboardLayoutMode": "resize",
+      "allowBackup": false,
+      "blockedPermissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.READ_CONTACTS",
+        "android.permission.ACCESS_FINE_LOCATION"
+      ],
+      "permissions": [
+        "android.permission.INTERNET",
+        "android.permission.ACCESS_NETWORK_STATE"
+      ],
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "autoVerify": true,
+          "data": [
+            {
+              "scheme": "skilliq"
+            }
+          ],
+          "category": ["BROWSABLE", "DEFAULT"]
+        }
+      ]
     },
+    "plugins": [
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "compileSdkVersion": 35,
+            "targetSdkVersion": 35,
+            "minSdkVersion": 24,
+            "kotlinVersion": "2.0.21",
+            "enableProguardInReleaseBuilds": true,
+            "enableShrinkResourcesInReleaseBuilds": true,
+            "usesCleartextTraffic": false
+          }
+        }
+      ],
+      "expo-secure-store",
+      "./plugins/withAndroidReleaseSigning.js"
+    ],
     "extra": {
       "firebaseProjectId": "skilliq1337school",
-      "youtubePolicy": "official-embed-only"
+      "youtubePolicy": "official-embed-only",
+      "releaseTrack": "independent-android"
+    },
+    "runtimeVersion": {
+      "policy": "appVersion"
     }
   }
 }

@@ -1,0 +1,525 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import NetInfo from '@react-native-community/netinfo';
+import {
+  createUserWithEmailAndPassword,
+  onAuthStateChanged,
+  reload,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signOut as firebaseSignOut,
+  updateProfile,
+  type User,
+} from 'firebase/auth';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { I18nManager } from 'react-native';
+import type {
+  Bookmark,
+  Category,
+  Certificate,
+  Course,
+  CourseProgress,
+  Enrollment,
+  LessonProgress,
+  Masterclass,
+  PlatformSettings,
+  UserAccount,
+  UserFeatureUnlocks,
+  UserProfile,
+  VideoLesson,
+} from '../../../../packages/shared-core/src/index.ts';
+import { isAllowedGmailAddress, createGmailOnlyError } from '../../../../src/shared/authValidation.ts';
+import { ar } from '../../../../src/i18n/ar.ts';
+import { en } from '../../../../src/i18n/en.ts';
+import { es } from '../../../../src/i18n/es.ts';
+import { fr } from '../../../../src/i18n/fr.ts';
+import type { TranslationDictionary } from '../../../../src/i18n/types.ts';
+import {
+  MOBILE_THEME_PALETTES,
+  resolveMobileLayoutDirection,
+  type MobileLanguageCode,
+  type MobileThemeMode,
+  type MobileThemePalette,
+} from '../config/theme.ts';
+import { syncOfflineProgressViaApi } from '../services/mobileApi.ts';
+import { mobileAuth } from '../services/mobileFirebase.ts';
+import {
+  enrollMobileInCourse,
+  ensureMobileUserRecords,
+  fetchMobileLearningState,
+  fetchMobilePlatformSettings,
+  fetchMobileUserData,
+  isMobilePrimaryAdmin,
+  subscribeMobileCategories,
+  subscribePublishedCourses,
+  subscribePublishedMasterclasses,
+  toggleMobileBookmark,
+  updateMobileUserProfileFields,
+} from '../services/mobileFirestore.ts';
+import {
+  createAndroidPlatformAdapter,
+  readMobileOfflineQueue,
+  removeMobileOfflineQueueItem,
+} from '../services/mobileStorage.ts';
+
+const THEME_STORAGE_KEY = 'skilliq_mobile_theme';
+const LANG_STORAGE_KEY = 'skilliq_mobile_language';
+
+const DICTIONARIES: Record<MobileLanguageCode, TranslationDictionary> = { en, fr, es, ar };
+
+export interface ActivePlaybackTarget {
+  itemType: 'course' | 'masterclass';
+  course?: Course;
+  masterclass?: Masterclass;
+  lesson?: VideoLesson;
+  lessons?: VideoLesson[];
+}
+
+interface MobileAppContextValue {
+  // Appearance & i18n
+  theme: MobileThemeMode;
+  palette: MobileThemePalette;
+  language: MobileLanguageCode;
+  direction: 'ltr' | 'rtl';
+  isRtl: boolean;
+  t: TranslationDictionary;
+  setTheme: (mode: MobileThemeMode) => Promise<void>;
+  setLanguage: (lang: MobileLanguageCode) => Promise<void>;
+
+  // Network & Platform Adapter
+  isOnline: boolean;
+  openSafeExternalUrl: (url: string) => Promise<boolean>;
+
+  // Auth & Profile
+  user: User | null;
+  account: UserAccount | null;
+  profile: UserProfile | null;
+  unlocks: UserFeatureUnlocks | null;
+  authLoading: boolean;
+  isAdmin: boolean;
+  signInWithEmail: (email: string, password: string) => Promise<void>;
+  registerWithEmail: (fullName: string, email: string, password: string) => Promise<void>;
+  sendPasswordReset: (email: string) => Promise<void>;
+  resendVerificationEmail: () => Promise<void>;
+  refreshVerificationState: () => Promise<boolean>;
+  signOutUser: () => Promise<void>;
+  getIdToken: () => Promise<string | null>;
+  saveProfilePatch: (
+    patch: Partial<
+      Pick<
+        UserProfile,
+        'fullName' | 'bio' | 'description' | 'preferredTheme' | 'preferredLanguage' | 'privacy'
+      >
+    >
+  ) => Promise<void>;
+
+  // Catalog & Learning
+  categories: Category[];
+  courses: Course[];
+  masterclasses: Masterclass[];
+  settings: PlatformSettings | null;
+  enrollments: Enrollment[];
+  lessonProgress: Record<string, LessonProgress>;
+  courseProgress: Record<string, CourseProgress>;
+  certificates: Certificate[];
+  bookmarks: Bookmark[];
+  catalogLoading: boolean;
+  refreshLearningState: () => Promise<void>;
+  enrollCourse: (courseId: string, firstLessonId?: string) => Promise<void>;
+  toggleBookmark: (itemType: 'course' | 'masterclass', itemId: string) => Promise<void>;
+  isBookmarked: (itemType: 'course' | 'masterclass', itemId: string) => boolean;
+
+  // Player selection
+  activePlayback: ActivePlaybackTarget | null;
+  setActivePlayback: (target: ActivePlaybackTarget | null) => void;
+}
+
+const MobileAppContext = createContext<MobileAppContextValue | null>(null);
+
+export function MobileAppProvider({ children }: { children: React.ReactNode }) {
+  const [theme, setThemeState] = useState<MobileThemeMode>('dark');
+  const [language, setLanguageState] = useState<MobileLanguageCode>('en');
+  const [isOnline, setIsOnline] = useState(true);
+  const isOnlineRef = useRef(true);
+
+  const [user, setUser] = useState<User | null>(null);
+  const [account, setAccount] = useState<UserAccount | null>(null);
+  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [unlocks, setUnlocks] = useState<UserFeatureUnlocks | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [courses, setCourses] = useState<Course[]>([]);
+  const [masterclasses, setMasterclasses] = useState<Masterclass[]>([]);
+  const [settings, setSettings] = useState<PlatformSettings | null>(null);
+  const [catalogLoading, setCatalogLoading] = useState(true);
+
+  const [enrollments, setEnrollments] = useState<Enrollment[]>([]);
+  const [lessonProgress, setLessonProgress] = useState<Record<string, LessonProgress>>({});
+  const [courseProgress, setCourseProgress] = useState<Record<string, CourseProgress>>({});
+  const [certificates, setCertificates] = useState<Certificate[]>([]);
+  const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
+
+  const [activePlayback, setActivePlayback] = useState<ActivePlaybackTarget | null>(null);
+
+  const adapter = useMemo(
+    () => createAndroidPlatformAdapter(() => isOnlineRef.current),
+    []
+  );
+
+  // Load saved preferences once on boot
+  useEffect(() => {
+    void (async () => {
+      try {
+        const [savedTheme, savedLang] = await Promise.all([
+          AsyncStorage.getItem(THEME_STORAGE_KEY),
+          AsyncStorage.getItem(LANG_STORAGE_KEY),
+        ]);
+        if (savedTheme === 'light' || savedTheme === 'dark') setThemeState(savedTheme);
+        if (
+          savedLang === 'en' ||
+          savedLang === 'fr' ||
+          savedLang === 'es' ||
+          savedLang === 'ar'
+        ) {
+          setLanguageState(savedLang);
+        }
+      } catch {
+        // ignore storage errors
+      }
+    })();
+  }, []);
+
+  // Network connectivity listener
+  useEffect(() => {
+    const unsub = NetInfo.addEventListener((state) => {
+      const online = Boolean(state.isConnected && state.isInternetReachable !== false);
+      isOnlineRef.current = online;
+      setIsOnline(online);
+    });
+    return () => unsub();
+  }, []);
+
+  // Subscribe to public catalog (matches Web/Desktop Firestore rules)
+  useEffect(() => {
+    void fetchMobilePlatformSettings().then(setSettings);
+    const unsubCats = subscribeMobileCategories(setCategories);
+    const unsubCourses = subscribePublishedCourses((items) => {
+      setCourses(items);
+      setCatalogLoading(false);
+    });
+    const unsubMc = subscribePublishedMasterclasses(setMasterclasses);
+    return () => {
+      unsubCats();
+      unsubCourses();
+      unsubMc();
+    };
+  }, []);
+
+  const refreshLearningState = useCallback(async (explicitUid?: string) => {
+    const targetUid = explicitUid ?? mobileAuth.currentUser?.uid;
+    if (!targetUid) {
+      setEnrollments([]);
+      setLessonProgress({});
+      setCourseProgress({});
+      setCertificates([]);
+      setBookmarks([]);
+      return;
+    }
+    try {
+      const data = await fetchMobileLearningState(targetUid);
+      setEnrollments(data.enrollments);
+      setLessonProgress(data.lessonProgress);
+      setCourseProgress(data.courseProgress);
+      setCertificates(data.certificates);
+      setBookmarks(data.bookmarks);
+    } catch (err) {
+      console.warn('Unable to load mobile learning state:', err);
+    }
+  }, []);
+
+  // Flush queued offline playback positions when online & authenticated
+  useEffect(() => {
+    if (!isOnline || !user) return;
+    void (async () => {
+      const queued = await readMobileOfflineQueue(user.uid);
+      if (queued.length === 0) return;
+      const token = await user.getIdToken().catch(() => null);
+      if (!token) return;
+      for (const item of queued) {
+        try {
+          await syncOfflineProgressViaApi(token, item);
+          await removeMobileOfflineQueueItem(user.uid, item.id);
+        } catch {
+          break;
+        }
+      }
+    })();
+  }, [isOnline, user]);
+
+  // Auth state observer
+  useEffect(() => {
+    const unsub = onAuthStateChanged(mobileAuth, async (fbUser) => {
+      setUser(fbUser);
+      if (!fbUser) {
+        setAccount(null);
+        setProfile(null);
+        setUnlocks(null);
+        setEnrollments([]);
+        setLessonProgress({});
+        setCourseProgress({});
+        setCertificates([]);
+        setBookmarks([]);
+        setAuthLoading(false);
+        return;
+      }
+
+      try {
+        const fetched = await fetchMobileUserData(fbUser.uid);
+        if (fetched.account && fetched.profile) {
+          setAccount(fetched.account);
+          setProfile(fetched.profile);
+          setUnlocks(fetched.unlocks);
+        } else {
+          const created = await ensureMobileUserRecords({
+            uid: fbUser.uid,
+            email: fbUser.email || '',
+            displayName: fbUser.displayName || 'Student',
+            emailVerified: fbUser.emailVerified,
+            photoURL: fbUser.photoURL || undefined,
+          });
+          setAccount(created.account);
+          setProfile(created.profile);
+        }
+        await refreshLearningState(fbUser.uid);
+      } catch (err) {
+        console.warn('Mobile auth profile hydration failed:', err);
+      } finally {
+        setAuthLoading(false);
+      }
+    });
+    return () => unsub();
+  }, [refreshLearningState]);
+
+  const setTheme = useCallback(async (mode: MobileThemeMode) => {
+    setThemeState(mode);
+    await AsyncStorage.setItem(THEME_STORAGE_KEY, mode).catch(() => {});
+    if (mobileAuth.currentUser) {
+      await updateMobileUserProfileFields(mobileAuth.currentUser.uid, {
+        preferredTheme: mode,
+      }).catch(() => {});
+    }
+  }, []);
+
+  const setLanguage = useCallback(async (lang: MobileLanguageCode) => {
+    setLanguageState(lang);
+    const shouldBeRtl = lang === 'ar';
+    I18nManager.allowRTL(shouldBeRtl);
+    await AsyncStorage.setItem(LANG_STORAGE_KEY, lang).catch(() => {});
+    if (mobileAuth.currentUser) {
+      await updateMobileUserProfileFields(mobileAuth.currentUser.uid, {
+        preferredLanguage: lang,
+      }).catch(() => {});
+    }
+  }, []);
+
+  const signInWithEmail = useCallback(async (email: string, password: string) => {
+    await signInWithEmailAndPassword(mobileAuth, email.trim(), password);
+  }, []);
+
+  const registerWithEmail = useCallback(
+    async (fullName: string, email: string, password: string) => {
+      const cleanEmail = email.trim().toLowerCase();
+      if (!isAllowedGmailAddress(cleanEmail)) {
+        throw createGmailOnlyError();
+      }
+      const cred = await createUserWithEmailAndPassword(mobileAuth, cleanEmail, password);
+      const cleanName = fullName.trim() || 'Student';
+      await updateProfile(cred.user, { displayName: cleanName });
+      await sendEmailVerification(cred.user).catch(() => {});
+      await ensureMobileUserRecords({
+        uid: cred.user.uid,
+        email: cleanEmail,
+        displayName: cleanName,
+        emailVerified: cred.user.emailVerified,
+      });
+    },
+    []
+  );
+
+  const sendPasswordReset = useCallback(async (email: string) => {
+    await sendPasswordResetEmail(mobileAuth, email.trim());
+  }, []);
+
+  const resendVerificationEmail = useCallback(async () => {
+    if (mobileAuth.currentUser) {
+      await sendEmailVerification(mobileAuth.currentUser);
+    }
+  }, []);
+
+  const refreshVerificationState = useCallback(async () => {
+    if (!mobileAuth.currentUser) return false;
+    await reload(mobileAuth.currentUser);
+    const refreshed = mobileAuth.currentUser;
+    setUser(refreshed);
+    return refreshed.emailVerified;
+  }, []);
+
+  const signOutUser = useCallback(async () => {
+    await firebaseSignOut(mobileAuth);
+    setActivePlayback(null);
+  }, []);
+
+  const getIdToken = useCallback(async () => {
+    if (!mobileAuth.currentUser) return null;
+    return mobileAuth.currentUser.getIdToken();
+  }, []);
+
+  const saveProfilePatch = useCallback(
+    async (
+      patch: Partial<
+        Pick<
+          UserProfile,
+          'fullName' | 'bio' | 'description' | 'preferredTheme' | 'preferredLanguage' | 'privacy'
+        >
+      >
+    ) => {
+      if (!mobileAuth.currentUser) return;
+      await updateMobileUserProfileFields(mobileAuth.currentUser.uid, patch);
+      setProfile((prev) =>
+        prev ? { ...prev, ...patch, updatedAt: new Date().toISOString() } : prev
+      );
+    },
+    []
+  );
+
+  const enrollCourse = useCallback(async (courseId: string, firstLessonId?: string) => {
+    if (!mobileAuth.currentUser) return;
+    const created = await enrollMobileInCourse(mobileAuth.currentUser.uid, courseId, firstLessonId);
+    setEnrollments((prev) => {
+      const next = prev.filter((e) => e.courseId !== courseId);
+      return [created, ...next];
+    });
+  }, []);
+
+  const toggleBookmark = useCallback(
+    async (itemType: 'course' | 'masterclass', itemId: string) => {
+      if (!mobileAuth.currentUser) return;
+      const uid = mobileAuth.currentUser.uid;
+      const exists = bookmarks.some((b) => b.itemType === itemType && b.itemId === itemId);
+      await toggleMobileBookmark(uid, itemType, itemId, exists);
+      setBookmarks((prev) =>
+        exists
+          ? prev.filter((b) => !(b.itemType === itemType && b.itemId === itemId))
+          : [
+              {
+                id: `${uid}_${itemType}_${itemId}`,
+                userId: uid,
+                itemType,
+                itemId,
+                createdAt: new Date().toISOString(),
+              },
+              ...prev,
+            ]
+      );
+    },
+    [bookmarks]
+  );
+
+  const isBookmarked = useCallback(
+    (itemType: 'course' | 'masterclass', itemId: string) =>
+      bookmarks.some((b) => b.itemType === itemType && b.itemId === itemId),
+    [bookmarks]
+  );
+
+  const direction = resolveMobileLayoutDirection(language);
+  const value = useMemo<MobileAppContextValue>(
+    () => ({
+      theme,
+      palette: MOBILE_THEME_PALETTES[theme],
+      language,
+      direction,
+      isRtl: direction === 'rtl',
+      t: DICTIONARIES[language],
+      setTheme,
+      setLanguage,
+      isOnline,
+      openSafeExternalUrl: (url) => adapter.externalLinks.openExternal(url),
+      user,
+      account,
+      profile,
+      unlocks,
+      authLoading,
+      isAdmin: isMobilePrimaryAdmin(user?.email, Boolean(user?.emailVerified)),
+      signInWithEmail,
+      registerWithEmail,
+      sendPasswordReset,
+      resendVerificationEmail,
+      refreshVerificationState,
+      signOutUser,
+      getIdToken,
+      saveProfilePatch,
+      categories,
+      courses,
+      masterclasses,
+      settings,
+      enrollments,
+      lessonProgress,
+      courseProgress,
+      certificates,
+      bookmarks,
+      catalogLoading,
+      refreshLearningState: () => refreshLearningState(),
+      enrollCourse,
+      toggleBookmark,
+      isBookmarked,
+      activePlayback,
+      setActivePlayback,
+    }),
+    [
+      theme,
+      language,
+      direction,
+      setTheme,
+      setLanguage,
+      isOnline,
+      adapter,
+      user,
+      account,
+      profile,
+      unlocks,
+      authLoading,
+      signInWithEmail,
+      registerWithEmail,
+      sendPasswordReset,
+      resendVerificationEmail,
+      refreshVerificationState,
+      signOutUser,
+      getIdToken,
+      saveProfilePatch,
+      categories,
+      courses,
+      masterclasses,
+      settings,
+      enrollments,
+      lessonProgress,
+      courseProgress,
+      certificates,
+      bookmarks,
+      catalogLoading,
+      refreshLearningState,
+      enrollCourse,
+      toggleBookmark,
+      isBookmarked,
+      activePlayback,
+    ]
+  );
+
+  return <MobileAppContext.Provider value={value}>{children}</MobileAppContext.Provider>;
+}
+
+export function useMobileApp(): MobileAppContextValue {
+  const ctx = useContext(MobileAppContext);
+  if (!ctx) throw new Error('useMobileApp must be used inside MobileAppProvider');
+  return ctx;
+}

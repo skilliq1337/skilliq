@@ -8,20 +8,21 @@
       "developmentClient": true,
       "distribution": "internal",
       "android": {
-        "buildType": "apk",
-        "gradleCommand": ":app:assembleDebug"
-      },
-      "env": {
-        "APP_VARIANT": "development"
-      }
-    },
-    "preview": {
-      "distribution": "internal",
-      "android": {
         "buildType": "apk"
       },
       "env": {
-        "APP_VARIANT": "preview"
+        "EXPO_PUBLIC_APP_ENV": "development"
+      }
+    },
+    "preview-apk": {
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk",
+        "gradleCommand": ":app:assembleRelease"
+      },
+      "env": {
+        "EXPO_PUBLIC_APP_ENV": "preview",
+        "EXPO_PUBLIC_YOUTUBE_EMBED_ORIGIN": "https://www.youtube.com"
       }
     },
     "production-apk": {
@@ -31,16 +32,19 @@
         "gradleCommand": ":app:assembleRelease"
       },
       "env": {
-        "APP_VARIANT": "production"
+        "EXPO_PUBLIC_APP_ENV": "production",
+        "EXPO_PUBLIC_YOUTUBE_EMBED_ORIGIN": "https://www.youtube.com"
       }
     },
     "production": {
-      "distribution": "store",
+      "autoIncrement": false,
       "android": {
-        "buildType": "app-bundle"
+        "buildType": "app-bundle",
+        "gradleCommand": ":app:bundleRelease"
       },
       "env": {
-        "APP_VARIANT": "production"
+        "EXPO_PUBLIC_APP_ENV": "production",
+        "EXPO_PUBLIC_YOUTUBE_EMBED_ORIGIN": "https://www.youtube.com"
       }
     }
   },
