@@ -1028,6 +1028,68 @@ export function hasInterpolatedGitRefInRunBlocks(raw) {
   return false;
 }
 
+/**
+ * Checks that a compiled Android JS/Hermes bundle (.hbc or .js) contains the
+ * expected Firebase client configuration values without ever printing their values.
+ * @param {{
+ *   bundlePath: string,
+ *   apiKey?: string,
+ *   appId?: string,
+ *   projectId?: string,
+ * }} opts
+ */
+export function verifyAndroidBundleFirebaseConfig({
+  bundlePath,
+  apiKey = '',
+  appId = '',
+  projectId = 'skilliq1337school',
+}) {
+  const trimmedApiKey = String(apiKey || '').trim();
+  const trimmedAppId = String(appId || '').trim();
+  const trimmedProjectId = String(projectId || '').trim();
+
+  const missingVars = [];
+  if (!trimmedApiKey) missingVars.push('EXPO_PUBLIC_FIREBASE_API_KEY');
+  if (!trimmedAppId) missingVars.push('EXPO_PUBLIC_FIREBASE_APP_ID');
+  if (missingVars.length > 0) {
+    throw new Error(
+      `Missing required Android Firebase environment variable(s): ${missingVars.join(', ')}. Configure them as GitHub Actions Repository Variables (preferred for public Firebase client config) or Secrets.`
+    );
+  }
+  if (!bundlePath || !fs.existsSync(bundlePath)) {
+    throw new Error(`Android JS/Hermes bundle not found at: ${bundlePath || '(empty)'}`);
+  }
+
+  const buf = fs.readFileSync(bundlePath);
+  const hasApiKey = buf.includes(Buffer.from(trimmedApiKey, 'utf8'));
+  const hasAppId = buf.includes(Buffer.from(trimmedAppId, 'utf8'));
+  const hasProjectId = trimmedProjectId
+    ? buf.includes(Buffer.from(trimmedProjectId, 'utf8'))
+    : true;
+
+  const missingInBundle = [];
+  if (!hasApiKey) missingInBundle.push('EXPO_PUBLIC_FIREBASE_API_KEY');
+  if (!hasAppId) missingInBundle.push('EXPO_PUBLIC_FIREBASE_APP_ID');
+  if (!hasProjectId) missingInBundle.push('EXPO_PUBLIC_FIREBASE_PROJECT_ID');
+
+  if (missingInBundle.length > 0) {
+    throw new Error(
+      `Android JS/Hermes bundle is missing expected inlined Firebase configuration value(s): ${missingInBundle.join(', ')}. Ensure EXPO_PUBLIC_* values are read via static process.env.EXPO_PUBLIC_* expressions and injected before Metro bundling.`
+    );
+  }
+
+  return {
+    ok: true,
+    bundlePath,
+    bundleSizeBytes: buf.length,
+    verifiedKeys: {
+      EXPO_PUBLIC_FIREBASE_API_KEY: true,
+      EXPO_PUBLIC_FIREBASE_APP_ID: true,
+      EXPO_PUBLIC_FIREBASE_PROJECT_ID: hasProjectId,
+    },
+  };
+}
+
 export function runVerifyAndroidWorkflow({ rootDir = process.cwd() } = {}) {
   const workflowPath = path.join(rootDir, '.github/workflows/android-release.yml');
   if (!fs.existsSync(workflowPath)) {
@@ -1051,6 +1113,9 @@ export function runVerifyAndroidWorkflow({ rootDir = process.cwd() } = {}) {
     [raw.includes('validate-publish-ref'), 'android-release.yml must restrict production publishing to main or matching android-v* tag'],
     [raw.includes('check-release-update'), 'android-release.yml must protect existing versioned releases from unsafe clobber/partial overwrites'],
     [raw.includes('android-production'), 'android-release.yml must use protected android-production GitHub Environment'],
+    [raw.includes('vars.EXPO_PUBLIC_FIREBASE_API_KEY'), 'android-release.yml must prefer GitHub Actions Variable EXPO_PUBLIC_FIREBASE_API_KEY'],
+    [raw.includes('vars.EXPO_PUBLIC_FIREBASE_APP_ID'), 'android-release.yml must prefer GitHub Actions Variable EXPO_PUBLIC_FIREBASE_APP_ID'],
+    [raw.includes('verify-android-bundle-firebase'), 'android-release.yml must verify Firebase client env vars are inlined into the Android bundle'],
     [/expo(?:\/bin\/cli)?\s+export/.test(raw), 'android-release.yml must validate Android JS/Hermes bundle export'],
     [!raw.includes('>> apps/mobile/android/gradle.properties'), 'android-release.yml must not write plaintext secrets into gradle.properties'],
     [!/^\s*if:[^\n]*\bsecrets\./m.test(raw), 'android-release.yml must never reference secrets.* inside if: expressions'],
@@ -1247,9 +1312,22 @@ if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
           2
         )
       );
+    } else if (command === 'verify-android-bundle-firebase') {
+      console.log(
+        JSON.stringify(
+          verifyAndroidBundleFirebaseConfig({
+            bundlePath: args.bundle || '',
+            apiKey: process.env.EXPO_PUBLIC_FIREBASE_API_KEY || '',
+            appId: process.env.EXPO_PUBLIC_FIREBASE_APP_ID || '',
+            projectId: process.env.EXPO_PUBLIC_FIREBASE_PROJECT_ID || 'skilliq1337school',
+          }),
+          null,
+          2
+        )
+      );
     } else {
       console.error(
-        'Usage: android-release-tools.mjs <verify-android-version|verify-android-workflow|validate-publish-ref|verify-signatures|check-release-update|verify-uploaded-assets|plan-alias-promotion|generate-android-manifest|verify-android-artifacts> [options]'
+        'Usage: android-release-tools.mjs <verify-android-version|verify-android-workflow|validate-publish-ref|verify-signatures|check-release-update|verify-uploaded-assets|plan-alias-promotion|generate-android-manifest|verify-android-artifacts|verify-android-bundle-firebase> [options]'
       );
       process.exit(1);
     }

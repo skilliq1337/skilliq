@@ -102,8 +102,37 @@ jobs:
           bun run lint
           bun run test
 
-      - name: Verify real Android Hermes JS bundle export
+      - name: Validate required Firebase client environment variables
+        shell: bash
+        env:
+          # Prefer GitHub Actions Repository Variables for public Firebase client config;
+          # Secrets remain supported as a fallback. Scripts never echo these values.
+          # Note: GitHub auto-masks secrets.* in workflow env banners, whereas vars.* are public.
+          EXPO_PUBLIC_FIREBASE_API_KEY: ${{ vars.EXPO_PUBLIC_FIREBASE_API_KEY || secrets.EXPO_PUBLIC_FIREBASE_API_KEY }}
+          EXPO_PUBLIC_FIREBASE_APP_ID: ${{ vars.EXPO_PUBLIC_FIREBASE_APP_ID || secrets.EXPO_PUBLIC_FIREBASE_APP_ID }}
+        run: |
+          MISSING=()
+          [ -z "${EXPO_PUBLIC_FIREBASE_API_KEY:-}" ] && MISSING+=("EXPO_PUBLIC_FIREBASE_API_KEY")
+          [ -z "${EXPO_PUBLIC_FIREBASE_APP_ID:-}" ] && MISSING+=("EXPO_PUBLIC_FIREBASE_APP_ID")
+          if [ "${#MISSING[@]}" -gt 0 ]; then
+            echo "::error::Missing required Android Firebase environment variable(s): ${MISSING[*]}. Configure them in GitHub Settings -> Secrets and variables -> Actions -> Variables (preferred for public Firebase client config) or Secrets."
+            exit 1
+          fi
+          echo "Verified required Firebase client environment variables are configured (values not printed)."
+
+      - name: Verify real Android Hermes JS bundle export & Firebase config injection
         working-directory: apps/mobile
+        env:
+          EXPO_PUBLIC_API_BASE_URL: ${{ vars.EXPO_PUBLIC_API_BASE_URL || secrets.EXPO_PUBLIC_API_BASE_URL || 'https://www.skilliq1337.online' }}
+          EXPO_PUBLIC_PUBLIC_APP_URL: ${{ vars.EXPO_PUBLIC_PUBLIC_APP_URL || secrets.EXPO_PUBLIC_PUBLIC_APP_URL || 'https://www.skilliq1337.online' }}
+          EXPO_PUBLIC_FIREBASE_API_KEY: ${{ vars.EXPO_PUBLIC_FIREBASE_API_KEY || secrets.EXPO_PUBLIC_FIREBASE_API_KEY }}
+          EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN: ${{ vars.EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN || 'skilliq1337school.firebaseapp.com' }}
+          EXPO_PUBLIC_FIREBASE_PROJECT_ID: ${{ vars.EXPO_PUBLIC_FIREBASE_PROJECT_ID || 'skilliq1337school' }}
+          EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET: ${{ vars.EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET || 'skilliq1337school.firebasestorage.app' }}
+          EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID: ${{ vars.EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID || '122781032523' }}
+          EXPO_PUBLIC_FIREBASE_APP_ID: ${{ vars.EXPO_PUBLIC_FIREBASE_APP_ID || secrets.EXPO_PUBLIC_FIREBASE_APP_ID }}
+          EXPO_PUBLIC_FIREBASE_DATABASE_ID: ${{ vars.EXPO_PUBLIC_FIREBASE_DATABASE_ID || '(default)' }}
+          EXPO_PUBLIC_YOUTUBE_EMBED_ORIGIN: 'https://www.youtube.com'
         run: |
           node node_modules/expo/bin/cli export --platform android --output-dir .expo-export-ci
           HBC="$(find .expo-export-ci -name '*.hbc' | head -n 1)"
@@ -111,6 +140,7 @@ jobs:
             echo "::error::Expo Android export did not produce a Hermes bytecode (.hbc) bundle."
             exit 1
           fi
+          node ../../scripts/android-release-tools.mjs verify-android-bundle-firebase --bundle "$HBC"
           echo "Verified Android Hermes bundle: $HBC"
           rm -rf .expo-export-ci
 
@@ -159,6 +189,21 @@ jobs:
 
       - name: Install dependencies cleanly from lockfile
         run: bun install --frozen-lockfile
+
+      - name: Validate required Firebase client environment variables
+        shell: bash
+        env:
+          EXPO_PUBLIC_FIREBASE_API_KEY: ${{ vars.EXPO_PUBLIC_FIREBASE_API_KEY || secrets.EXPO_PUBLIC_FIREBASE_API_KEY }}
+          EXPO_PUBLIC_FIREBASE_APP_ID: ${{ vars.EXPO_PUBLIC_FIREBASE_APP_ID || secrets.EXPO_PUBLIC_FIREBASE_APP_ID }}
+        run: |
+          MISSING=()
+          [ -z "${EXPO_PUBLIC_FIREBASE_API_KEY:-}" ] && MISSING+=("EXPO_PUBLIC_FIREBASE_API_KEY")
+          [ -z "${EXPO_PUBLIC_FIREBASE_APP_ID:-}" ] && MISSING+=("EXPO_PUBLIC_FIREBASE_APP_ID")
+          if [ "${#MISSING[@]}" -gt 0 ]; then
+            echo "::error::Missing required Android Firebase environment variable(s): ${MISSING[*]}. Configure them in GitHub Settings -> Secrets and variables -> Actions -> Variables (preferred for public Firebase client config) or Secrets."
+            exit 1
+          fi
+          echo "Verified required Firebase client environment variables are configured (values not printed)."
 
       - name: Generate native Android Gradle project via Expo prebuild
         working-directory: apps/mobile
@@ -293,6 +338,13 @@ jobs:
             fi
           fi
           popd >/dev/null
+
+          GRADLE_BUNDLE="$(find apps/mobile/android/app/build -path '*assets*' -name 'index.android.bundle' | head -n 1 || true)"
+          if [ -z "$GRADLE_BUNDLE" ]; then
+            echo "::error::Could not locate Gradle-generated Android JS/Hermes bundle (index.android.bundle) to verify Firebase config injection."
+            exit 1
+          fi
+          node scripts/android-release-tools.mjs verify-android-bundle-firebase --bundle "$GRADLE_BUNDLE"
 
           SIGNER_SHA256=""
           if [ "$SIGNED" = "true" ]; then

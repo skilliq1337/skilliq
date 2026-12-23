@@ -21,6 +21,7 @@ import {
   runVerifyAndroidVersion,
   runVerifyAndroidWorkflow,
   validatePublishRef,
+  verifyAndroidBundleFirebaseConfig,
   verifyProductionSigningIdentity,
   verifyUploadedReleaseAssets,
   verifyZipArchiveIntegrity,
@@ -688,5 +689,72 @@ describe('Android Mobile App Readiness & Release Isolation', () => {
         expectedAssets: expected,
       })
     ).toThrow(/SHA-256 digest mismatch/i);
+  });
+
+  it('uses static process.env.EXPO_PUBLIC_* reads for Metro inlining and verifies bundle config without leaking values', () => {
+    const configPath = path.join(process.cwd(), 'apps/mobile/src/config/firebaseMobileConfig.ts');
+    const configSource = fs.readFileSync(configPath, 'utf8');
+    expect(configSource).toContain('process.env.EXPO_PUBLIC_FIREBASE_API_KEY');
+    expect(configSource).toContain('process.env.EXPO_PUBLIC_FIREBASE_APP_ID');
+    expect(configSource).toContain('process.env.EXPO_PUBLIC_FIREBASE_PROJECT_ID');
+    expect(configSource).toContain('process.env.EXPO_PUBLIC_API_BASE_URL');
+    expect(configSource).not.toMatch(/env\?\.\[key\]|env\[key\]/);
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'skilliq-fb-bundle-'));
+    const secretApiKey = 'SENTINEL_TEST_KEY_SHOULD_NOT_LEAK_99';
+    const secretAppId = 'SENTINEL_TEST_APP_ID_SHOULD_NOT_LEAK_99';
+    try {
+      const goodBundle = path.join(tmpDir, 'good.hbc');
+      fs.writeFileSync(
+        goodBundle,
+        Buffer.from(`hermes-header:${secretApiKey}|${secretAppId}|skilliq1337school:tail`)
+      );
+      const ok = verifyAndroidBundleFirebaseConfig({
+        bundlePath: goodBundle,
+        apiKey: secretApiKey,
+        appId: secretAppId,
+        projectId: 'skilliq1337school',
+      });
+      expect(ok.ok).toBe(true);
+      expect(ok.verifiedKeys.EXPO_PUBLIC_FIREBASE_API_KEY).toBe(true);
+      expect(ok.verifiedKeys.EXPO_PUBLIC_FIREBASE_APP_ID).toBe(true);
+      expect(JSON.stringify(ok)).not.toContain(secretApiKey);
+      expect(JSON.stringify(ok)).not.toContain(secretAppId);
+
+      // Missing env vars fail clearly without exposing values
+      let missingErr = '';
+      try {
+        verifyAndroidBundleFirebaseConfig({
+          bundlePath: goodBundle,
+          apiKey: '',
+          appId: secretAppId,
+        });
+      } catch (err) {
+        missingErr = err instanceof Error ? err.message : String(err);
+      }
+      expect(missingErr).toContain('EXPO_PUBLIC_FIREBASE_API_KEY');
+      expect(missingErr).not.toContain(secretAppId);
+
+      // Bundle missing inlined values fails clearly without exposing values
+      const badBundle = path.join(tmpDir, 'bad.hbc');
+      fs.writeFileSync(badBundle, Buffer.from('hermes-header:skilliq1337school:tail'));
+      let bundleErr = '';
+      try {
+        verifyAndroidBundleFirebaseConfig({
+          bundlePath: badBundle,
+          apiKey: secretApiKey,
+          appId: secretAppId,
+          projectId: 'skilliq1337school',
+        });
+      } catch (err) {
+        bundleErr = err instanceof Error ? err.message : String(err);
+      }
+      expect(bundleErr).toContain('EXPO_PUBLIC_FIREBASE_API_KEY');
+      expect(bundleErr).toContain('EXPO_PUBLIC_FIREBASE_APP_ID');
+      expect(bundleErr).not.toContain(secretApiKey);
+      expect(bundleErr).not.toContain(secretAppId);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });
