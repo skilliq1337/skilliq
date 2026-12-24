@@ -19,9 +19,11 @@ import { fetchMobileCourseLessons } from '../services/mobileFirestore.ts';
 export function MyLearningScreen({
   onOpenPlayer,
   onOpenAuth,
+  onBack,
 }: {
   onOpenPlayer: () => void;
   onOpenAuth: () => void;
+  onBack?: () => void;
 }) {
   const {
     palette,
@@ -129,7 +131,18 @@ export function MyLearningScreen({
     <SafeAreaView style={[styles.root, { backgroundColor: palette.background }]} edges={['top']}>
       <View style={styles.header}>
         <View style={[styles.headerRow, { flexDirection: rowDir }]}>
-          <Text style={[styles.heading, { color: palette.textPrimary }]}>{t.nav.myLearning}</Text>
+          <View style={{ flexDirection: rowDir, alignItems: 'center', gap: 10 }}>
+            {onBack && (
+              <Pressable onPress={onBack} hitSlop={10}>
+                <Ionicons
+                  name={isRtl ? 'arrow-forward' : 'arrow-back'}
+                  size={24}
+                  color={palette.textPrimary}
+                />
+              </Pressable>
+            )}
+            <Text style={[styles.heading, { color: palette.textPrimary }]}>{t.nav.myLearning}</Text>
+          </View>
           <Pressable onPress={() => void refreshLearningState()} hitSlop={10}>
             <Ionicons name="refresh" size={22} color={palette.textSecondary} />
           </Pressable>

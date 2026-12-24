@@ -23,6 +23,7 @@ import {
   type ChatRoom,
   type Course,
   type CourseProgress,
+  type CreatorChannel,
   type Enrollment,
   type LessonNote,
   type LessonProgress,
@@ -123,6 +124,24 @@ export function subscribeMobileCategories(onUpdate: (categories: Category[]) => 
       onUpdate(list);
     },
     (err) => console.warn('Mobile categories subscription error:', err)
+  );
+}
+
+export function subscribeMobileCreators(
+  onUpdate: (creators: Record<string, CreatorChannel>) => void
+): Unsubscribe {
+  return onSnapshot(
+    collection(mobileDb, 'creators'),
+    (snap) => {
+      const map: Record<string, CreatorChannel> = {};
+      snap.docs.forEach((d) => {
+        const item = d.data() as CreatorChannel;
+        const id = item.channelId || d.id;
+        map[id] = item;
+      });
+      onUpdate(map);
+    },
+    (err) => console.warn('Mobile creators subscription error:', err)
   );
 }
 

@@ -96,6 +96,11 @@ const AdminDashboardView = lazy(() =>
     default: m.AdminDashboardView,
   }))
 );
+const MobileAuthBridgePage = lazy(() =>
+  import('./components/auth/MobileAuthBridgePage.tsx').then((m) => ({
+    default: m.MobileAuthBridgePage,
+  }))
+);
 const SearchCommandModal = lazy(() =>
   import('./components/common/SearchCommandModal.tsx').then((m) => ({
     default: m.SearchCommandModal,
@@ -1095,6 +1100,25 @@ function InitialBootOverlay() {
 }
 
 export default function App() {
+  const isMobileAuthBridge =
+    typeof window !== 'undefined' && window.location.pathname === '/mobile-auth';
+
+  if (isMobileAuthBridge) {
+    return (
+      <ErrorBoundary>
+        <Suspense
+          fallback={
+            <div className="min-h-screen bg-[#060913] flex items-center justify-center text-slate-400 text-sm">
+              Loading Google Sign-In...
+            </div>
+          }
+        >
+          <MobileAuthBridgePage />
+        </Suspense>
+      </ErrorBoundary>
+    );
+  }
+
   return (
     <ErrorBoundary>
       <ThemeProvider>

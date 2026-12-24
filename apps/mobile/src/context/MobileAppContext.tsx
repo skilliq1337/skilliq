@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import NetInfo from '@react-native-community/netinfo';
+import * as Linking from 'expo-linking';
 import {
   createUserWithEmailAndPassword,
   onAuthStateChanged,
@@ -19,6 +20,7 @@ import type {
   Certificate,
   Course,
   CourseProgress,
+  CreatorChannel,
   Enrollment,
   LessonProgress,
   Masterclass,
@@ -51,11 +53,16 @@ import {
   fetchMobileUserData,
   isMobilePrimaryAdmin,
   subscribeMobileCategories,
+  subscribeMobileCreators,
   subscribePublishedCourses,
   subscribePublishedMasterclasses,
   toggleMobileBookmark,
   updateMobileUserProfileFields,
 } from '../services/mobileFirestore.ts';
+import {
+  completeMobileGoogleSignInFromUrl,
+  startMobileGoogleSignIn,
+} from '../services/mobileGoogleAuth.ts';
 import {
   createAndroidPlatformAdapter,
   readMobileOfflineQueue,
@@ -64,6 +71,7 @@ import {
 
 const THEME_STORAGE_KEY = 'skilliq_mobile_theme';
 const LANG_STORAGE_KEY = 'skilliq_mobile_language';
+const WELCOME_SEEN_STORAGE_KEY = 'skilliq_mobile_welcome_seen';
 
 const DICTIONARIES: Record<MobileLanguageCode, TranslationDictionary> = { en, fr, es, ar };
 
@@ -86,6 +94,12 @@ interface MobileAppContextValue {
   setTheme: (mode: MobileThemeMode) => Promise<void>;
   setLanguage: (lang: MobileLanguageCode) => Promise<void>;
 
+  // Onboarding Welcome state
+  welcomeSeen: boolean;
+  welcomeLoading: boolean;
+  markWelcomeSeen: () => Promise<void>;
+  reopenWelcome: () => void;
+
   // Network & Platform Adapter
   isOnline: boolean;
   openSafeExternalUrl: (url: string) => Promise<boolean>;
@@ -96,7 +110,10 @@ interface MobileAppContextValue {
   profile: UserProfile | null;
   unlocks: UserFeatureUnlocks | null;
   authLoading: boolean;
+  googleAuthError: string | null;
+  clearGoogleAuthError: () => void;
   isAdmin: boolean;
+  signInWithGoogle: () => Promise<void>;
   signInWithEmail: (email: string, password: string) => Promise<void>;
   registerWithEmail: (fullName: string, email: string, password: string) => Promise<void>;
   sendPasswordReset: (email: string) => Promise<void>;
@@ -108,13 +125,21 @@ interface MobileAppContextValue {
     patch: Partial<
       Pick<
         UserProfile,
-        'fullName' | 'bio' | 'description' | 'preferredTheme' | 'preferredLanguage' | 'privacy'
+        | 'fullName'
+        | 'bio'
+        | 'description'
+        | 'preferredTheme'
+        | 'preferredLanguage'
+        | 'desktopNotifications'
+        | 'studyPreferences'
+        | 'privacy'
       >
     >
   ) => Promise<void>;
 
   // Catalog & Learning
   categories: Category[];
+  creators: Record<string, CreatorChannel>;
   courses: Course[];
   masterclasses: Masterclass[];
   settings: PlatformSettings | null;
@@ -148,7 +173,12 @@ export function MobileAppProvider({ children }: { children: React.ReactNode }) {
   const [unlocks, setUnlocks] = useState<UserFeatureUnlocks | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
 
+  const [welcomeSeen, setWelcomeSeen] = useState(true);
+  const [welcomeLoading, setWelcomeLoading] = useState(true);
+  const [googleAuthError, setGoogleAuthError] = useState<string | null>(null);
+
   const [categories, setCategories] = useState<Category[]>([]);
+  const [creators, setCreators] = useState<Record<string, CreatorChannel>>({});
   const [courses, setCourses] = useState<Course[]>([]);
   const [masterclasses, setMasterclasses] = useState<Masterclass[]>([]);
   const [settings, setSettings] = useState<PlatformSettings | null>(null);
@@ -171,9 +201,10 @@ export function MobileAppProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     void (async () => {
       try {
-        const [savedTheme, savedLang] = await Promise.all([
+        const [savedTheme, savedLang, savedWelcome] = await Promise.all([
           AsyncStorage.getItem(THEME_STORAGE_KEY),
           AsyncStorage.getItem(LANG_STORAGE_KEY),
+          AsyncStorage.getItem(WELCOME_SEEN_STORAGE_KEY),
         ]);
         if (savedTheme === 'light' || savedTheme === 'dark') setThemeState(savedTheme);
         if (
@@ -184,10 +215,34 @@ export function MobileAppProvider({ children }: { children: React.ReactNode }) {
         ) {
           setLanguageState(savedLang);
         }
+        setWelcomeSeen(savedWelcome === '1');
       } catch {
-        // ignore storage errors
+        setWelcomeSeen(false);
+      } finally {
+        setWelcomeLoading(false);
       }
     })();
+  }, []);
+
+  // Handle Google Sign-In OAuth deep-link callback (skilliq://oauth/callback)
+  useEffect(() => {
+    const handleCallback = async (url: string | null) => {
+      if (!url) return;
+      try {
+        const result = await completeMobileGoogleSignInFromUrl(url, mobileAuth);
+        if (result === 'signed-in') {
+          setGoogleAuthError(null);
+        }
+      } catch (err) {
+        setGoogleAuthError(err instanceof Error ? err.message : 'Google sign-in failed.');
+      }
+    };
+
+    void Linking.getInitialURL().then(handleCallback);
+    const sub = Linking.addEventListener('url', (event) => {
+      void handleCallback(event.url);
+    });
+    return () => sub.remove();
   }, []);
 
   // Network connectivity listener
@@ -204,6 +259,7 @@ export function MobileAppProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     void fetchMobilePlatformSettings().then(setSettings);
     const unsubCats = subscribeMobileCategories(setCategories);
+    const unsubCreators = subscribeMobileCreators(setCreators);
     const unsubCourses = subscribePublishedCourses((items) => {
       setCourses(items);
       setCatalogLoading(false);
@@ -211,6 +267,7 @@ export function MobileAppProvider({ children }: { children: React.ReactNode }) {
     const unsubMc = subscribePublishedMasterclasses(setMasterclasses);
     return () => {
       unsubCats();
+      unsubCreators();
       unsubCourses();
       unsubMc();
     };
@@ -323,7 +380,26 @@ export function MobileAppProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const markWelcomeSeen = useCallback(async () => {
+    setWelcomeSeen(true);
+    await AsyncStorage.setItem(WELCOME_SEEN_STORAGE_KEY, '1').catch(() => {});
+  }, []);
+
+  const reopenWelcome = useCallback(() => {
+    setWelcomeSeen(false);
+  }, []);
+
+  const clearGoogleAuthError = useCallback(() => {
+    setGoogleAuthError(null);
+  }, []);
+
+  const signInWithGoogle = useCallback(async () => {
+    setGoogleAuthError(null);
+    await startMobileGoogleSignIn();
+  }, []);
+
   const signInWithEmail = useCallback(async (email: string, password: string) => {
+    setGoogleAuthError(null);
     await signInWithEmailAndPassword(mobileAuth, email.trim(), password);
   }, []);
 
@@ -380,7 +456,14 @@ export function MobileAppProvider({ children }: { children: React.ReactNode }) {
       patch: Partial<
         Pick<
           UserProfile,
-          'fullName' | 'bio' | 'description' | 'preferredTheme' | 'preferredLanguage' | 'privacy'
+          | 'fullName'
+          | 'bio'
+          | 'description'
+          | 'preferredTheme'
+          | 'preferredLanguage'
+          | 'desktopNotifications'
+          | 'studyPreferences'
+          | 'privacy'
         >
       >
     ) => {
@@ -443,6 +526,10 @@ export function MobileAppProvider({ children }: { children: React.ReactNode }) {
       t: DICTIONARIES[language],
       setTheme,
       setLanguage,
+      welcomeSeen,
+      welcomeLoading,
+      markWelcomeSeen,
+      reopenWelcome,
       isOnline,
       openSafeExternalUrl: (url) => adapter.externalLinks.openExternal(url),
       user,
@@ -450,7 +537,10 @@ export function MobileAppProvider({ children }: { children: React.ReactNode }) {
       profile,
       unlocks,
       authLoading,
+      googleAuthError,
+      clearGoogleAuthError,
       isAdmin: isMobilePrimaryAdmin(user?.email, Boolean(user?.emailVerified)),
+      signInWithGoogle,
       signInWithEmail,
       registerWithEmail,
       sendPasswordReset,
@@ -460,6 +550,7 @@ export function MobileAppProvider({ children }: { children: React.ReactNode }) {
       getIdToken,
       saveProfilePatch,
       categories,
+      creators,
       courses,
       masterclasses,
       settings,
@@ -482,6 +573,10 @@ export function MobileAppProvider({ children }: { children: React.ReactNode }) {
       direction,
       setTheme,
       setLanguage,
+      welcomeSeen,
+      welcomeLoading,
+      markWelcomeSeen,
+      reopenWelcome,
       isOnline,
       adapter,
       user,
@@ -489,6 +584,9 @@ export function MobileAppProvider({ children }: { children: React.ReactNode }) {
       profile,
       unlocks,
       authLoading,
+      googleAuthError,
+      clearGoogleAuthError,
+      signInWithGoogle,
       signInWithEmail,
       registerWithEmail,
       sendPasswordReset,
@@ -498,6 +596,7 @@ export function MobileAppProvider({ children }: { children: React.ReactNode }) {
       getIdToken,
       saveProfilePatch,
       categories,
+      creators,
       courses,
       masterclasses,
       settings,

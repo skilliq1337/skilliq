@@ -31,7 +31,13 @@ import {
   toggleMobileMessageReaction,
 } from '../services/mobileFirestore.ts';
 
-export function CommunityScreen({ onOpenAuth }: { onOpenAuth: () => void }) {
+export function CommunityScreen({
+  onOpenAuth,
+  onBack,
+}: {
+  onOpenAuth: () => void;
+  onBack?: () => void;
+}) {
   const {
     palette,
     isRtl,
@@ -330,9 +336,20 @@ export function CommunityScreen({ onOpenAuth }: { onOpenAuth: () => void }) {
   return (
     <SafeAreaView style={[styles.root, { backgroundColor: palette.background }]} edges={['top']}>
       <View style={styles.header}>
-        <Text style={[styles.heading, { color: palette.textPrimary, textAlign }]}>
-          {t.community.title}
-        </Text>
+        <View style={{ flexDirection: rowDir, alignItems: 'center', gap: 10 }}>
+          {onBack && (
+            <Pressable onPress={onBack} hitSlop={10}>
+              <Ionicons
+                name={isRtl ? 'arrow-forward' : 'arrow-back'}
+                size={24}
+                color={palette.textPrimary}
+              />
+            </Pressable>
+          )}
+          <Text style={[styles.heading, { color: palette.textPrimary, textAlign }]}>
+            {t.community.title}
+          </Text>
+        </View>
 
         {!user.emailVerified && (
           <View style={[styles.warnBox, { backgroundColor: palette.warningSoft }]}>

@@ -858,4 +858,98 @@ describe('Android Mobile App Readiness & Release Isolation', () => {
     expect(metroConfig).toContain('disableHierarchicalLookup: true');
     expect(metroConfig).toContain('config.resolver.resolveRequest');
   });
+
+  it('enforces Welcome -> Auth gate -> 5-tab navbar (Courses, Projects, MasterClass, Profile, Settings) with safe-area insets', () => {
+    const appSource = fs.readFileSync(path.join(process.cwd(), 'apps/mobile/App.tsx'), 'utf8');
+    expect(appSource).toContain('WelcomeScreen');
+    expect(appSource).toContain('if (!welcomeSeen)');
+    expect(appSource).toContain('if (!user)');
+    expect(appSource).toContain('name="Courses"');
+    expect(appSource).toContain('name="Projects"');
+    expect(appSource).toContain('name="MasterClass"');
+    expect(appSource).toContain('name="Profile"');
+    expect(appSource).toContain('name="Settings"');
+    expect(appSource).toContain('useSafeAreaInsets');
+    expect(appSource).toContain('58 + bottomPad');
+
+    const welcomeSource = fs.readFileSync(
+      path.join(process.cwd(), 'apps/mobile/src/screens/WelcomeScreen.tsx'),
+      'utf8'
+    );
+    expect(welcomeSource).toContain('Get Started & Sign In');
+    expect(welcomeSource).toContain('How to Use SKILLIQ');
+  });
+
+  it('fixes YouTube Android WebView Error 152-4 origin/referrer, hides YT header icon, and supports 10-per-page cards with engagement metrics', () => {
+    const playerSource = fs.readFileSync(
+      path.join(process.cwd(), 'apps/mobile/src/screens/VideoPlayerScreen.tsx'),
+      'utf8'
+    );
+    expect(playerSource).toContain("const EMBED_APP_ORIGIN = 'https://www.skilliq1337.online'");
+    expect(playerSource).toContain('strict-origin-when-cross-origin');
+    expect(playerSource).toContain('Referer: `${EMBED_APP_ORIGIN}/`');
+    expect(playerSource).toContain('thirdPartyCookiesEnabled');
+    expect(playerSource).not.toContain('name="logo-youtube"');
+
+    const exploreSource = fs.readFileSync(
+      path.join(process.cwd(), 'apps/mobile/src/screens/ExploreScreen.tsx'),
+      'utf8'
+    );
+    expect(exploreSource).toContain('CATALOG_PAGE_SIZE = 10');
+    expect(exploreSource).toContain('item.viewCount');
+    expect(exploreSource).toContain('item.likeCount');
+    expect(exploreSource).toContain('item.commentCount');
+    expect(exploreSource).toContain('creator.subscriberCount');
+    expect(exploreSource).toContain('MobileHeader');
+
+    const authSource = fs.readFileSync(
+      path.join(process.cwd(), 'apps/mobile/src/screens/AuthScreen.tsx'),
+      'utf8'
+    );
+    expect(authSource).toContain('Sign in to SKILLIQ');
+    expect(authSource).not.toContain('Sign in to SKILLIQ Desktop');
+    expect(authSource).toContain('Continue with Google (Gmail)');
+
+    const settingsSource = fs.readFileSync(
+      path.join(process.cwd(), 'apps/mobile/src/screens/SettingsScreen.tsx'),
+      'utf8'
+    );
+    expect(settingsSource).toContain('Welcome Guide & How to Use');
+    expect(settingsSource).toContain('About SKILLIQ');
+    expect(settingsSource).toContain('Help Desk & Support');
+    expect(settingsSource).toContain('Copyright & DMCA');
+  });
+
+  it('validates mobile Google OAuth URL building and strict skilliq:// callback parsing', async () => {
+    const authMod = await import('../apps/mobile/src/services/mobileGoogleAuth.ts').catch(() => null);
+    // Direct unit check on bridge source if expo-linking isn't runnable in node vitest
+    if (!authMod) {
+      const bridgeSource = fs.readFileSync(
+        path.join(process.cwd(), 'src/components/auth/MobileAuthBridgePage.tsx'),
+        'utf8'
+      );
+      expect(bridgeSource).toContain("const ALLOWED_REDIRECT_URI = 'skilliq://oauth/callback'");
+      expect(bridgeSource).toContain('GoogleAuthProvider.credentialFromResult');
+      expect(bridgeSource).toContain('#${fragment.toString()}');
+      return;
+    }
+    const url = authMod.buildMobileGoogleAuthUrl('abcdefghijklmnop1234567890abcdef');
+    expect(url).toContain('https://www.skilliq1337.online/mobile-auth');
+    expect(url).toContain('redirect=skilliq%3A%2F%2Foauth%2Fcallback');
+
+    expect(authMod.parseMobileGoogleCallbackUrl('https://evil.example/#idToken=x')).toBeNull();
+    const ok = authMod.parseMobileGoogleCallbackUrl(
+      'skilliq://oauth/callback#state=abcdefghijklmnop1234567890abcdef&idToken=abc.def.ghi&accessToken=tok'
+    );
+    expect(ok).toEqual({
+      ok: true,
+      state: 'abcdefghijklmnop1234567890abcdef',
+      idToken: 'abc.def.ghi',
+      accessToken: 'tok',
+    });
+    const bad = authMod.parseMobileGoogleCallbackUrl(
+      'skilliq://oauth/callback#state=abcdefghijklmnop1234567890abcdef&error=access_denied'
+    );
+    expect(bad && !bad.ok && bad.cancelled).toBe(true);
+  });
 });

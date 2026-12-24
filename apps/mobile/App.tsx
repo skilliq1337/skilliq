@@ -4,10 +4,10 @@ import { DarkTheme, DefaultTheme, NavigationContainer } from '@react-navigation/
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { StatusBar } from 'expo-status-bar';
 import React from 'react';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { ActivityIndicator, View } from 'react-native';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StartupErrorBoundary } from './src/components/StartupErrorBoundary.tsx';
 import { MobileAppProvider, useMobileApp } from './src/context/MobileAppContext.tsx';
-import { setStartupPhase } from './src/utils/startupDiagnostics.ts';
 import { AuthScreen } from './src/screens/AuthScreen.tsx';
 import { CommunityScreen } from './src/screens/CommunityScreen.tsx';
 import { ExploreScreen } from './src/screens/ExploreScreen.tsx';
@@ -15,17 +15,21 @@ import { MyLearningScreen } from './src/screens/MyLearningScreen.tsx';
 import { ProfileScreen } from './src/screens/ProfileScreen.tsx';
 import { SettingsScreen } from './src/screens/SettingsScreen.tsx';
 import { VideoPlayerScreen } from './src/screens/VideoPlayerScreen.tsx';
+import { WelcomeScreen } from './src/screens/WelcomeScreen.tsx';
+import { setStartupPhase } from './src/utils/startupDiagnostics.ts';
 
 type RootStackParamList = {
   Tabs: undefined;
   Player: undefined;
+  MyLearning: undefined;
+  Community: undefined;
   Auth: undefined;
 };
 
 type TabParamList = {
-  Explore: undefined;
-  MyLearning: undefined;
-  Community: undefined;
+  Courses: undefined;
+  Projects: undefined;
+  MasterClass: undefined;
   Profile: undefined;
   Settings: undefined;
 };
@@ -36,11 +40,19 @@ const Tab = createBottomTabNavigator<TabParamList>();
 function MainTabs({
   onOpenPlayer,
   onOpenAuth,
+  onOpenMyLearning,
+  onOpenCommunity,
+  onOpenWelcome,
 }: {
   onOpenPlayer: () => void;
   onOpenAuth: () => void;
+  onOpenMyLearning: () => void;
+  onOpenCommunity: () => void;
+  onOpenWelcome: () => void;
 }) {
-  const { palette, t } = useMobileApp();
+  const { palette } = useMobileApp();
+  const insets = useSafeAreaInsets();
+  const bottomPad = Math.max(insets.bottom, 8);
 
   return (
     <Tab.Navigator
@@ -48,45 +60,137 @@ function MainTabs({
         headerShown: false,
         tabBarActiveTintColor: palette.accent,
         tabBarInactiveTintColor: palette.textMuted,
+        tabBarHideOnKeyboard: true,
+        tabBarLabelStyle: {
+          fontSize: 10.5,
+          fontWeight: '600',
+          marginTop: -2,
+        },
         tabBarStyle: {
           backgroundColor: palette.tabBar,
           borderTopColor: palette.border,
-          height: 62,
-          paddingBottom: 8,
+          height: 58 + bottomPad,
+          paddingBottom: bottomPad,
           paddingTop: 6,
         },
         tabBarIcon: ({ color, size, focused }) => {
-          let iconName: keyof typeof Ionicons.glyphMap = 'compass-outline';
-          if (route.name === 'Explore') iconName = focused ? 'compass' : 'compass-outline';
-          if (route.name === 'MyLearning') iconName = focused ? 'book' : 'book-outline';
-          if (route.name === 'Community') iconName = focused ? 'chatbubbles' : 'chatbubbles-outline';
+          let iconName: keyof typeof Ionicons.glyphMap = 'book-outline';
+          if (route.name === 'Courses') iconName = focused ? 'book' : 'book-outline';
+          if (route.name === 'Projects') iconName = focused ? 'folder' : 'folder-outline';
+          if (route.name === 'MasterClass') iconName = focused ? 'videocam' : 'videocam-outline';
           if (route.name === 'Profile') iconName = focused ? 'person' : 'person-outline';
           if (route.name === 'Settings') iconName = focused ? 'settings' : 'settings-outline';
-          return <Ionicons name={iconName} size={size} color={color} />;
+          return <Ionicons name={iconName} size={Math.min(size, 22)} color={color} />;
         },
       })}
     >
-      <Tab.Screen name="Explore" options={{ title: t.nav.explore }}>
-        {() => <ExploreScreen onOpenPlayer={onOpenPlayer} />}
+      <Tab.Screen name="Courses" options={{ title: 'Courses' }}>
+        {({ navigation }) => (
+          <ExploreScreen
+            mode="courses"
+            onOpenPlayer={onOpenPlayer}
+            onOpenAuth={onOpenAuth}
+            onOpenMyLearning={onOpenMyLearning}
+            onOpenCommunity={onOpenCommunity}
+            onOpenProfile={() => navigation.navigate('Profile')}
+          />
+        )}
       </Tab.Screen>
-      <Tab.Screen name="MyLearning" options={{ title: t.nav.myLearning }}>
-        {() => <MyLearningScreen onOpenPlayer={onOpenPlayer} onOpenAuth={onOpenAuth} />}
+      <Tab.Screen name="Projects" options={{ title: 'Projects' }}>
+        {({ navigation }) => (
+          <ExploreScreen
+            mode="projects"
+            onOpenPlayer={onOpenPlayer}
+            onOpenAuth={onOpenAuth}
+            onOpenMyLearning={onOpenMyLearning}
+            onOpenCommunity={onOpenCommunity}
+            onOpenProfile={() => navigation.navigate('Profile')}
+          />
+        )}
       </Tab.Screen>
-      <Tab.Screen name="Community" options={{ title: t.nav.community }}>
-        {() => <CommunityScreen onOpenAuth={onOpenAuth} />}
+      <Tab.Screen name="MasterClass" options={{ title: 'MasterClass' }}>
+        {({ navigation }) => (
+          <ExploreScreen
+            mode="masterclasses"
+            onOpenPlayer={onOpenPlayer}
+            onOpenAuth={onOpenAuth}
+            onOpenMyLearning={onOpenMyLearning}
+            onOpenCommunity={onOpenCommunity}
+            onOpenProfile={() => navigation.navigate('Profile')}
+          />
+        )}
       </Tab.Screen>
-      <Tab.Screen name="Profile" options={{ title: t.nav.profile }}>
-        {() => <ProfileScreen onOpenAuth={onOpenAuth} />}
+      <Tab.Screen name="Profile" options={{ title: 'Profile' }}>
+        {() => (
+          <ProfileScreen
+            onOpenAuth={onOpenAuth}
+            onOpenMyLearning={onOpenMyLearning}
+            onOpenCommunity={onOpenCommunity}
+          />
+        )}
       </Tab.Screen>
-      <Tab.Screen name="Settings" options={{ title: t.nav.settings }}>
-        {() => <SettingsScreen onOpenAuth={onOpenAuth} />}
+      <Tab.Screen name="Settings" options={{ title: 'Settings' }}>
+        {({ navigation }) => (
+          <SettingsScreen
+            onOpenAuth={onOpenAuth}
+            onOpenProfile={() => navigation.navigate('Profile')}
+            onOpenMyLearning={onOpenMyLearning}
+            onOpenCommunity={onOpenCommunity}
+            onOpenWelcome={onOpenWelcome}
+          />
+        )}
       </Tab.Screen>
     </Tab.Navigator>
   );
 }
 
 function MobileNavigator() {
-  const { theme, palette } = useMobileApp();
+  const {
+    theme,
+    palette,
+    user,
+    authLoading,
+    welcomeSeen,
+    welcomeLoading,
+    markWelcomeSeen,
+    reopenWelcome,
+  } = useMobileApp();
+
+  if (authLoading || welcomeLoading) {
+    return (
+      <View
+        style={{
+          flex: 1,
+          backgroundColor: palette.background,
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        <StatusBar style={theme === 'dark' ? 'light' : 'dark'} />
+        <ActivityIndicator size="large" color={palette.accent} />
+      </View>
+    );
+  }
+
+  // First-install onboarding (also replayable from Settings)
+  if (!welcomeSeen) {
+    return (
+      <>
+        <StatusBar style={theme === 'dark' ? 'light' : 'dark'} />
+        <WelcomeScreen onFinish={() => void markWelcomeSeen()} />
+      </>
+    );
+  }
+
+  // Users must sign in before accessing Courses, Projects, and MasterClass
+  if (!user) {
+    return (
+      <>
+        <StatusBar style={theme === 'dark' ? 'light' : 'dark'} />
+        <AuthScreen onShowWelcome={reopenWelcome} />
+      </>
+    );
+  }
 
   const navTheme =
     theme === 'dark'
@@ -122,6 +226,9 @@ function MobileNavigator() {
             <MainTabs
               onOpenPlayer={() => navigation.navigate('Player')}
               onOpenAuth={() => navigation.navigate('Auth')}
+              onOpenMyLearning={() => navigation.navigate('MyLearning')}
+              onOpenCommunity={() => navigation.navigate('Community')}
+              onOpenWelcome={reopenWelcome}
             />
           )}
         </Stack.Screen>
@@ -131,11 +238,34 @@ function MobileNavigator() {
         >
           {({ navigation }) => <VideoPlayerScreen onClose={() => navigation.goBack()} />}
         </Stack.Screen>
+        <Stack.Screen name="MyLearning">
+          {({ navigation }) => (
+            <MyLearningScreen
+              onOpenPlayer={() => navigation.navigate('Player')}
+              onOpenAuth={() => navigation.navigate('Auth')}
+              onBack={() => navigation.goBack()}
+            />
+          )}
+        </Stack.Screen>
+        <Stack.Screen name="Community">
+          {({ navigation }) => (
+            <CommunityScreen
+              onOpenAuth={() => navigation.navigate('Auth')}
+              onBack={() => navigation.goBack()}
+            />
+          )}
+        </Stack.Screen>
         <Stack.Screen
           name="Auth"
           options={{ presentation: 'modal', animation: 'slide_from_bottom' }}
         >
-          {({ navigation }) => <AuthScreen onDone={() => navigation.goBack()} />}
+          {({ navigation }) => (
+            <AuthScreen
+              isModal
+              onDone={() => navigation.goBack()}
+              onShowWelcome={reopenWelcome}
+            />
+          )}
         </Stack.Screen>
       </Stack.Navigator>
     </NavigationContainer>

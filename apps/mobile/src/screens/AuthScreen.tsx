@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -22,31 +22,84 @@ import { useMobileApp } from '../context/MobileAppContext.tsx';
 
 type AuthMode = 'login' | 'register' | 'forgot';
 
-export function AuthScreen({ onDone }: { onDone?: () => void }) {
-  const { palette, theme, isRtl, t, signInWithEmail, registerWithEmail, sendPasswordReset } =
-    useMobileApp();
+interface AuthScreenProps {
+  onDone?: () => void;
+  onShowWelcome?: () => void;
+  isModal?: boolean;
+}
+
+export function AuthScreen({ onDone, onShowWelcome, isModal = false }: AuthScreenProps) {
+  const {
+    palette,
+    theme,
+    isRtl,
+    t,
+    user,
+    googleAuthError,
+    clearGoogleAuthError,
+    signInWithGoogle,
+    signInWithEmail,
+    registerWithEmail,
+    sendPasswordReset,
+  } = useMobileApp();
 
   const [mode, setMode] = useState<AuthMode>('login');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [googleBusy, setGoogleBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
 
   const textAlign = isRtl ? 'right' : 'left';
+  const rowDir = isRtl ? 'row-reverse' : 'row';
+
+  useEffect(() => {
+    if (googleAuthError) {
+      setErrorMsg(googleAuthError);
+      setGoogleBusy(false);
+    }
+  }, [googleAuthError]);
+
+  useEffect(() => {
+    if (user && isModal) {
+      onDone?.();
+    }
+  }, [user, isModal, onDone]);
+
+  const handleGoogleLogin = async () => {
+    setErrorMsg(null);
+    setNoticeMsg(null);
+    clearGoogleAuthError();
+    setGoogleBusy(true);
+    try {
+      await signInWithGoogle();
+      setNoticeMsg('Complete Google sign-in in your browser, then you will return automatically.');
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Unable to launch Google sign-in. You can also sign in with your @gmail.com email and password below.'
+      );
+    } finally {
+      setGoogleBusy(false);
+    }
+  };
 
   const handleSubmit = async () => {
     setErrorMsg(null);
     setNoticeMsg(null);
+    clearGoogleAuthError();
     const cleanEmail = email.trim().toLowerCase();
 
     if (!cleanEmail) {
-      setErrorMsg(t.auth.emailLabel);
+      setErrorMsg('Please enter your @gmail.com email address.');
       return;
     }
 
-    if (mode === 'register' && !isAllowedGmailAddress(cleanEmail)) {
+    if ((mode === 'register' || mode === 'forgot') && !isAllowedGmailAddress(cleanEmail)) {
       setErrorMsg(t.auth.gmailOnlyError);
       return;
     }
@@ -92,6 +145,22 @@ export function AuthScreen({ onDone }: { onDone?: () => void }) {
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
         <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
+          {isModal && onDone && (
+            <View style={[styles.modalTopRow, { flexDirection: rowDir }]}>
+              <View style={styles.flex} />
+              <Pressable
+                onPress={onDone}
+                hitSlop={10}
+                style={[
+                  styles.closeBtn,
+                  { backgroundColor: palette.surface, borderColor: palette.border },
+                ]}
+              >
+                <Ionicons name="close" size={20} color={palette.textPrimary} />
+              </Pressable>
+            </View>
+          )}
+
           <View style={styles.brandHeader}>
             <Image
               source={
@@ -102,7 +171,9 @@ export function AuthScreen({ onDone }: { onDone?: () => void }) {
               style={styles.logo}
               resizeMode="contain"
             />
-            <Text style={[styles.tagline, { color: palette.textSecondary }]}>{t.tagline}</Text>
+            <Text style={[styles.tagline, { color: palette.textSecondary }]}>
+              Structured Virtual School · Courses, Projects & MasterClasses
+            </Text>
           </View>
 
           <View
@@ -113,18 +184,51 @@ export function AuthScreen({ onDone }: { onDone?: () => void }) {
           >
             <Text style={[styles.title, { color: palette.textPrimary, textAlign }]}>
               {mode === 'login'
-                ? t.auth.loginTitle
+                ? 'Sign in to SKILLIQ'
                 : mode === 'register'
-                  ? t.auth.registerTitle
-                  : t.auth.forgotTitle}
+                  ? 'Create Student Account'
+                  : 'Reset Password'}
             </Text>
             <Text style={[styles.subtitle, { color: palette.textSecondary, textAlign }]}>
               {mode === 'login'
-                ? t.auth.loginSubtitle
+                ? 'Sign in to unlock Courses, Projects, MasterClasses, progress sync, and certificates.'
                 : mode === 'register'
                   ? t.auth.gmailOnlyHint
-                  : t.auth.forgotSubtitle}
+                  : 'Enter your registered @gmail.com address to receive a password reset link.'}
             </Text>
+
+            {/* Google Gmail Sign-In Button */}
+            {mode !== 'forgot' && (
+              <>
+                <Pressable
+                  onPress={() => void handleGoogleLogin()}
+                  disabled={googleBusy || busy}
+                  style={[
+                    styles.googleBtn,
+                    {
+                      backgroundColor: '#FFFFFF',
+                      borderColor: palette.border,
+                      opacity: googleBusy ? 0.7 : 1,
+                    },
+                  ]}
+                >
+                  {googleBusy ? (
+                    <ActivityIndicator size="small" color="#111827" />
+                  ) : (
+                    <View style={styles.googleBadge}>
+                      <Text style={styles.googleG}>G</Text>
+                    </View>
+                  )}
+                  <Text style={styles.googleText}>Continue with Google (Gmail)</Text>
+                </Pressable>
+
+                <View style={styles.dividerRow}>
+                  <View style={[styles.dividerLine, { backgroundColor: palette.border }]} />
+                  <Text style={[styles.dividerText, { color: palette.textMuted }]}>or with email</Text>
+                  <View style={[styles.dividerLine, { backgroundColor: palette.border }]} />
+                </View>
+              </>
+            )}
 
             {mode === 'register' && (
               <View style={styles.field}>
@@ -152,7 +256,7 @@ export function AuthScreen({ onDone }: { onDone?: () => void }) {
 
             <View style={styles.field}>
               <Text style={[styles.label, { color: palette.textSecondary, textAlign }]}>
-                {t.auth.emailLabel}
+                Gmail Address
               </Text>
               <TextInput
                 value={email}
@@ -179,23 +283,33 @@ export function AuthScreen({ onDone }: { onDone?: () => void }) {
                 <Text style={[styles.label, { color: palette.textSecondary, textAlign }]}>
                   {t.auth.passwordLabel}
                 </Text>
-                <TextInput
-                  value={password}
-                  onChangeText={setPassword}
-                  placeholder="••••••••"
-                  placeholderTextColor={palette.textMuted}
-                  secureTextEntry
-                  autoCapitalize="none"
+                <View
                   style={[
-                    styles.input,
+                    styles.passwordWrap,
                     {
                       backgroundColor: palette.inputBg,
                       borderColor: palette.border,
-                      color: palette.textPrimary,
-                      textAlign,
+                      flexDirection: rowDir,
                     },
                   ]}
-                />
+                >
+                  <TextInput
+                    value={password}
+                    onChangeText={setPassword}
+                    placeholder="••••••••"
+                    placeholderTextColor={palette.textMuted}
+                    secureTextEntry={!showPassword}
+                    autoCapitalize="none"
+                    style={[styles.passwordInput, { color: palette.textPrimary, textAlign }]}
+                  />
+                  <Pressable onPress={() => setShowPassword((s) => !s)} hitSlop={8}>
+                    <Ionicons
+                      name={showPassword ? 'eye-off-outline' : 'eye-outline'}
+                      size={20}
+                      color={palette.textMuted}
+                    />
+                  </Pressable>
+                </View>
               </View>
             )}
 
@@ -213,42 +327,72 @@ export function AuthScreen({ onDone }: { onDone?: () => void }) {
             )}
 
             <Pressable
-              onPress={handleSubmit}
-              disabled={busy}
-              style={[styles.primaryBtn, { backgroundColor: palette.accent, opacity: busy ? 0.7 : 1 }]}
+              onPress={() => void handleSubmit()}
+              disabled={busy || googleBusy}
+              style={[
+                styles.primaryBtn,
+                { backgroundColor: palette.accent, opacity: busy ? 0.7 : 1 },
+              ]}
             >
               {busy ? (
                 <ActivityIndicator color={palette.accentText} />
               ) : (
                 <Text style={[styles.primaryBtnText, { color: palette.accentText }]}>
                   {mode === 'login'
-                    ? t.nav.signIn
+                    ? 'Sign In'
                     : mode === 'register'
-                      ? t.nav.register
-                      : t.auth.sendResetLink}
+                      ? 'Create Account'
+                      : 'Send Reset Link'}
                 </Text>
               )}
             </Pressable>
 
-            <View style={styles.linksRow}>
+            <View style={[styles.linksRow, { flexDirection: rowDir }]}>
               {mode === 'login' ? (
                 <>
-                  <Pressable onPress={() => { setMode('forgot'); setErrorMsg(null); setNoticeMsg(null); }}>
+                  <Pressable
+                    onPress={() => {
+                      setMode('forgot');
+                      setErrorMsg(null);
+                      setNoticeMsg(null);
+                    }}
+                  >
                     <Text style={[styles.link, { color: palette.textSecondary }]}>
-                      {t.auth.forgotPasswordLink}
+                      Forgot password?
                     </Text>
                   </Pressable>
-                  <Pressable onPress={() => { setMode('register'); setErrorMsg(null); setNoticeMsg(null); }}>
-                    <Text style={[styles.link, { color: palette.accent }]}>{t.nav.register}</Text>
+                  <Pressable
+                    onPress={() => {
+                      setMode('register');
+                      setErrorMsg(null);
+                      setNoticeMsg(null);
+                    }}
+                  >
+                    <Text style={[styles.link, { color: palette.accent }]}>Create Account</Text>
                   </Pressable>
                 </>
               ) : (
-                <Pressable onPress={() => { setMode('login'); setErrorMsg(null); setNoticeMsg(null); }}>
-                  <Text style={[styles.link, { color: palette.accent }]}>{t.nav.signIn}</Text>
+                <Pressable
+                  onPress={() => {
+                    setMode('login');
+                    setErrorMsg(null);
+                    setNoticeMsg(null);
+                  }}
+                >
+                  <Text style={[styles.link, { color: palette.accent }]}>Back to Sign In</Text>
                 </Pressable>
               )}
             </View>
           </View>
+
+          {onShowWelcome && (
+            <Pressable onPress={onShowWelcome} style={styles.welcomeLinkBtn}>
+              <Ionicons name="information-circle-outline" size={16} color={palette.accent} />
+              <Text style={[styles.welcomeLinkText, { color: palette.accent }]}>
+                How SKILLIQ works · View Welcome Guide
+              </Text>
+            </Pressable>
+          )}
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -258,13 +402,45 @@ export function AuthScreen({ onDone }: { onDone?: () => void }) {
 const styles = StyleSheet.create({
   root: { flex: 1 },
   flex: { flex: 1 },
-  scroll: { flexGrow: 1, justifyContent: 'center', padding: 20, gap: 20 },
+  scroll: { flexGrow: 1, justifyContent: 'center', padding: 20, gap: 18 },
+  modalTopRow: { alignItems: 'center', marginBottom: -8 },
+  closeBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   brandHeader: { alignItems: 'center', gap: 8 },
-  logo: { width: 180, height: 52 },
+  logo: { width: 170, height: 48 },
   tagline: { fontSize: 13, textAlign: 'center' },
-  card: { borderWidth: 1, borderRadius: 20, padding: 20, gap: 14 },
-  title: { fontSize: 22, fontWeight: '700' },
+  card: { borderWidth: 1, borderRadius: 20, padding: 20, gap: 13 },
+  title: { fontSize: 22, fontWeight: '800' },
   subtitle: { fontSize: 13, lineHeight: 19 },
+  googleBtn: {
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+  },
+  googleBadge: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: '#F1F5F9',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  googleG: { fontSize: 15, fontWeight: '900', color: '#4285F4' },
+  googleText: { fontSize: 14, fontWeight: '700', color: '#0F172A' },
+  dividerRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  dividerLine: { flex: 1, height: 1 },
+  dividerText: { fontSize: 12, fontWeight: '600' },
   field: { gap: 6 },
   label: { fontSize: 13, fontWeight: '600' },
   input: {
@@ -274,6 +450,14 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     fontSize: 15,
   },
+  passwordWrap: {
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    alignItems: 'center',
+    gap: 8,
+  },
+  passwordInput: { flex: 1, paddingVertical: 12, fontSize: 15 },
   banner: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -290,9 +474,16 @@ const styles = StyleSheet.create({
   },
   primaryBtnText: { fontSize: 15, fontWeight: '700' },
   linksRow: {
-    flexDirection: 'row',
     justifyContent: 'space-between',
     marginTop: 4,
   },
   link: { fontSize: 13, fontWeight: '600' },
+  welcomeLinkBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 8,
+  },
+  welcomeLinkText: { fontSize: 13, fontWeight: '600' },
 });

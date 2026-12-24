@@ -18,9 +18,18 @@ import {
   type UserPrivacySettings,
 } from '../../../../packages/shared-core/src/index.ts';
 import { getLearnerRankKey } from '../../../../src/shared/unlocks.ts';
+import { MobileHeader } from '../components/MobileHeader.tsx';
 import { useMobileApp } from '../context/MobileAppContext.tsx';
 
-export function ProfileScreen({ onOpenAuth }: { onOpenAuth: () => void }) {
+export function ProfileScreen({
+  onOpenAuth,
+  onOpenMyLearning,
+  onOpenCommunity,
+}: {
+  onOpenAuth: () => void;
+  onOpenMyLearning?: () => void;
+  onOpenCommunity?: () => void;
+}) {
   const { palette, isRtl, t, user, profile, certificates, enrollments, saveProfilePatch } =
     useMobileApp();
 
@@ -87,6 +96,11 @@ export function ProfileScreen({ onOpenAuth }: { onOpenAuth: () => void }) {
 
   return (
     <SafeAreaView style={[styles.root, { backgroundColor: palette.background }]} edges={['top']}>
+      <MobileHeader
+        onOpenMyLearning={onOpenMyLearning}
+        onOpenCommunity={onOpenCommunity}
+        onOpenAuth={onOpenAuth}
+      />
       <ScrollView contentContainerStyle={styles.content}>
         <Text style={[styles.heading, { color: palette.textPrimary, textAlign }]}>
           {t.nav.profile}
