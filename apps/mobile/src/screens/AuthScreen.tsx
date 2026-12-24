@@ -25,11 +25,10 @@ type AuthMode = 'login' | 'register' | 'forgot';
 
 interface AuthScreenProps {
   onDone?: () => void;
-  onShowWelcome?: () => void;
   isModal?: boolean;
 }
 
-export function AuthScreen({ onDone, onShowWelcome, isModal = false }: AuthScreenProps) {
+export function AuthScreen({ onDone, isModal = false }: AuthScreenProps) {
   const {
     palette,
     theme,
@@ -472,24 +471,6 @@ export function AuthScreen({ onDone, onShowWelcome, isModal = false }: AuthScree
               )}
             </View>
           </View>
-
-          {onShowWelcome && (
-            <Pressable
-              onPress={onShowWelcome}
-              style={[styles.welcomeLinkBtn, { flexDirection: rowDir }]}
-            >
-              <Ionicons name="information-circle-outline" size={16} color={palette.accent} />
-              <Text
-                style={[
-                  styles.welcomeLinkText,
-                  { color: palette.accent },
-                  getMobileTextStyle(isRtl),
-                ]}
-              >
-                {ms.auth.viewWelcomeGuide}
-              </Text>
-            </Pressable>
-          )}
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -573,11 +554,4 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   link: { fontSize: 13, fontWeight: '600' },
-  welcomeLinkBtn: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 8,
-  },
-  welcomeLinkText: { fontSize: 13, fontWeight: '600' },
 });

@@ -105,6 +105,9 @@ export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
   const [intervals, setIntervals] = useState<WatchedInterval[]>([]);
   const [currentTime, setCurrentTime] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [isBuffering, setIsBuffering] = useState(false);
+  const [hasStarted, setHasStarted] = useState(false);
+  const [isMuted, setIsMuted] = useState(false);
   const [playbackRate, setPlaybackRate] = useState<number>(1);
   const [showSpeedMenu, setShowSpeedMenu] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -114,6 +117,7 @@ export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
   const [playerErrorCode, setPlayerErrorCode] = useState<number | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
   const lastSampleRef = useRef<number | null>(null);
+  const maxReachedRef = useRef<number>(0);
   const autoVerifiedRef = useRef<string | null>(null);
   const webViewRef = useRef<WebView>(null);
 
@@ -179,9 +183,12 @@ export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
     setIntervals([]);
     setCurrentTime(0);
     setIsPlaying(false);
+    setIsBuffering(false);
+    setHasStarted(false);
     setShowSpeedMenu(false);
     setPlayerErrorCode(null);
     lastSampleRef.current = null;
+    maxReachedRef.current = existingLessonProg?.watchedSeconds ?? 0;
     autoVerifiedRef.current = null;
   }, [activeLesson?.id, masterclass?.id]);
 
@@ -211,18 +218,37 @@ export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
   }, []);
 
   const handleTogglePlay = () => {
+    if (playerErrorCode !== null) return;
     if (isPlaying) {
       sendPlayerCommand('pauseVideo');
       setIsPlaying(false);
+      setIsBuffering(false);
     } else {
       sendPlayerCommand('playVideo');
+      setHasStarted(true);
       setIsPlaying(true);
+      if (isMuted) {
+        sendPlayerCommand('mute');
+      }
+      if (playbackRate !== 1) {
+        sendPlayerCommand('setPlaybackRate', [playbackRate]);
+      }
     }
   };
 
+  const handleToggleMute = () => {
+    const nextMuted = !isMuted;
+    setIsMuted(nextMuted);
+    sendPlayerCommand(nextMuted ? 'mute' : 'unMute');
+  };
+
   const handleSeekBy = (deltaSeconds: number) => {
-    const target = Math.max(0, Math.min(durationSeconds, currentTime + deltaSeconds));
+    // Allow rewinding anytime; never allow skipping forward past verified watched progress.
+    const maxAllowed = alreadyCompleted ? durationSeconds : maxReachedRef.current;
+    const rawTarget = currentTime + deltaSeconds;
+    const target = Math.max(0, Math.min(maxAllowed, rawTarget));
     sendPlayerCommand('seekTo', [target, true]);
+    lastSampleRef.current = target;
     setCurrentTime(target);
   };
 
@@ -265,7 +291,7 @@ export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
     if (!safeVideoId) return '';
     const encodedId = encodeURIComponent(safeVideoId);
     const encodedOrigin = encodeURIComponent(EMBED_APP_ORIGIN);
-    const embedSrc = `${embedHost}/embed/${encodedId}?enablejsapi=1&controls=1&playsinline=1&rel=0&modestbranding=1&iv_load_policy=3&fs=1&origin=${encodedOrigin}&widget_referrer=${encodedOrigin}`;
+    const embedSrc = `${embedHost}/embed/${encodedId}?enablejsapi=1&controls=0&disablekb=1&fs=0&playsinline=1&rel=0&modestbranding=1&iv_load_policy=3&origin=${encodedOrigin}&widget_referrer=${encodedOrigin}`;
     return `<!DOCTYPE html>
 <html>
 <head>
@@ -273,16 +299,18 @@ export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
 <meta name="referrer" content="strict-origin-when-cross-origin" />
 <style>
-  html, body { margin: 0; padding: 0; background: #000; width: 100%; height: 100%; overflow: hidden; }
-  iframe { width: 100%; height: 100%; border: 0; display: block; }
+  html, body { margin: 0; padding: 0; background: #000; width: 100%; height: 100%; overflow: hidden; user-select: none; -webkit-user-select: none; }
+  iframe { width: 100%; height: 100%; border: 0; display: block; pointer-events: none; }
+  #yt-shield { position: fixed; inset: 0; z-index: 10; background: transparent; pointer-events: auto; touch-action: none; }
 </style>
 </head>
 <body>
+<div id="yt-shield"></div>
 <iframe id="ytplayer"
   src="${embedSrc}"
+  tabindex="-1"
   referrerpolicy="strict-origin-when-cross-origin"
-  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
-  allowfullscreen>
+  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture">
 </iframe>
 <script>
   (function() {
@@ -450,7 +478,10 @@ export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
         return;
       }
       if (payload.type === 'state' && typeof payload.state === 'number') {
-        setIsPlaying(payload.state === 1);
+        const playing = payload.state === 1;
+        setIsPlaying(playing);
+        setIsBuffering(payload.state === 3);
+        if (playing) setHasStarted(true);
         // Video ended (state === 0) — auto-verify if eligible!
         if (
           payload.state === 0 &&
@@ -474,16 +505,32 @@ export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
       if (playerErrorCode !== null) setPlayerErrorCode(null);
       if (typeof payload.state === 'number') {
         setIsPlaying(payload.state === 1);
+        setIsBuffering(payload.state === 3);
+        if (payload.state === 1) setHasStarted(true);
       }
 
       const tSec = Math.max(0, Math.min(durationSeconds, Math.floor(payload.currentTime)));
-      setCurrentTime(tSec);
-
       const prev = lastSampleRef.current;
       // Only count continuous playback segments (scaled for speed up to 2x) so seeking cannot inflate watch %
       const maxContinuousDelta = Math.max(6, Math.ceil(playbackRate * 4));
+      const allowedFrontier =
+        Math.max(maxReachedRef.current, existingLessonProg?.watchedSeconds ?? 0) +
+        maxContinuousDelta;
+
+      // Prevent jumping ahead past verified progress on uncompleted course lessons
+      if (isCourse && !alreadyCompleted && tSec > allowedFrontier + 4) {
+        const snapBack = Math.max(0, Math.min(durationSeconds, maxReachedRef.current));
+        sendPlayerCommand('seekTo', [snapBack, true]);
+        lastSampleRef.current = snapBack;
+        setCurrentTime(snapBack);
+        return;
+      }
+
+      setCurrentTime(tSec);
+
       if (prev !== null && tSec > prev && tSec - prev <= maxContinuousDelta) {
         setIntervals((curr) => [...curr, { start: prev, end: tSec }]);
+        maxReachedRef.current = Math.max(maxReachedRef.current, tSec);
       }
       lastSampleRef.current = tSec;
 
@@ -682,7 +729,6 @@ export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
             },
           }}
           allowsInlineMediaPlayback
-          allowsFullscreenVideo
           mediaPlaybackRequiresUserAction={false}
           javaScriptEnabled
           domStorageEnabled
@@ -699,6 +745,43 @@ export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
           }
           style={styles.webview}
         />
+
+        {/* Interaction-blocking shield prevents tapping/dragging YouTube native timeline, share, or logo */}
+        {playerErrorCode === null && (
+          <Pressable
+            onPress={handleTogglePlay}
+            accessibilityLabel={isPlaying ? ms.player.pause : ms.player.play}
+            style={[
+              styles.playerShield,
+              !isPlaying && !isBuffering && {
+                backgroundColor: hasStarted ? 'rgba(6, 9, 19, 0.34)' : 'rgba(6, 9, 19, 0.56)',
+              },
+            ]}
+          >
+            {isBuffering ? (
+              <View style={styles.shieldPlayBadge}>
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              </View>
+            ) : !isPlaying ? (
+              <View style={[styles.shieldPlayBadge, { backgroundColor: palette.accent }]}>
+                <Ionicons name="play" size={26} color="#FFFFFF" style={{ marginLeft: 3 }} />
+              </View>
+            ) : null}
+          </Pressable>
+        )}
+
+        {/* Non-interactive thin SKILLIQ playback position bar */}
+        <View pointerEvents="none" style={styles.miniProgressTrack}>
+          <View
+            style={[
+              styles.miniProgressFill,
+              {
+                backgroundColor: palette.accent,
+                width: `${Math.min(100, (currentTime / durationSeconds) * 100)}%`,
+              },
+            ]}
+          />
+        </View>
 
         {playerErrorCode !== null && (
           <View style={styles.errorOverlay}>
@@ -727,7 +810,7 @@ export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
         )}
       </View>
 
-      {/* Native Mobile Playback Control Bar (Speed · Seek · Play/Pause · Prev/Next Lesson) */}
+      {/* Native Mobile Playback Control Bar (Prev · -10s · Play/Pause · Mute · Speed · Next) */}
       <View
         style={[
           styles.controlsBar,
@@ -765,12 +848,22 @@ export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
         </Pressable>
 
         <Pressable
-          onPress={() => handleSeekBy(10)}
-          style={[styles.ctrlChip, { backgroundColor: palette.surfaceElevated, borderColor: palette.border }]}
+          onPress={handleToggleMute}
+          style={[
+            styles.ctrlIconBtn,
+            {
+              backgroundColor: isMuted ? palette.errorSoft : palette.surfaceElevated,
+              borderColor: isMuted ? palette.error : palette.border,
+              borderWidth: 1,
+            },
+          ]}
+          accessibilityLabel={isMuted ? 'Unmute' : 'Mute'}
         >
-          <Text style={[styles.ctrlChipText, { color: palette.textPrimary }]}>
-            {ms.player.forward10}
-          </Text>
+          <Ionicons
+            name={isMuted ? 'volume-mute-outline' : 'volume-high-outline'}
+            size={17}
+            color={isMuted ? palette.error : palette.textPrimary}
+          />
         </Pressable>
 
         <Pressable
@@ -1211,6 +1304,38 @@ const styles = StyleSheet.create({
     position: 'relative',
   },
   webview: { flex: 1, backgroundColor: '#000' },
+  playerShield: {
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'transparent',
+  },
+  shieldPlayBadge: {
+    width: 58,
+    height: 58,
+    borderRadius: 29,
+    backgroundColor: 'rgba(15, 23, 42, 0.72)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOpacity: 0.4,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 6,
+  },
+  miniProgressTrack: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: 3,
+    backgroundColor: 'rgba(255,255,255,0.18)',
+    zIndex: 3,
+  },
+  miniProgressFill: {
+    height: '100%',
+  },
   controlsBar: {
     borderBottomWidth: 1,
     paddingHorizontal: 12,
@@ -1266,6 +1391,7 @@ const styles = StyleSheet.create({
   speedOptionText: { fontSize: 12, fontWeight: '700' },
   errorOverlay: {
     ...StyleSheet.absoluteFillObject,
+    zIndex: 5,
     backgroundColor: 'rgba(6,9,19,0.92)',
     alignItems: 'center',
     justifyContent: 'center',

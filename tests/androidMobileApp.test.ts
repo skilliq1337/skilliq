@@ -886,7 +886,7 @@ describe('Android Mobile App Readiness & Release Isolation', () => {
     expect(appSource).toContain('ms.tabs.settings');
   });
 
-  it('fixes YouTube Android WebView Error 152-4 origin/referrer, hides YT header icon, adds player controls, and supports 10-per-page cards with smart filters', () => {
+  it('fixes YouTube Android WebView Error 152-4 origin/referrer, hides YT controls/timeline with anti-skip shield, filters unique categories per tab, and supports 10-per-page cards', () => {
     const playerSource = fs.readFileSync(
       path.join(process.cwd(), 'apps/mobile/src/screens/VideoPlayerScreen.tsx'),
       'utf8'
@@ -895,6 +895,14 @@ describe('Android Mobile App Readiness & Release Isolation', () => {
     expect(playerSource).toContain('strict-origin-when-cross-origin');
     expect(playerSource).toContain('Referer: `${EMBED_APP_ORIGIN}/`');
     expect(playerSource).toContain('thirdPartyCookiesEnabled');
+    expect(playerSource).toContain('controls=0&disablekb=1&fs=0');
+    expect(playerSource).not.toContain('controls=1');
+    expect(playerSource).not.toContain('allowsFullscreenVideo');
+    expect(playerSource).toContain('yt-shield');
+    expect(playerSource).toContain('styles.playerShield');
+    expect(playerSource).toContain('pointer-events: none');
+    expect(playerSource).not.toContain('ms.player.forward10');
+    expect(playerSource).toContain('handleToggleMute');
     expect(playerSource).not.toContain('name="logo-youtube"');
     expect(playerSource).toContain('SPEED_OPTIONS');
     expect(playerSource).toContain('res.certificate?.certificateId');
@@ -906,6 +914,8 @@ describe('Android Mobile App Readiness & Release Isolation', () => {
     );
     expect(exploreSource).toContain('CATALOG_PAGE_SIZE = 10');
     expect(exploreSource).toContain('collectCategoryDescendantIds');
+    expect(exploreSource).toContain('categorySupportsSection(c, mode)');
+    expect(exploreSource).toContain('if (total > 0)');
     expect(exploreSource).toContain('item.viewCount');
     expect(exploreSource).toContain('item.likeCount');
     expect(exploreSource).toContain('item.commentCount');
@@ -919,16 +929,20 @@ describe('Android Mobile App Readiness & Release Isolation', () => {
     expect(authSource).toContain('ms.auth.signInTitle');
     expect(authSource).not.toContain('Sign in to SKILLIQ Desktop');
     expect(authSource).toContain('ms.auth.continueWithGoogle');
+    expect(authSource).not.toContain('onShowWelcome');
+    expect(authSource).not.toContain('viewWelcomeGuide');
 
     const settingsSource = fs.readFileSync(
       path.join(process.cwd(), 'apps/mobile/src/screens/SettingsScreen.tsx'),
       'utf8'
     );
-    expect(settingsSource).toContain('ms.settings.welcomeGuideTitle');
+    expect(settingsSource).not.toContain('ms.settings.welcomeGuideTitle');
+    expect(settingsSource).not.toContain('onOpenWelcome');
+    expect(settingsSource).not.toContain('ms.settings.testReminder');
+    expect(settingsSource).not.toContain('handleTestReminder');
     expect(settingsSource).toContain('ms.settings.about');
     expect(settingsSource).toContain('ms.settings.support');
     expect(settingsSource).toContain('ms.settings.copyright');
-    expect(settingsSource).toContain('ms.settings.testReminder');
     expect(settingsSource).toContain('REMINDER_TIME_OPTIONS');
     const settingsCodeOnly = settingsSource
       .replace(/\/\*[\s\S]*?\*\//g, '')
@@ -953,7 +967,10 @@ describe('Android Mobile App Readiness & Release Isolation', () => {
     for (const code of langs) {
       expect(Object.keys(MOBILE_STRINGS[code])).toEqual(expectedSections);
       expect(MOBILE_STRINGS[code].welcome.steps).toHaveLength(4);
-      expect(MOBILE_STRINGS[code].settings.testReminder.length).toBeGreaterThan(0);
+      expect(MOBILE_STRINGS[code].welcome.readyNotes.join(' ')).not.toMatch(
+        /Settings → Welcome|Paramètres → Guide|Ajustes → Guía|الإعدادات ← الدليل/
+      );
+      expect(MOBILE_STRINGS[code].settings.dailyReminderTitle.length).toBeGreaterThan(0);
     }
     expect(getMobileTextStyle(true)).toMatchObject({
       textAlign: 'right',

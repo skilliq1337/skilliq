@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
+  categorySupportsSection,
   formatDuration,
   isProjectCourse,
   type Category,
@@ -117,13 +118,40 @@ export function ExploreScreen({
 
   const rowDir = isRtl ? 'row-reverse' : 'row';
 
-  const { parentCategories, subCategoriesByParent } = useMemo(() => {
-    const byId = new Map<string, Category>();
-    categories.forEach((c) => byId.set(c.id, c));
+  const sectionItems = useMemo(() => {
+    if (mode === 'masterclasses') return masterclasses;
+    return courses.filter((c) => (mode === 'projects' ? isProjectCourse(c) : !isProjectCourse(c)));
+  }, [mode, courses, masterclasses]);
+
+  const { parentCategories, subCategoriesByParent, categoryCounts } = useMemo(() => {
+    const directCount = new Map<string, number>();
+    for (const item of sectionItems) {
+      if (item.categoryId) {
+        directCount.set(item.categoryId, (directCount.get(item.categoryId) ?? 0) + 1);
+      }
+    }
+
+    const scoped = categories.filter((c) => categorySupportsSection(c, mode));
+    const counts = new Map<string, number>();
+    const nonEmpty: Category[] = [];
+    for (const cat of scoped) {
+      const descendantIds = collectCategoryDescendantIds(categories, cat.id);
+      let total = 0;
+      for (const id of descendantIds) {
+        total += directCount.get(id) ?? 0;
+      }
+      if (total > 0) {
+        counts.set(cat.id, total);
+        nonEmpty.push(cat);
+      }
+    }
+
+    const visibleById = new Map<string, Category>();
+    nonEmpty.forEach((c) => visibleById.set(c.id, c));
     const parents: Category[] = [];
     const children = new Map<string, Category[]>();
-    for (const c of categories) {
-      if (!c.parentId || c.parentId === c.id || !byId.has(c.parentId)) {
+    for (const c of nonEmpty) {
+      if (!c.parentId || c.parentId === c.id || !visibleById.has(c.parentId)) {
         parents.push(c);
       } else {
         const list = children.get(c.parentId) ?? [];
@@ -131,13 +159,29 @@ export function ExploreScreen({
         children.set(c.parentId, list);
       }
     }
-    return { parentCategories: parents, subCategoriesByParent: children };
-  }, [categories]);
+    return { parentCategories: parents, subCategoriesByParent: children, categoryCounts: counts };
+  }, [categories, mode, sectionItems]);
 
   const activeSubCategories = useMemo(() => {
     if (selectedParentCategoryId === 'all') return [];
     return subCategoriesByParent.get(selectedParentCategoryId) ?? [];
   }, [selectedParentCategoryId, subCategoriesByParent]);
+
+  // Reset selected category whenever switching between Courses, Projects, and MasterClass
+  useEffect(() => {
+    setSelectedParentCategoryId('all');
+    setSelectedSubCategoryId('all');
+  }, [mode]);
+
+  useEffect(() => {
+    if (
+      selectedParentCategoryId !== 'all' &&
+      !parentCategories.some((c) => c.id === selectedParentCategoryId)
+    ) {
+      setSelectedParentCategoryId('all');
+      setSelectedSubCategoryId('all');
+    }
+  }, [parentCategories, selectedParentCategoryId]);
 
   const activeFilterCount =
     (selectedDifficulty !== 'all' ? 1 : 0) +
@@ -451,6 +495,7 @@ export function ExploreScreen({
                 {parentCategories.map((cat) => {
                   const active = selectedParentCategoryId === cat.id;
                   const hasKids = (subCategoriesByParent.get(cat.id)?.length ?? 0) > 0;
+                  const catCount = categoryCounts.get(cat.id) ?? 0;
                   return (
                     <Pressable
                       key={cat.id}
@@ -475,6 +520,14 @@ export function ExploreScreen({
                         ]}
                       >
                         {cat.name}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.catCountText,
+                          { color: active ? palette.accent : palette.textMuted },
+                        ]}
+                      >
+                        {catCount}
                       </Text>
                       {hasKids && (
                         <Ionicons
@@ -1106,6 +1159,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   catText: { fontSize: 12, fontWeight: '600' },
+  catCountText: { fontSize: 11, fontWeight: '700', opacity: 0.85 },
   subCatBlock: { gap: 6 },
   subChip: {
     borderWidth: 1,

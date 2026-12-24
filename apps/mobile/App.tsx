@@ -44,13 +44,11 @@ function MainTabs({
   onOpenAuth,
   onOpenMyLearning,
   onOpenCommunity,
-  onOpenWelcome,
 }: {
   onOpenPlayer: () => void;
   onOpenAuth: () => void;
   onOpenMyLearning: () => void;
   onOpenCommunity: () => void;
-  onOpenWelcome: () => void;
 }) {
   const { palette, ms } = useMobileApp();
   const insets = useSafeAreaInsets();
@@ -138,7 +136,6 @@ function MainTabs({
             onOpenProfile={() => navigation.navigate('Profile')}
             onOpenMyLearning={onOpenMyLearning}
             onOpenCommunity={onOpenCommunity}
-            onOpenWelcome={onOpenWelcome}
           />
         )}
       </Tab.Screen>
@@ -155,7 +152,6 @@ function MobileNavigator() {
     welcomeSeen,
     welcomeLoading,
     markWelcomeSeen,
-    reopenWelcome,
   } = useMobileApp();
 
   if (authLoading || welcomeLoading) {
@@ -174,7 +170,7 @@ function MobileNavigator() {
     );
   }
 
-  // First-install onboarding (also replayable from Settings)
+  // First-install onboarding only
   if (!welcomeSeen) {
     return (
       <>
@@ -189,7 +185,7 @@ function MobileNavigator() {
     return (
       <>
         <StatusBar style={theme === 'dark' ? 'light' : 'dark'} />
-        <AuthScreen onShowWelcome={reopenWelcome} />
+        <AuthScreen />
       </>
     );
   }
@@ -230,7 +226,6 @@ function MobileNavigator() {
               onOpenAuth={() => navigation.navigate('Auth')}
               onOpenMyLearning={() => navigation.navigate('MyLearning')}
               onOpenCommunity={() => navigation.navigate('Community')}
-              onOpenWelcome={reopenWelcome}
             />
           )}
         </Stack.Screen>
@@ -265,7 +260,6 @@ function MobileNavigator() {
             <AuthScreen
               isModal
               onDone={() => navigation.goBack()}
-              onShowWelcome={reopenWelcome}
             />
           )}
         </Stack.Screen>

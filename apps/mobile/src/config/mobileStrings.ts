@@ -411,7 +411,7 @@ const EN: MobileStrings = {
           },
           {
             title: 'Control Your Playback',
-            desc: 'Use speed controls, -10s/+10s seek, and next/prev lesson controls right under the video.',
+            desc: 'Use speed controls, -10s rewind, mute, and next/prev lesson controls right under the video.',
           },
           {
             title: 'Timestamped Study Notes',
@@ -457,7 +457,7 @@ const EN: MobileStrings = {
     readyNotes: [
       'Stay signed in automatically across app restarts.',
       'Videos stream via official embeds (offline video downloading is disabled).',
-      'Replay this guide anytime from Settings → Welcome Guide.',
+      'Watch each lesson fully to verify completion and unlock the next one.',
       'Need support? Open Help Desk directly from Settings.',
     ],
   },
@@ -732,7 +732,7 @@ const FR: MobileStrings = {
           },
           {
             title: 'Contrôlez la lecture',
-            desc: 'Vitesse, avance/retour 10s et passage à la leçon suivante sous la vidéo.',
+            desc: 'Vitesse, retour -10s, son et passage entre les leçons juste sous la vidéo.',
           },
           {
             title: 'Notes horodatées',
@@ -778,7 +778,7 @@ const FR: MobileStrings = {
     readyNotes: [
       'Votre session reste connectée automatiquement.',
       'Lecture officielle en streaming uniquement (pas de téléchargement vidéo).',
-      'Rejouez ce guide depuis Paramètres → Guide de bienvenue.',
+      'Regardez chaque leçon en entier pour débloquer la suivante.',
       'Besoin d’aide ? Ouvrez le support depuis Paramètres.',
     ],
   },
@@ -1053,7 +1053,7 @@ const ES: MobileStrings = {
           },
           {
             title: 'Controla tu video',
-            desc: 'Velocidad, salto de -10s/+10s y navegación entre lecciones bajo el reproductor.',
+            desc: 'Velocidad, retroceso -10s, silencio y navegación entre lecciones bajo el reproductor.',
           },
           {
             title: 'Notas con marca de tiempo',
@@ -1099,7 +1099,7 @@ const ES: MobileStrings = {
     readyNotes: [
       'Tu sesión permanece iniciada automáticamente.',
       'Videos en streaming oficial (la descarga de video está desactivada).',
-      'Vuelve a ver esta guía desde Ajustes → Guía de bienvenida.',
+      'Mira cada lección completa para verificar tu progreso y avanzar.',
       '¿Necesitas ayuda? Abre Soporte desde Ajustes.',
     ],
   },
@@ -1372,7 +1372,7 @@ const AR: MobileStrings = {
           },
           {
             title: 'تحكم كامل في الفيديو',
-            desc: 'السرعة والتقديم والتأخير 10 ثوانٍ والتنقل بين الدروس مباشرة أسفل الفيديو.',
+            desc: 'السرعة، إرجاع 10 ثوانٍ، كتم الصوت والتنقل بين الدروس مباشرة أسفل الفيديو.',
           },
           {
             title: 'ملاحظات مرتبطة بالوقت',
@@ -1418,7 +1418,7 @@ const AR: MobileStrings = {
     readyNotes: [
       'يبقى حسابك متصلاً تلقائياً بعد إغلاق التطبيق.',
       'جميع الفيديوهات تعمل بالبث الرسمي المضمن (تحميل الفيديو معطل).',
-      'يمكنك إعادة عرض هذا الدليل في أي وقت من الإعدادات ← الدليل الترحيبي.',
+      'أكمل مشاهدة كل درس لتوثيق تقدمك وفتح الدرس التالي.',
       'تحتاج مساعدة؟ افتح الدعم الفني مباشرة من الإعدادات.',
     ],
   },

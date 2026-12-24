@@ -33,7 +33,6 @@ interface SettingsScreenProps {
   onOpenProfile?: () => void;
   onOpenMyLearning?: () => void;
   onOpenCommunity?: () => void;
-  onOpenWelcome?: () => void;
 }
 
 export function SettingsScreen({
@@ -41,7 +40,6 @@ export function SettingsScreen({
   onOpenProfile,
   onOpenMyLearning,
   onOpenCommunity,
-  onOpenWelcome,
 }: SettingsScreenProps) {
   const { showToast, showConfirm } = useMobileNotify();
   const {
@@ -123,11 +121,11 @@ export function SettingsScreen({
       await saveProfilePatch({ desktopNotifications: value });
       showToast({
         tone: value ? 'success' : 'info',
-        title: ms.settings.learningReminders,
+        title: value ? ms.settings.dailyReminderTitle : ms.settings.learningReminders,
         message: value
           ? `${reminderTime} · ${ms.settings.dailyGoal(dailyGoalMinutes)}`
           : ms.settings.prefSavedMsg,
-        durationMs: 2600,
+        durationMs: 3200,
       });
     } catch {
       showToast({
@@ -146,16 +144,7 @@ export function SettingsScreen({
       tone: 'success',
       title: ms.settings.reminderTime,
       message: `${time} · ${ms.settings.dailyGoal(dailyGoalMinutes)}`,
-      durationMs: 2200,
-    });
-  };
-
-  const handleTestReminder = () => {
-    showToast({
-      tone: 'info',
-      title: ms.settings.testReminderTitle,
-      message: ms.settings.testReminderMsg(dailyGoalMinutes),
-      durationMs: 5000,
+      durationMs: 2400,
     });
   };
 
@@ -371,7 +360,7 @@ export function SettingsScreen({
           </View>
         </View>
 
-        {/* Working Study Preferences with Reminder Time & Test Notification */}
+        {/* Working Study Preferences with automatic daily reminders */}
         {user && (
           <View
             style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]}
@@ -475,23 +464,6 @@ export function SettingsScreen({
                     );
                   })}
                 </View>
-
-                <Pressable
-                  onPress={handleTestReminder}
-                  style={[
-                    styles.testNotifBtn,
-                    {
-                      backgroundColor: palette.accentSoft,
-                      borderColor: palette.accent,
-                      flexDirection: rowDir,
-                    },
-                  ]}
-                >
-                  <Ionicons name="notifications-outline" size={16} color={palette.accent} />
-                  <Text style={[styles.testNotifText, { color: palette.accent }]}>
-                    {ms.settings.testReminder}
-                  </Text>
-                </Pressable>
               </>
             )}
           </View>
@@ -507,41 +479,14 @@ export function SettingsScreen({
             {ms.settings.importantPages}
           </Text>
 
-          {onOpenWelcome && (
-            <Pressable
-              onPress={onOpenWelcome}
-              style={[styles.navRow, { flexDirection: rowDir }]}
-            >
-              <View style={[styles.rowIconBox, { backgroundColor: palette.accentSoft }]}>
-                <Ionicons name="book-outline" size={18} color={palette.accent} />
-              </View>
-              <View style={styles.rowTextWrap}>
-                <Text
-                  style={[styles.rowTitle, { color: palette.textPrimary }, getMobileTextStyle(isRtl)]}
-                >
-                  {ms.settings.welcomeGuideTitle}
-                </Text>
-                <Text
-                  style={[styles.rowMeta, { color: palette.textMuted }, getMobileTextStyle(isRtl)]}
-                >
-                  {ms.settings.welcomeGuideSub}
-                </Text>
-              </View>
-              <Ionicons
-                name={isRtl ? 'chevron-back' : 'chevron-forward'}
-                size={18}
-                color={palette.textMuted}
-              />
-            </Pressable>
-          )}
-
-          {importantLinks.map((link) => (
+          {importantLinks.map((link, idx) => (
             <Pressable
               key={link.label}
               onPress={() => void openSafeExternalUrl(link.url)}
               style={[
                 styles.navRow,
-                { borderTopWidth: 1, borderTopColor: palette.border, flexDirection: rowDir },
+                idx > 0 && { borderTopWidth: 1, borderTopColor: palette.border },
+                { flexDirection: rowDir },
               ]}
             >
               <View style={[styles.rowIconBox, { backgroundColor: palette.surfaceElevated }]}>
@@ -680,16 +625,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   goalText: { fontSize: 12.5, fontWeight: '700' },
-  testNotifBtn: {
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingVertical: 11,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 7,
-    marginTop: 2,
-  },
-  testNotifText: { fontSize: 13, fontWeight: '700' },
   rowBetween: { alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   label: { fontSize: 13.5 },
   labelStrong: { fontSize: 14, fontWeight: '700' },
