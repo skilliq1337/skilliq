@@ -240,8 +240,12 @@ async function probeFirestoreHealth(forceRefresh = false): Promise<FirestoreHeal
     await Promise.race([
       probePromise,
       new Promise<never>((_, reject) => {
-        timeoutId = setTimeout(() => reject(new Error('FIRESTORE_HEALTH_TIMEOUT')), 4000);
-        timeoutId.unref?.();
+        const timer = setTimeout(
+          () => reject(new Error('FIRESTORE_HEALTH_TIMEOUT')),
+          4000
+        ) as unknown as NodeJS.Timeout;
+        timeoutId = timer;
+        timer.unref?.();
       }),
     ]);
     firestoreHealthCache = {
@@ -3766,7 +3770,7 @@ export async function startStandaloneServer(): Promise<{
     httpServer.close(() => {
       process.exit(0);
     });
-    setTimeout(() => process.exit(1), 8000).unref();
+    (setTimeout(() => process.exit(1), 8000) as unknown as NodeJS.Timeout).unref?.();
   };
   process.once('SIGTERM', () => shutdown('SIGTERM'));
   process.once('SIGINT', () => shutdown('SIGINT'));
@@ -3789,14 +3793,16 @@ export async function startStandaloneServer(): Promise<{
 
     // Automatic background YouTube catalog sync (playlists, lessons, views, likes, comments, creators)
     if (getYouTubeApiKey() && adminDb && process.env.DISABLE_AUTO_YT_SYNC !== 'true') {
-      startupSyncTimeout = setTimeout(() => {
+      const syncTimeout = setTimeout(() => {
         void runAutomaticYouTubeCatalogSync({ force: false });
-      }, 30_000);
-      startupSyncTimeout.unref();
-      periodicSyncInterval = setInterval(() => {
+      }, 30_000) as unknown as NodeJS.Timeout;
+      syncTimeout.unref?.();
+      startupSyncTimeout = syncTimeout;
+      const syncInterval = setInterval(() => {
         void runAutomaticYouTubeCatalogSync({ force: false });
-      }, AUTO_SYNC_INTERVAL_MS);
-      periodicSyncInterval.unref();
+      }, AUTO_SYNC_INTERVAL_MS) as unknown as NodeJS.Timeout;
+      syncInterval.unref?.();
+      periodicSyncInterval = syncInterval;
     }
   });
 
