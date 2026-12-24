@@ -36,4 +36,31 @@ if (!config.resolver.sourceExts.includes('cjs')) {
 }
 config.resolver.unstable_enablePackageExports = false;
 
+// Prevent Bun workspace hoisting (e.g. packages like @react-native-community/netinfo
+// that import `react` without declaring it as a peer dependency) from pulling the root
+// Web/Desktop React version into the mobile Hermes bundle.
+const originalResolveRequest = config.resolver.resolveRequest;
+const mobileOrigin = path.join(projectRoot, 'index.ts');
+const PINNED_TO_MOBILE_PACKAGES = ['react', 'react-native'];
+
+config.resolver.resolveRequest = (context, moduleName, platform) => {
+  const isPinned = PINNED_TO_MOBILE_PACKAGES.some(
+    (pkg) => moduleName === pkg || moduleName.startsWith(`${pkg}/`)
+  );
+  if (isPinned && context.originModulePath !== mobileOrigin) {
+    const mobileContext = {
+      ...context,
+      originModulePath: mobileOrigin,
+      nodeModulesPaths: [path.resolve(projectRoot, 'node_modules')],
+      disableHierarchicalLookup: true,
+    };
+    return originalResolveRequest
+      ? originalResolveRequest(mobileContext, moduleName, platform)
+      : context.resolveRequest(mobileContext, moduleName, platform);
+  }
+  return originalResolveRequest
+    ? originalResolveRequest(context, moduleName, platform)
+    : context.resolveRequest(context, moduleName, platform);
+};
+
 module.exports = config;

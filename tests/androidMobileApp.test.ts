@@ -812,4 +812,50 @@ describe('Android Mobile App Readiness & Release Isolation', () => {
     const appSource = fs.readFileSync(path.join(process.cwd(), 'apps/mobile/App.tsx'), 'utf8');
     expect(appSource).toContain('StartupErrorBoundary');
   });
+
+  it('pins mobile React to exact parity with react-native renderer and Expo SDK 53 in Metro', () => {
+    const mobilePkg = JSON.parse(
+      fs.readFileSync(path.join(process.cwd(), 'apps/mobile/package.json'), 'utf8')
+    );
+    const bundledNative = JSON.parse(
+      fs.readFileSync(
+        path.join(process.cwd(), 'apps/mobile/node_modules/expo/bundledNativeModules.json'),
+        'utf8'
+      )
+    );
+    const mobileReactVersion = mobilePkg.dependencies.react;
+    expect(mobileReactVersion).toBe(bundledNative.react);
+
+    const installedMobileReact = JSON.parse(
+      fs.readFileSync(
+        path.join(process.cwd(), 'apps/mobile/node_modules/react/package.json'),
+        'utf8'
+      )
+    );
+    expect(installedMobileReact.version).toBe(mobileReactVersion);
+
+    const rendererDir = path.join(
+      process.cwd(),
+      'apps/mobile/node_modules/react-native/Libraries/Renderer/implementations'
+    );
+    const rnRendererProd = fs.readFileSync(
+      path.join(rendererDir, 'ReactNativeRenderer-prod.js'),
+      'utf8'
+    );
+    const versionCheckMatch = rnRendererProd.match(
+      /if\s*\("(\d+\.\d+\.\d+)"\s*!==\s*isomorphicReactPackageVersion\)/
+    );
+    expect(versionCheckMatch?.[1]).toBe(mobileReactVersion);
+
+    const fabricProd = fs.readFileSync(path.join(rendererDir, 'ReactFabric-prod.js'), 'utf8');
+    expect(fabricProd).toContain(`"${mobileReactVersion}"`);
+
+    const metroConfig = fs.readFileSync(
+      path.join(process.cwd(), 'apps/mobile/metro.config.js'),
+      'utf8'
+    );
+    expect(metroConfig).toContain("const PINNED_TO_MOBILE_PACKAGES = ['react', 'react-native']");
+    expect(metroConfig).toContain('disableHierarchicalLookup: true');
+    expect(metroConfig).toContain('config.resolver.resolveRequest');
+  });
 });
