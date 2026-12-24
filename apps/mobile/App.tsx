@@ -3,9 +3,11 @@ import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { DarkTheme, DefaultTheme, NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { StatusBar } from 'expo-status-bar';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import React from 'react';
 import { ActivityIndicator, View } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { MobileNotificationHost, useMobileNotify } from './src/components/MobileNotificationHost.tsx';
 import { StartupErrorBoundary } from './src/components/StartupErrorBoundary.tsx';
 import { MobileAppProvider, useMobileApp } from './src/context/MobileAppContext.tsx';
 import { AuthScreen } from './src/screens/AuthScreen.tsx';
@@ -50,7 +52,7 @@ function MainTabs({
   onOpenCommunity: () => void;
   onOpenWelcome: () => void;
 }) {
-  const { palette } = useMobileApp();
+  const { palette, ms } = useMobileApp();
   const insets = useSafeAreaInsets();
   const bottomPad = Math.max(insets.bottom, 8);
 
@@ -84,7 +86,7 @@ function MainTabs({
         },
       })}
     >
-      <Tab.Screen name="Courses" options={{ title: 'Courses' }}>
+      <Tab.Screen name="Courses" options={{ title: ms.tabs.courses }}>
         {({ navigation }) => (
           <ExploreScreen
             mode="courses"
@@ -96,7 +98,7 @@ function MainTabs({
           />
         )}
       </Tab.Screen>
-      <Tab.Screen name="Projects" options={{ title: 'Projects' }}>
+      <Tab.Screen name="Projects" options={{ title: ms.tabs.projects }}>
         {({ navigation }) => (
           <ExploreScreen
             mode="projects"
@@ -108,7 +110,7 @@ function MainTabs({
           />
         )}
       </Tab.Screen>
-      <Tab.Screen name="MasterClass" options={{ title: 'MasterClass' }}>
+      <Tab.Screen name="MasterClass" options={{ title: ms.tabs.masterclass }}>
         {({ navigation }) => (
           <ExploreScreen
             mode="masterclasses"
@@ -120,7 +122,7 @@ function MainTabs({
           />
         )}
       </Tab.Screen>
-      <Tab.Screen name="Profile" options={{ title: 'Profile' }}>
+      <Tab.Screen name="Profile" options={{ title: ms.tabs.profile }}>
         {() => (
           <ProfileScreen
             onOpenAuth={onOpenAuth}
@@ -129,7 +131,7 @@ function MainTabs({
           />
         )}
       </Tab.Screen>
-      <Tab.Screen name="Settings" options={{ title: 'Settings' }}>
+      <Tab.Screen name="Settings" options={{ title: ms.tabs.settings }}>
         {({ navigation }) => (
           <SettingsScreen
             onOpenAuth={onOpenAuth}
@@ -272,6 +274,56 @@ function MobileNavigator() {
   );
 }
 
+const LAST_REMINDER_DATE_KEY = 'skilliq_mobile_last_reminder_date';
+
+function DailyStudyReminderCheck() {
+  const { user, profile, reminderTime, welcomeSeen, ms } = useMobileApp();
+  const { showToast } = useMobileNotify();
+  const checkedRef = React.useRef<string | null>(null);
+
+  React.useEffect(() => {
+    if (!user || !welcomeSeen) return;
+    if (!(profile?.desktopNotifications ?? true)) return;
+    const now = new Date();
+    const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const checkSignature = `${user.uid}:${todayKey}:${reminderTime}`;
+    if (checkedRef.current === checkSignature) return;
+
+    const nowHm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    if (nowHm < reminderTime) return;
+
+    let cancelled = false;
+    void AsyncStorage.getItem(LAST_REMINDER_DATE_KEY)
+      .then((lastDate) => {
+        if (cancelled || lastDate === todayKey) return;
+        checkedRef.current = checkSignature;
+        void AsyncStorage.setItem(LAST_REMINDER_DATE_KEY, todayKey).catch(() => {});
+        const dailyMins = profile?.studyPreferences?.dailyGoalMinutes ?? 30;
+        showToast({
+          tone: 'info',
+          title: ms.settings.dailyReminderTitle,
+          message: ms.settings.dailyReminderMsg(dailyMins),
+          durationMs: 6500,
+        });
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    user,
+    welcomeSeen,
+    profile?.desktopNotifications,
+    profile?.studyPreferences?.dailyGoalMinutes,
+    reminderTime,
+    ms.settings,
+    showToast,
+  ]);
+
+  return null;
+}
+
 function ReadyMarker({ children }: { children: React.ReactNode }) {
   React.useEffect(() => {
     setStartupPhase('ready');
@@ -285,9 +337,12 @@ export default function App() {
     <StartupErrorBoundary>
       <SafeAreaProvider>
         <MobileAppProvider>
-          <ReadyMarker>
-            <MobileNavigator />
-          </ReadyMarker>
+          <MobileNotificationHost>
+            <DailyStudyReminderCheck />
+            <ReadyMarker>
+              <MobileNavigator />
+            </ReadyMarker>
+          </MobileNotificationHost>
         </MobileAppProvider>
       </SafeAreaProvider>
     </StartupErrorBoundary>

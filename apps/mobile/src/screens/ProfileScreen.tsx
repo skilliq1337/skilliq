@@ -2,7 +2,6 @@ import { Ionicons } from '@expo/vector-icons';
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -19,6 +18,8 @@ import {
 } from '../../../../packages/shared-core/src/index.ts';
 import { getLearnerRankKey } from '../../../../src/shared/unlocks.ts';
 import { MobileHeader } from '../components/MobileHeader.tsx';
+import { useMobileNotify } from '../components/MobileNotificationHost.tsx';
+import { getMobileTextStyle } from '../config/mobileStrings.ts';
 import { useMobileApp } from '../context/MobileAppContext.tsx';
 
 export function ProfileScreen({
@@ -30,8 +31,9 @@ export function ProfileScreen({
   onOpenMyLearning?: () => void;
   onOpenCommunity?: () => void;
 }) {
-  const { palette, isRtl, t, user, profile, certificates, enrollments, saveProfilePatch } =
+  const { palette, isRtl, t, ms, user, profile, certificates, enrollments, saveProfilePatch } =
     useMobileApp();
+  const { showToast } = useMobileNotify();
 
   const [fullName, setFullName] = useState(profile?.fullName || '');
   const [bio, setBio] = useState(profile?.bio || '');
@@ -42,7 +44,6 @@ export function ProfileScreen({
   const [saving, setSaving] = useState(false);
 
   const rowDir = isRtl ? 'row-reverse' : 'row';
-  const textAlign = isRtl ? 'right' : 'left';
 
   useEffect(() => {
     setFullName(profile?.fullName || '');
@@ -55,15 +56,31 @@ export function ProfileScreen({
       <SafeAreaView style={[styles.root, { backgroundColor: palette.background }]} edges={['top']}>
         <View style={styles.authGate}>
           <Ionicons name="person-circle-outline" size={56} color={palette.accent} />
-          <Text style={[styles.authTitle, { color: palette.textPrimary }]}>{t.nav.profile}</Text>
-          <Text style={[styles.authSub, { color: palette.textSecondary }]}>
-            Sign in to view your XP, level, study streak, and public profile settings.
+          <Text
+            style={[
+              styles.authTitle,
+              { color: palette.textPrimary },
+              getMobileTextStyle(isRtl, { align: 'center' }),
+            ]}
+          >
+            {ms.tabs.profile}
+          </Text>
+          <Text
+            style={[
+              styles.authSub,
+              { color: palette.textSecondary },
+              getMobileTextStyle(isRtl, { align: 'center', lineHeight: 20 }),
+            ]}
+          >
+            {ms.profile.authSub}
           </Text>
           <Pressable
             onPress={onOpenAuth}
             style={[styles.primaryBtn, { backgroundColor: palette.accent }]}
           >
-            <Text style={[styles.primaryBtnText, { color: palette.accentText }]}>{t.nav.signIn}</Text>
+            <Text style={[styles.primaryBtnText, { color: palette.accentText }]}>
+              {ms.common.signIn}
+            </Text>
           </Pressable>
         </View>
       </SafeAreaView>
@@ -76,7 +93,11 @@ export function ProfileScreen({
   const handleSave = async () => {
     const cleanName = fullName.trim();
     if (!cleanName) {
-      Alert.alert('Invalid Name', 'Please enter a display name.');
+      showToast({
+        tone: 'warning',
+        title: ms.profile.invalidNameTitle,
+        message: ms.profile.invalidNameMsg,
+      });
       return;
     }
     setSaving(true);
@@ -86,9 +107,17 @@ export function ProfileScreen({
         bio: bio.trim().slice(0, 240),
         privacy,
       });
-      Alert.alert('Saved', 'Your profile and privacy settings have been updated.');
+      showToast({
+        tone: 'success',
+        title: ms.profile.savedTitle,
+        message: ms.profile.savedMsg,
+      });
     } catch (err) {
-      Alert.alert('Save Failed', err instanceof Error ? err.message : 'Unable to save profile.');
+      showToast({
+        tone: 'error',
+        title: ms.profile.saveFailedTitle,
+        message: err instanceof Error ? err.message : ms.profile.saveFailedTitle,
+      });
     } finally {
       setSaving(false);
     }
@@ -102,8 +131,14 @@ export function ProfileScreen({
         onOpenAuth={onOpenAuth}
       />
       <ScrollView contentContainerStyle={styles.content}>
-        <Text style={[styles.heading, { color: palette.textPrimary, textAlign }]}>
-          {t.nav.profile}
+        <Text
+          style={[
+            styles.heading,
+            { color: palette.textPrimary },
+            getMobileTextStyle(isRtl),
+          ]}
+        >
+          {ms.tabs.profile}
         </Text>
 
         <View
@@ -152,7 +187,7 @@ export function ProfileScreen({
                 {enrollments.length}
               </Text>
               <Text style={[styles.metricLabel, { color: palette.textMuted }]}>
-                {t.nav.courses}
+                {ms.tabs.courses}
               </Text>
             </View>
             <View style={styles.metric}>
@@ -169,8 +204,14 @@ export function ProfileScreen({
         <View
           style={[styles.sectionCard, { backgroundColor: palette.surface, borderColor: palette.border }]}
         >
-          <Text style={[styles.sectionTitle, { color: palette.textPrimary, textAlign }]}>
-            Edit Profile
+          <Text
+            style={[
+              styles.sectionTitle,
+              { color: palette.textPrimary },
+              getMobileTextStyle(isRtl),
+            ]}
+          >
+            {ms.profile.editProfile}
           </Text>
           <TextInput
             value={fullName}
@@ -183,14 +224,14 @@ export function ProfileScreen({
                 backgroundColor: palette.inputBg,
                 borderColor: palette.border,
                 color: palette.textPrimary,
-                textAlign,
               },
+              getMobileTextStyle(isRtl),
             ]}
           />
           <TextInput
             value={bio}
             onChangeText={setBio}
-            placeholder="Short learning bio..."
+            placeholder={ms.profile.bioPlaceholder}
             placeholderTextColor={palette.textMuted}
             multiline
             maxLength={240}
@@ -201,8 +242,8 @@ export function ProfileScreen({
                 backgroundColor: palette.inputBg,
                 borderColor: palette.border,
                 color: palette.textPrimary,
-                textAlign,
               },
+              getMobileTextStyle(isRtl),
             ]}
           />
         </View>
@@ -210,19 +251,33 @@ export function ProfileScreen({
         <View
           style={[styles.sectionCard, { backgroundColor: palette.surface, borderColor: palette.border }]}
         >
-          <Text style={[styles.sectionTitle, { color: palette.textPrimary, textAlign }]}>
-            Privacy
+          <Text
+            style={[
+              styles.sectionTitle,
+              { color: palette.textPrimary },
+              getMobileTextStyle(isRtl),
+            ]}
+          >
+            {ms.profile.privacy}
           </Text>
           {(
             [
-              { key: 'showLearningProgress', label: 'Show learning progress' },
-              { key: 'showCurrentlyLearning', label: 'Show active course' },
-              { key: 'showCertificates', label: 'Show earned certificates' },
-              { key: 'allowDirectMessages', label: 'Allow direct messages' },
+              { key: 'showLearningProgress', label: ms.profile.showProgress },
+              { key: 'showCurrentlyLearning', label: ms.profile.showActiveCourse },
+              { key: 'showCertificates', label: ms.profile.showCertificates },
+              { key: 'allowDirectMessages', label: ms.profile.allowDirectMessages },
             ] as const
           ).map((item) => (
             <View key={item.key} style={[styles.toggleRow, { flexDirection: rowDir }]}>
-              <Text style={[styles.toggleLabel, { color: palette.textPrimary }]}>{item.label}</Text>
+              <Text
+                style={[
+                  styles.toggleLabel,
+                  { color: palette.textPrimary },
+                  getMobileTextStyle(isRtl),
+                ]}
+              >
+                {item.label}
+              </Text>
               <Switch
                 value={privacy[item.key]}
                 onValueChange={(val) => setPrivacy((prev) => ({ ...prev, [item.key]: val }))}
@@ -240,7 +295,7 @@ export function ProfileScreen({
           {saving ? (
             <ActivityIndicator color="#FFFFFF" />
           ) : (
-            <Text style={styles.saveBtnText}>{t.common.save}</Text>
+            <Text style={styles.saveBtnText}>{ms.common.save}</Text>
           )}
         </Pressable>
       </ScrollView>
@@ -288,8 +343,8 @@ const styles = StyleSheet.create({
     fontSize: 15,
   },
   textArea: { minHeight: 74, textAlignVertical: 'top' },
-  toggleRow: { alignItems: 'center', justifyContent: 'space-between' },
-  toggleLabel: { fontSize: 14 },
+  toggleRow: { alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  toggleLabel: { flex: 1, fontSize: 14 },
   saveBtn: { borderRadius: 12, paddingVertical: 14, alignItems: 'center' },
   saveBtnText: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
   authGate: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 28, gap: 12 },

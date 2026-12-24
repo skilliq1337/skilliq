@@ -1,8 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -23,6 +22,8 @@ import {
   type VideoLesson,
   type WatchedInterval,
 } from '../../../../packages/shared-core/src/index.ts';
+import { useMobileNotify } from '../components/MobileNotificationHost.tsx';
+import { getMobileTextStyle } from '../config/mobileStrings.ts';
 import { useMobileApp } from '../context/MobileAppContext.tsx';
 import { completeLessonViaApi } from '../services/mobileApi.ts';
 import {
@@ -35,6 +36,7 @@ import { enqueueMobileOfflineProgress } from '../services/mobileStorage.ts';
 import { formatCompactMetric } from './ExploreScreen.tsx';
 
 const EMBED_APP_ORIGIN = 'https://www.skilliq1337.online';
+const SPEED_OPTIONS = [0.75, 1, 1.25, 1.5, 2] as const;
 
 function isAllowedYouTubeWebViewRequest(url: string, isTopFrame?: boolean): boolean {
   if (!url || url === 'about:blank' || url.startsWith('data:')) return true;
@@ -47,7 +49,11 @@ function isAllowedYouTubeWebViewRequest(url: string, isTopFrame?: boolean): bool
     // Always allow subresources (scripts, fonts, streams, player frames) inside the official embed
     if (isTopFrame === false) return true;
 
-    if (host === 'www.skilliq1337.online' || host === 'skilliq1337.online') {
+    if (
+      host === 'www.skilliq1337.online' ||
+      host === 'skilliq1337.online' ||
+      host === 'skilliq-1337.vercel.app'
+    ) {
       return true;
     }
     return (
@@ -63,10 +69,11 @@ function isAllowedYouTubeWebViewRequest(url: string, isTopFrame?: boolean): bool
 
 export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
   const insets = useSafeAreaInsets();
+  const { showToast, showConfirm } = useMobileNotify();
   const {
     palette,
     isRtl,
-    t,
+    ms,
     user,
     profile,
     creators,
@@ -97,6 +104,9 @@ export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
   const [panel, setPanel] = useState<'syllabus' | 'notes'>('syllabus');
   const [intervals, setIntervals] = useState<WatchedInterval[]>([]);
   const [currentTime, setCurrentTime] = useState(0);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [playbackRate, setPlaybackRate] = useState<number>(1);
+  const [showSpeedMenu, setShowSpeedMenu] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [notes, setNotes] = useState<LessonNote[]>([]);
   const [noteDraft, setNoteDraft] = useState('');
@@ -104,9 +114,10 @@ export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
   const [playerErrorCode, setPlayerErrorCode] = useState<number | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
   const lastSampleRef = useRef<number | null>(null);
+  const autoVerifiedRef = useRef<string | null>(null);
+  const webViewRef = useRef<WebView>(null);
 
   const rowDir = isRtl ? 'row-reverse' : 'row';
-  const textAlign = isRtl ? 'right' : 'left';
 
   const durationSeconds = Math.max(
     1,
@@ -119,6 +130,16 @@ export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
     () => (isCourse ? computeLessonStates(lessons, lessonProgress, strictSequential) : []),
     [isCourse, lessons, lessonProgress, strictSequential]
   );
+
+  const currentLessonIndex = useMemo(
+    () => lessonStates.findIndex((ls) => ls.lesson.id === activeLesson?.id),
+    [lessonStates, activeLesson?.id]
+  );
+  const prevLessonEntry = currentLessonIndex > 0 ? lessonStates[currentLessonIndex - 1] : undefined;
+  const nextLessonEntry =
+    currentLessonIndex >= 0 && currentLessonIndex < lessonStates.length - 1
+      ? lessonStates[currentLessonIndex + 1]
+      : undefined;
 
   const watchedPercent = useMemo(
     () => calculateWatchedPercentage(intervals, durationSeconds),
@@ -134,6 +155,10 @@ export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
     isCourse &&
     !alreadyCompleted &&
     canCompleteLesson(effectiveWatchedPercent, requiredWatchPercent);
+
+  const requiredSeconds = Math.ceil((durationSeconds * requiredWatchPercent) / 100);
+  const approxWatchedSeconds = Math.round((durationSeconds * effectiveWatchedPercent) / 100);
+  const remainingSeconds = Math.max(0, requiredSeconds - approxWatchedSeconds);
 
   const itemId = isCourse ? course?.id ?? '' : masterclass?.id ?? '';
   const channelId = isCourse ? course?.channelId ?? '' : masterclass?.channelId ?? '';
@@ -153,8 +178,11 @@ export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     setIntervals([]);
     setCurrentTime(0);
+    setIsPlaying(false);
+    setShowSpeedMenu(false);
     setPlayerErrorCode(null);
     lastSampleRef.current = null;
+    autoVerifiedRef.current = null;
   }, [activeLesson?.id, masterclass?.id]);
 
   useEffect(() => {
@@ -167,6 +195,69 @@ export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
       .catch(() => {});
   }, [user, course?.id]);
 
+  // Send official YouTube IFrame API command into WebView
+  const sendPlayerCommand = useCallback((func: string, args: unknown[] = []) => {
+    const payload = JSON.stringify({ event: 'command', func, args });
+    const js = `
+      (function() {
+        var iframe = document.getElementById('ytplayer');
+        if (iframe && iframe.contentWindow) {
+          iframe.contentWindow.postMessage(${JSON.stringify(payload)}, '*');
+        }
+      })();
+      true;
+    `;
+    webViewRef.current?.injectJavaScript(js);
+  }, []);
+
+  const handleTogglePlay = () => {
+    if (isPlaying) {
+      sendPlayerCommand('pauseVideo');
+      setIsPlaying(false);
+    } else {
+      sendPlayerCommand('playVideo');
+      setIsPlaying(true);
+    }
+  };
+
+  const handleSeekBy = (deltaSeconds: number) => {
+    const target = Math.max(0, Math.min(durationSeconds, currentTime + deltaSeconds));
+    sendPlayerCommand('seekTo', [target, true]);
+    setCurrentTime(target);
+  };
+
+  const handleSetSpeed = (rate: number) => {
+    setPlaybackRate(rate);
+    setShowSpeedMenu(false);
+    sendPlayerCommand('setPlaybackRate', [rate]);
+    showToast({
+      tone: 'info',
+      title: `${ms.player.speed}: ${rate}x`,
+      durationMs: 1800,
+    });
+  };
+
+  const handleGoToLesson = useCallback(
+    (entry: (typeof lessonStates)[number] | undefined, allowAfterComplete = false) => {
+      if (!entry || !activePlayback) return;
+      if (entry.state === 'unavailable') return;
+      const isLocked = entry.state === 'locked' && !allowAfterComplete;
+      if (isLocked) {
+        showToast({
+          tone: 'warning',
+          title: ms.player.lockedLessonTitle,
+          message: ms.player.lockedLessonMsg(requiredWatchPercent),
+        });
+        return;
+      }
+      setActivePlayback({
+        ...activePlayback,
+        lesson: entry.lesson,
+      });
+    },
+    [activePlayback, ms.player, requiredWatchPercent, setActivePlayback, showToast]
+  );
+
   // Official YouTube IFrame API wrapper with valid HTTPS app origin & referrer
   // (fixes Android WebView Error 152-4 "This video is unavailable").
   const embedHost = useNoCookieHost ? 'https://www.youtube-nocookie.com' : 'https://www.youtube.com';
@@ -174,7 +265,7 @@ export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
     if (!safeVideoId) return '';
     const encodedId = encodeURIComponent(safeVideoId);
     const encodedOrigin = encodeURIComponent(EMBED_APP_ORIGIN);
-    const embedSrc = `${embedHost}/embed/${encodedId}?enablejsapi=1&playsinline=1&rel=0&modestbranding=1&iv_load_policy=3&fs=1&origin=${encodedOrigin}&widget_referrer=${encodedOrigin}`;
+    const embedSrc = `${embedHost}/embed/${encodedId}?enablejsapi=1&controls=1&playsinline=1&rel=0&modestbranding=1&iv_load_policy=3&fs=1&origin=${encodedOrigin}&widget_referrer=${encodedOrigin}`;
     return `<!DOCTYPE html>
 <html>
 <head>
@@ -197,7 +288,6 @@ export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
   (function() {
     var iframe = document.getElementById('ytplayer');
     var ready = false;
-    var targetOrigin = '${embedHost}';
     function post(payload) {
       if (window.ReactNativeWebView) {
         window.ReactNativeWebView.postMessage(JSON.stringify(payload));
@@ -218,9 +308,19 @@ export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
           post({ type: 'error', code: data.info });
           return;
         }
+        if (data.event === 'onStateChange' && typeof data.info === 'number') {
+          post({ type: 'state', state: data.info });
+          return;
+        }
         if (data.event === 'infoDelivery' && data.info) {
+          if (typeof data.info.playerState === 'number') {
+            post({ type: 'state', state: data.info.playerState });
+          }
           if (typeof data.info.currentTime === 'number') {
             post({ type: 'time', currentTime: data.info.currentTime, state: data.info.playerState });
+          }
+          if (typeof data.info.playbackRate === 'number') {
+            post({ type: 'rate', rate: data.info.playbackRate });
           }
           if (typeof data.info.errorCode === 'number') {
             post({ type: 'error', code: data.info.errorCode });
@@ -231,15 +331,106 @@ export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
     setInterval(function() {
       if (ready && iframe.contentWindow) {
         try {
-          iframe.contentWindow.postMessage(JSON.stringify({ event: 'command', func: 'getCurrentTime', args: [] }), targetOrigin);
+          iframe.contentWindow.postMessage(JSON.stringify({ event: 'command', func: 'getCurrentTime', args: [] }), '*');
         } catch (e) {}
       }
-    }, 2000);
+    }, 1500);
   })();
 </script>
 </body>
 </html>`;
   }, [safeVideoId, embedHost]);
+
+  const handleCompleteLesson = useCallback(async () => {
+    if (!user || !course || !activeLesson || submitting) return;
+    setSubmitting(true);
+    try {
+      const token = await getIdToken();
+      if (!token) throw new Error('Sign in required to verify lesson completion.');
+      const alreadyIds = courseProgress[course.id]?.completedLessonIds ?? [];
+      const suppressProjectCert =
+        isProjectCourse(course) && settings?.enableProjectsCertificates === false;
+
+      const res = await completeLessonViaApi({
+        token,
+        itemType: suppressProjectCert ? 'masterclass' : 'course',
+        courseId: course.id,
+        courseTitle: course.title,
+        creatorName: course.channelName,
+        studentName: profile?.fullName || user.displayName || 'SKILLIQ Student',
+        certificateType: isProjectCourse(course) ? 'project' : 'course',
+        lessonId: activeLesson.id,
+        durationSeconds,
+        watchedIntervals: intervals,
+        requiredWatchPercent,
+        orderedLessons: lessons,
+        alreadyCompletedLessonIds: alreadyIds,
+        xpPerLesson: settings?.xpPerLesson,
+        xpPerCourse: settings?.xpPerCourse,
+      });
+
+      if (res.verified === false && res.validated === false) {
+        throw new Error('Lesson completion validation failed.');
+      }
+
+      const issuedCertId = res.certificate?.certificateId ?? res.certificateId ?? null;
+      await refreshLearningState();
+
+      if (res.courseCompleted) {
+        showConfirm({
+          tone: 'success',
+          title: ms.player.courseCompletedTitle,
+          message: ms.player.courseCompletedMsg(res.awardedXp, issuedCertId),
+          confirmLabel: ms.common.ok,
+          hideCancel: true,
+        });
+      } else {
+        showToast({
+          tone: 'success',
+          title: ms.player.lessonVerifiedTitle,
+          message: ms.player.lessonVerifiedMsg(res.awardedXp),
+          durationMs: 5500,
+          ...(nextLessonEntry
+            ? {
+                actionLabel: ms.player.nextLesson,
+                onAction: () => handleGoToLesson(nextLessonEntry, true),
+              }
+            : {}),
+        });
+      }
+    } catch (err) {
+      showToast({
+        tone: 'error',
+        title: ms.player.completionFailedTitle,
+        message: err instanceof Error ? err.message : 'Unable to verify completion right now.',
+        durationMs: 5500,
+      });
+    } finally {
+      setSubmitting(false);
+    }
+  }, [
+    activeLesson,
+    course,
+    courseProgress,
+    durationSeconds,
+    getIdToken,
+    handleGoToLesson,
+    intervals,
+    lessons,
+    ms.common.ok,
+    ms.player,
+    nextLessonEntry,
+    profile?.fullName,
+    refreshLearningState,
+    requiredWatchPercent,
+    settings?.enableProjectsCertificates,
+    settings?.xpPerCourse,
+    settings?.xpPerLesson,
+    showConfirm,
+    showToast,
+    submitting,
+    user,
+  ]);
 
   const handleWebViewMessage = (event: WebViewMessageEvent) => {
     try {
@@ -247,21 +438,51 @@ export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
         type?: string;
         currentTime?: number;
         state?: number;
+        rate?: number;
         code?: number;
       };
       if (payload.type === 'error' && typeof payload.code === 'number') {
         setPlayerErrorCode(payload.code);
         return;
       }
+      if (payload.type === 'rate' && typeof payload.rate === 'number') {
+        setPlaybackRate(payload.rate);
+        return;
+      }
+      if (payload.type === 'state' && typeof payload.state === 'number') {
+        setIsPlaying(payload.state === 1);
+        // Video ended (state === 0) — auto-verify if eligible!
+        if (
+          payload.state === 0 &&
+          isCourse &&
+          activeLesson &&
+          !alreadyCompleted &&
+          eligibleToComplete &&
+          autoVerifiedRef.current !== activeLesson.id
+        ) {
+          autoVerifiedRef.current = activeLesson.id;
+          showToast({
+            tone: 'info',
+            title: ms.player.autoAdvancing,
+            durationMs: 2500,
+          });
+          void handleCompleteLesson();
+        }
+        return;
+      }
       if (payload.type !== 'time' || typeof payload.currentTime !== 'number') return;
       if (playerErrorCode !== null) setPlayerErrorCode(null);
+      if (typeof payload.state === 'number') {
+        setIsPlaying(payload.state === 1);
+      }
 
       const tSec = Math.max(0, Math.min(durationSeconds, Math.floor(payload.currentTime)));
       setCurrentTime(tSec);
 
       const prev = lastSampleRef.current;
-      // Only count continuous playback segments (<= 6s delta) so seeking cannot inflate watch %
-      if (prev !== null && tSec > prev && tSec - prev <= 6) {
+      // Only count continuous playback segments (scaled for speed up to 2x) so seeking cannot inflate watch %
+      const maxContinuousDelta = Math.max(6, Math.ceil(playbackRate * 4));
+      if (prev !== null && tSec > prev && tSec - prev <= maxContinuousDelta) {
         setIntervals((curr) => [...curr, { start: prev, end: tSec }]);
       }
       lastSampleRef.current = tSec;
@@ -297,46 +518,6 @@ export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
     setReloadNonce((n) => n + 1);
   };
 
-  const handleCompleteLesson = async () => {
-    if (!user || !course || !activeLesson) return;
-    setSubmitting(true);
-    try {
-      const token = await getIdToken();
-      if (!token) throw new Error('Sign in required to verify lesson completion.');
-      const alreadyIds = courseProgress[course.id]?.completedLessonIds ?? [];
-      const res = await completeLessonViaApi({
-        token,
-        courseId: course.id,
-        courseTitle: course.title,
-        creatorName: course.channelName,
-        studentName: profile?.fullName || user.displayName || 'SKILLIQ Student',
-        certificateType: isProjectCourse(course) ? 'project' : 'course',
-        lessonId: activeLesson.id,
-        durationSeconds,
-        watchedIntervals: intervals,
-        requiredWatchPercent,
-        orderedLessons: lessons,
-        alreadyCompletedLessonIds: alreadyIds,
-        xpPerLesson: settings?.xpPerLesson,
-        xpPerCourse: settings?.xpPerCourse,
-      });
-      await refreshLearningState();
-      Alert.alert(
-        res.courseCompleted ? 'Course Completed!' : 'Lesson Verified',
-        res.courseCompleted
-          ? `Congratulations! +${res.awardedXp} XP earned. Certificate: ${res.certificateId ?? 'issued'}.`
-          : `Lesson completed! +${res.awardedXp} XP earned.`
-      );
-    } catch (err) {
-      Alert.alert(
-        'Completion Not Verified',
-        err instanceof Error ? err.message : 'Unable to verify completion right now.'
-      );
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
   const handleSaveNote = async () => {
     if (!user || !course || !activeLesson || !noteDraft.trim()) return;
     const now = new Date().toISOString();
@@ -356,41 +537,64 @@ export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
     await saveMobileLessonNote(note);
     setNotes((prev) => [...prev, note].sort((a, b) => a.timestampSeconds - b.timestampSeconds));
     setNoteDraft('');
+    showToast({
+      tone: 'success',
+      title: ms.common.saved,
+      message: formatDuration(currentTime),
+      durationMs: 1800,
+    });
   };
 
   const handleReportBrokenVideo = () => {
     if (!user || !safeVideoId) {
-      Alert.alert('Sign in required', 'Sign in to submit a video issue report.');
+      showToast({
+        tone: 'warning',
+        title: ms.player.signInRequiredTitle,
+        message: ms.player.signInRequiredReportMsg,
+      });
       return;
     }
-    Alert.alert('Report Video Issue', 'Report this video as unavailable or broken?', [
-      { text: t.common.cancel, style: 'cancel' },
-      {
-        text: 'Report',
-        style: 'destructive',
-        onPress: () => {
-          const now = new Date().toISOString();
-          void submitMobileVideoReport({
-            id: `rep_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-            reporterUid: user.uid,
-            reporterName: profile?.fullName || user.displayName || 'Student',
-            itemType: isCourse ? 'course' : 'masterclass',
-            courseId: course?.id,
-            courseTitle: course?.title || masterclass?.title || 'SKILLIQ Video',
-            lessonId: activeLesson?.id,
-            lessonTitle: activeLesson?.title || masterclass?.title || 'Video',
-            videoId: safeVideoId,
-            issueType: 'broken_video',
-            description: 'Reported from Android app video player.',
-            status: 'open',
-            createdAt: now,
-            updatedAt: now,
-          })
-            .then(() => Alert.alert('Reported', 'Thank you. Our team will review this video.'))
-            .catch(() => Alert.alert('Error', 'Could not submit report right now.'));
-        },
+    showConfirm({
+      tone: 'warning',
+      title: ms.player.reportTitle,
+      message: ms.player.reportMsg,
+      confirmLabel: ms.player.reportConfirm,
+      cancelLabel: ms.common.cancel,
+      destructive: true,
+      onConfirm: () => {
+        const now = new Date().toISOString();
+        void submitMobileVideoReport({
+          id: `rep_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          reporterUid: user.uid,
+          reporterName: profile?.fullName || user.displayName || 'Student',
+          itemType: isCourse ? 'course' : 'masterclass',
+          courseId: course?.id,
+          courseTitle: course?.title || masterclass?.title || 'SKILLIQ Video',
+          lessonId: activeLesson?.id,
+          lessonTitle: activeLesson?.title || masterclass?.title || 'Video',
+          videoId: safeVideoId,
+          issueType: 'broken_video',
+          description: 'Reported from Android app video player.',
+          status: 'open',
+          createdAt: now,
+          updatedAt: now,
+        })
+          .then(() =>
+            showToast({
+              tone: 'success',
+              title: ms.player.reportedTitle,
+              message: ms.player.reportedMsg,
+            })
+          )
+          .catch(() =>
+            showToast({
+              tone: 'error',
+              title: ms.player.reportTitle,
+              message: ms.player.reportErrorMsg,
+            })
+          );
       },
-    ]);
+    });
   };
 
   if (!activePlayback || !safeVideoId) {
@@ -398,15 +602,21 @@ export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
       <SafeAreaView style={[styles.root, { backgroundColor: palette.background }]}>
         <View style={styles.emptyWrap}>
           <Ionicons name="play-circle-outline" size={48} color={palette.textMuted} />
-          <Text style={[styles.emptyText, { color: palette.textSecondary }]}>
-            Select a course, project, or masterclass to start watching.
+          <Text
+            style={[
+              styles.emptyText,
+              { color: palette.textSecondary },
+              getMobileTextStyle(isRtl, { align: 'center', lineHeight: 20 }),
+            ]}
+          >
+            {ms.player.emptyMessage}
           </Text>
           <Pressable
             onPress={onClose}
             style={[styles.primaryBtn, { backgroundColor: palette.accent }]}
           >
             <Text style={[styles.primaryBtnText, { color: palette.accentText }]}>
-              {t.common.back}
+              {ms.common.back}
             </Text>
           </Pressable>
         </View>
@@ -433,7 +643,10 @@ export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
             color={palette.textPrimary}
           />
         </Pressable>
-        <Text style={[styles.topTitle, { color: palette.textPrimary }]} numberOfLines={1}>
+        <Text
+          style={[styles.topTitle, { color: palette.textPrimary }, getMobileTextStyle(isRtl)]}
+          numberOfLines={1}
+        >
           {subtitle}
         </Text>
         <View style={[styles.topActions, { flexDirection: rowDir }]}>
@@ -458,6 +671,7 @@ export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
       {/* Official Embedded Player with Valid HTTPS Origin & Referer */}
       <View style={styles.playerBox}>
         <WebView
+          ref={webViewRef}
           key={`${safeVideoId}_${embedHost}_${reloadNonce}`}
           originWhitelist={['https://*', 'about:blank']}
           source={{
@@ -489,29 +703,145 @@ export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
         {playerErrorCode !== null && (
           <View style={styles.errorOverlay}>
             <Ionicons name="alert-circle-outline" size={32} color="#F59E0B" />
-            <Text style={styles.errorTitle}>Playback interrupted (code {playerErrorCode})</Text>
-            <Text style={styles.errorSub}>
-              Tap retry to reload the embedded player or switch to the alternate embed host.
+            <Text style={styles.errorTitle}>
+              {ms.player.playbackInterrupted(playerErrorCode)}
             </Text>
+            <Text style={styles.errorSub}>{ms.player.playbackInterruptedSub}</Text>
             <View style={styles.errorBtns}>
               <Pressable
                 onPress={() => handleRetryPlayer(false)}
                 style={[styles.errorBtn, { backgroundColor: palette.accent }]}
               >
                 <Ionicons name="refresh" size={16} color="#FFFFFF" />
-                <Text style={styles.errorBtnText}>Retry</Text>
+                <Text style={styles.errorBtnText}>{ms.common.retry}</Text>
               </Pressable>
               <Pressable
                 onPress={() => handleRetryPlayer(true)}
                 style={[styles.errorBtn, { backgroundColor: '#1E293B' }]}
               >
                 <Ionicons name="swap-horizontal" size={16} color="#FFFFFF" />
-                <Text style={styles.errorBtnText}>Alternate Player</Text>
+                <Text style={styles.errorBtnText}>{ms.player.alternatePlayer}</Text>
               </Pressable>
             </View>
           </View>
         )}
       </View>
+
+      {/* Native Mobile Playback Control Bar (Speed · Seek · Play/Pause · Prev/Next Lesson) */}
+      <View
+        style={[
+          styles.controlsBar,
+          { backgroundColor: palette.surface, borderBottomColor: palette.border, flexDirection: rowDir },
+        ]}
+      >
+        <Pressable
+          disabled={!prevLessonEntry}
+          onPress={() => handleGoToLesson(prevLessonEntry)}
+          style={[styles.ctrlIconBtn, { opacity: prevLessonEntry ? 1 : 0.3 }]}
+          accessibilityLabel={ms.player.prevLesson}
+        >
+          <Ionicons
+            name={isRtl ? 'play-skip-forward' : 'play-skip-back'}
+            size={18}
+            color={palette.textPrimary}
+          />
+        </Pressable>
+
+        <Pressable
+          onPress={() => handleSeekBy(-10)}
+          style={[styles.ctrlChip, { backgroundColor: palette.surfaceElevated, borderColor: palette.border }]}
+        >
+          <Text style={[styles.ctrlChipText, { color: palette.textPrimary }]}>
+            {ms.player.rewind10}
+          </Text>
+        </Pressable>
+
+        <Pressable
+          onPress={handleTogglePlay}
+          style={[styles.playPauseBtn, { backgroundColor: palette.accent }]}
+          accessibilityLabel={isPlaying ? ms.player.pause : ms.player.play}
+        >
+          <Ionicons name={isPlaying ? 'pause' : 'play'} size={18} color="#FFFFFF" />
+        </Pressable>
+
+        <Pressable
+          onPress={() => handleSeekBy(10)}
+          style={[styles.ctrlChip, { backgroundColor: palette.surfaceElevated, borderColor: palette.border }]}
+        >
+          <Text style={[styles.ctrlChipText, { color: palette.textPrimary }]}>
+            {ms.player.forward10}
+          </Text>
+        </Pressable>
+
+        <Pressable
+          onPress={() => setShowSpeedMenu((s) => !s)}
+          style={[
+            styles.speedBtn,
+            {
+              backgroundColor: showSpeedMenu ? palette.accentSoft : palette.surfaceElevated,
+              borderColor: showSpeedMenu ? palette.accent : palette.border,
+            },
+          ]}
+        >
+          <Text
+            style={[
+              styles.speedBtnText,
+              { color: showSpeedMenu ? palette.accent : palette.textPrimary },
+            ]}
+          >
+            {playbackRate}x
+          </Text>
+        </Pressable>
+
+        <Pressable
+          disabled={!nextLessonEntry}
+          onPress={() => handleGoToLesson(nextLessonEntry, alreadyCompleted)}
+          style={[styles.ctrlIconBtn, { opacity: nextLessonEntry ? 1 : 0.3 }]}
+          accessibilityLabel={ms.player.nextLesson}
+        >
+          <Ionicons
+            name={isRtl ? 'play-skip-back' : 'play-skip-forward'}
+            size={18}
+            color={palette.textPrimary}
+          />
+        </Pressable>
+      </View>
+
+      {/* Expandable Speed Picker */}
+      {showSpeedMenu && (
+        <View
+          style={[
+            styles.speedMenu,
+            { backgroundColor: palette.surfaceElevated, borderBottomColor: palette.border, flexDirection: rowDir },
+          ]}
+        >
+          {SPEED_OPTIONS.map((rate) => {
+            const active = Math.abs(playbackRate - rate) < 0.01;
+            return (
+              <Pressable
+                key={rate}
+                onPress={() => handleSetSpeed(rate)}
+                style={[
+                  styles.speedOption,
+                  {
+                    backgroundColor: active ? palette.accent : palette.surface,
+                    borderColor: active ? palette.accent : palette.border,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.speedOptionText,
+                    { color: active ? '#FFFFFF' : palette.textPrimary },
+                  ]}
+                >
+                  {rate}x
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      )}
 
       <ScrollView
         contentContainerStyle={[
@@ -519,7 +849,15 @@ export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
           { paddingBottom: Math.max(insets.bottom, 24) + 20 },
         ]}
       >
-        <Text style={[styles.videoTitle, { color: palette.textPrimary, textAlign }]}>{title}</Text>
+        <Text
+          style={[
+            styles.videoTitle,
+            { color: palette.textPrimary },
+            getMobileTextStyle(isRtl, { lineHeight: 24 }),
+          ]}
+        >
+          {title}
+        </Text>
 
         {/* Engagement stats bar matching Web & Desktop */}
         <View
@@ -558,8 +896,8 @@ export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
 
         <View style={[styles.policyRow, { flexDirection: rowDir }]}>
           <Ionicons name="shield-checkmark-outline" size={14} color={palette.success} />
-          <Text style={[styles.policyText, { color: palette.textMuted }]}>
-            Official streaming embed · Offline video download disabled
+          <Text style={[styles.policyText, { color: palette.textMuted }, getMobileTextStyle(isRtl)]}>
+            {ms.player.policyNote}
           </Text>
           <Pressable
             onPress={() => handleRetryPlayer(true)}
@@ -579,7 +917,7 @@ export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
           >
             <View style={[styles.progressHeader, { flexDirection: rowDir }]}>
               <Text style={[styles.progressLabel, { color: palette.textSecondary }]}>
-                Watch progress ({requiredWatchPercent}% required)
+                {ms.player.watchProgress(requiredWatchPercent)}
               </Text>
               <Text style={[styles.progressPct, { color: palette.textPrimary }]}>
                 {effectiveWatchedPercent}%
@@ -597,43 +935,69 @@ export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
                 ]}
               />
             </View>
-            <Pressable
-              onPress={() => void handleCompleteLesson()}
-              disabled={submitting || alreadyCompleted || !eligibleToComplete}
-              style={[
-                styles.completeBtn,
-                {
-                  backgroundColor: alreadyCompleted
-                    ? palette.successSoft
-                    : eligibleToComplete
-                      ? palette.success
-                      : palette.surfaceElevated,
-                },
-              ]}
-            >
-              {submitting ? (
-                <ActivityIndicator color="#FFFFFF" />
-              ) : (
-                <Text
-                  style={[
-                    styles.completeBtnText,
-                    {
-                      color: alreadyCompleted
+            {!alreadyCompleted && remainingSeconds > 0 && (
+              <Text
+                style={[styles.remainingText, { color: palette.textMuted }, getMobileTextStyle(isRtl)]}
+              >
+                {ms.player.timeLeft(formatDuration(remainingSeconds))} · {formatDuration(currentTime)}{' '}
+                / {formatDuration(durationSeconds)}
+              </Text>
+            )}
+
+            <View style={[styles.actionBtnRow, { flexDirection: rowDir }]}>
+              <Pressable
+                onPress={() => void handleCompleteLesson()}
+                disabled={submitting || alreadyCompleted || !eligibleToComplete}
+                style={[
+                  styles.completeBtn,
+                  {
+                    flex: 1,
+                    backgroundColor: alreadyCompleted
+                      ? palette.successSoft
+                      : eligibleToComplete
                         ? palette.success
-                        : eligibleToComplete
-                          ? '#FFFFFF'
-                          : palette.textMuted,
-                    },
-                  ]}
+                        : palette.surfaceElevated,
+                  },
+                ]}
+              >
+                {submitting ? (
+                  <ActivityIndicator color="#FFFFFF" />
+                ) : (
+                  <Text
+                    style={[
+                      styles.completeBtnText,
+                      {
+                        color: alreadyCompleted
+                          ? palette.success
+                          : eligibleToComplete
+                            ? '#FFFFFF'
+                            : palette.textMuted,
+                      },
+                    ]}
+                  >
+                    {alreadyCompleted
+                      ? ms.player.completedVerified
+                      : eligibleToComplete
+                        ? ms.player.verifyComplete
+                        : ms.player.watchToComplete(requiredWatchPercent)}
+                  </Text>
+                )}
+              </Pressable>
+
+              {alreadyCompleted && nextLessonEntry && (
+                <Pressable
+                  onPress={() => handleGoToLesson(nextLessonEntry, true)}
+                  style={[styles.nextLessonBtn, { backgroundColor: palette.accent, flexDirection: rowDir }]}
                 >
-                  {alreadyCompleted
-                    ? 'Completed & Verified'
-                    : eligibleToComplete
-                      ? 'Verify & Complete Lesson'
-                      : `Watch ${requiredWatchPercent}% to Complete`}
-                </Text>
+                  <Text style={styles.nextLessonBtnText}>{ms.player.nextLesson}</Text>
+                  <Ionicons
+                    name={isRtl ? 'arrow-back' : 'arrow-forward'}
+                    size={16}
+                    color="#FFFFFF"
+                  />
+                </Pressable>
               )}
-            </Pressable>
+            </View>
           </View>
         )}
 
@@ -655,7 +1019,7 @@ export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
                     { color: panel === 'syllabus' ? palette.accent : palette.textSecondary },
                   ]}
                 >
-                  Syllabus ({lessons.length})
+                  {ms.player.syllabus(lessons.length)}
                 </Text>
               </Pressable>
               <Pressable
@@ -673,32 +1037,28 @@ export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
                     { color: panel === 'notes' ? palette.accent : palette.textSecondary },
                   ]}
                 >
-                  Notes ({notes.length})
+                  {ms.player.notes(notes.length)}
                 </Text>
               </Pressable>
             </View>
 
             {panel === 'syllabus' ? (
               <View style={styles.listGap}>
-                {lessonStates.map(({ lesson, state }, idx) => {
+                {lessonStates.map((entry, idx) => {
+                  const { lesson, state } = entry;
                   const isCurrent = lesson.id === activeLesson?.id;
                   const locked = state === 'locked';
                   return (
                     <Pressable
                       key={lesson.id}
-                      disabled={locked || state === 'unavailable'}
-                      onPress={() =>
-                        setActivePlayback({
-                          ...activePlayback,
-                          lesson,
-                        })
-                      }
+                      disabled={state === 'unavailable'}
+                      onPress={() => handleGoToLesson(entry)}
                       style={[
                         styles.lessonRow,
                         {
                           backgroundColor: isCurrent ? palette.accentSoft : palette.surface,
                           borderColor: isCurrent ? palette.accent : palette.border,
-                          opacity: locked || state === 'unavailable' ? 0.55 : 1,
+                          opacity: locked || state === 'unavailable' ? 0.58 : 1,
                           flexDirection: rowDir,
                         },
                       ]}
@@ -724,12 +1084,22 @@ export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
                       />
                       <View style={styles.lessonMeta}>
                         <Text
-                          style={[styles.lessonTitle, { color: palette.textPrimary, textAlign }]}
+                          style={[
+                            styles.lessonTitle,
+                            { color: palette.textPrimary },
+                            getMobileTextStyle(isRtl, { lineHeight: 20 }),
+                          ]}
                           numberOfLines={2}
                         >
                           {idx + 1}. {lesson.title}
                         </Text>
-                        <Text style={[styles.lessonDur, { color: palette.textMuted, textAlign }]}>
+                        <Text
+                          style={[
+                            styles.lessonDur,
+                            { color: palette.textMuted },
+                            getMobileTextStyle(isRtl),
+                          ]}
+                        >
                           {formatDuration(lesson.durationSeconds)}
                         </Text>
                       </View>
@@ -744,7 +1114,7 @@ export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
                     <TextInput
                       value={noteDraft}
                       onChangeText={setNoteDraft}
-                      placeholder={`Note at ${formatDuration(currentTime)}...`}
+                      placeholder={ms.player.notePlaceholder(formatDuration(currentTime))}
                       placeholderTextColor={palette.textMuted}
                       style={[
                         styles.noteInput,
@@ -752,8 +1122,8 @@ export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
                           backgroundColor: palette.inputBg,
                           borderColor: palette.border,
                           color: palette.textPrimary,
-                          textAlign,
                         },
+                        getMobileTextStyle(isRtl),
                       ]}
                     />
                     <Pressable
@@ -764,8 +1134,14 @@ export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
                     </Pressable>
                   </View>
                 ) : (
-                  <Text style={[styles.emptyText, { color: palette.textSecondary }]}>
-                    Sign in to save personal lesson notes.
+                  <Text
+                    style={[
+                      styles.emptyText,
+                      { color: palette.textSecondary },
+                      getMobileTextStyle(isRtl, { align: 'center' }),
+                    ]}
+                  >
+                    {ms.player.signInForNotes}
                   </Text>
                 )}
                 {notes.map((n) => (
@@ -776,10 +1152,16 @@ export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
                       { backgroundColor: palette.surface, borderColor: palette.border },
                     ]}
                   >
-                    <Text style={[styles.noteStamp, { color: palette.accent }]}>
+                    <Text style={[styles.noteStamp, { color: palette.accent }, getMobileTextStyle(isRtl)]}>
                       {formatDuration(n.timestampSeconds)} · {n.lessonTitle || ''}
                     </Text>
-                    <Text style={[styles.noteText, { color: palette.textPrimary, textAlign }]}>
+                    <Text
+                      style={[
+                        styles.noteText,
+                        { color: palette.textPrimary },
+                        getMobileTextStyle(isRtl, { lineHeight: 20 }),
+                      ]}
+                    >
                       {n.content}
                     </Text>
                   </View>
@@ -794,8 +1176,14 @@ export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
               { backgroundColor: palette.surface, borderColor: palette.border },
             ]}
           >
-            <Text style={[styles.noteText, { color: palette.textSecondary, textAlign }]}>
-              {masterclass?.description || 'Standalone MasterClass session (no certificate issued).'}
+            <Text
+              style={[
+                styles.noteText,
+                { color: palette.textSecondary },
+                getMobileTextStyle(isRtl, { lineHeight: 21 }),
+              ]}
+            >
+              {masterclass?.description || ms.player.masterclassDefaultDesc}
             </Text>
           </View>
         )}
@@ -823,6 +1211,59 @@ const styles = StyleSheet.create({
     position: 'relative',
   },
   webview: { flex: 1, backgroundColor: '#000' },
+  controlsBar: {
+    borderBottomWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  ctrlIconBtn: {
+    width: 36,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 10,
+  },
+  ctrlChip: {
+    borderWidth: 1,
+    borderRadius: 9,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+  },
+  ctrlChipText: { fontSize: 12, fontWeight: '700' },
+  playPauseBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  speedBtn: {
+    borderWidth: 1,
+    borderRadius: 9,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    minWidth: 48,
+    alignItems: 'center',
+  },
+  speedBtnText: { fontSize: 12, fontWeight: '800' },
+  speedMenu: {
+    borderBottomWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    gap: 8,
+    justifyContent: 'center',
+  },
+  speedOption: {
+    flex: 1,
+    borderWidth: 1,
+    borderRadius: 8,
+    paddingVertical: 7,
+    alignItems: 'center',
+  },
+  speedOptionText: { fontSize: 12, fontWeight: '700' },
   errorOverlay: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: 'rgba(6,9,19,0.92)',
@@ -859,14 +1300,24 @@ const styles = StyleSheet.create({
   policyRow: { alignItems: 'center', gap: 6 },
   policyText: { flex: 1, fontSize: 12 },
   reloadMiniBtn: { padding: 4 },
-  progressCard: { borderWidth: 1, borderRadius: 14, padding: 14, gap: 10 },
+  progressCard: { borderWidth: 1, borderRadius: 14, padding: 14, gap: 9 },
   progressHeader: { justifyContent: 'space-between', alignItems: 'center' },
   progressLabel: { fontSize: 13, fontWeight: '600' },
   progressPct: { fontSize: 13, fontWeight: '800' },
+  remainingText: { fontSize: 11.5, fontWeight: '600' },
   track: { height: 7, borderRadius: 99, overflow: 'hidden' },
   fill: { height: '100%', borderRadius: 99 },
-  completeBtn: { borderRadius: 10, paddingVertical: 11, alignItems: 'center' },
+  actionBtnRow: { gap: 8, alignItems: 'center' },
+  completeBtn: { borderRadius: 10, paddingVertical: 11, alignItems: 'center', paddingHorizontal: 10 },
   completeBtnText: { fontSize: 13, fontWeight: '700' },
+  nextLessonBtn: {
+    borderRadius: 10,
+    paddingVertical: 11,
+    paddingHorizontal: 14,
+    alignItems: 'center',
+    gap: 5,
+  },
+  nextLessonBtnText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
   panelTabs: { marginTop: 4 },
   panelTab: { flex: 1, paddingVertical: 10, alignItems: 'center', borderBottomWidth: 2 },
   panelTabText: { fontSize: 13, fontWeight: '700' },

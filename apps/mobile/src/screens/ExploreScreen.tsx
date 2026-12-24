@@ -15,14 +15,20 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   formatDuration,
   isProjectCourse,
+  type Category,
   type Course,
   type Masterclass,
 } from '../../../../packages/shared-core/src/index.ts';
 import { MobileHeader } from '../components/MobileHeader.tsx';
+import { getMobileTextStyle } from '../config/mobileStrings.ts';
 import { useMobileApp } from '../context/MobileAppContext.tsx';
 import { fetchMobileCourseLessons } from '../services/mobileFirestore.ts';
 
 export type CatalogMode = 'courses' | 'projects' | 'masterclasses';
+export type DifficultyFilter = 'all' | 'beginner' | 'intermediate' | 'advanced';
+export type LanguageFilter = 'all' | 'en' | 'fr' | 'es' | 'ar';
+export type SortOption = 'recent' | 'views' | 'likes' | 'duration';
+
 export const CATALOG_PAGE_SIZE = 10;
 
 export function formatCompactMetric(value: number | null | undefined): string {
@@ -37,6 +43,30 @@ export function formatCompactMetric(value: number | null | undefined): string {
     if (value >= 1_000) return `${(value / 1_000).toFixed(1)}K`;
     return String(Math.round(value));
   }
+}
+
+export function collectCategoryDescendantIds(categories: Category[], rootId: string): Set<string> {
+  const ids = new Set<string>([rootId]);
+  const childrenMap = new Map<string, string[]>();
+  for (const cat of categories) {
+    if (cat.parentId && cat.parentId !== cat.id) {
+      const list = childrenMap.get(cat.parentId) ?? [];
+      list.push(cat.id);
+      childrenMap.set(cat.parentId, list);
+    }
+  }
+  const queue = [rootId];
+  while (queue.length > 0) {
+    const curr = queue.shift()!;
+    const kids = childrenMap.get(curr) ?? [];
+    for (const k of kids) {
+      if (!ids.has(k)) {
+        ids.add(k);
+        queue.push(k);
+      }
+    }
+  }
+  return ids;
 }
 
 interface ExploreScreenProps {
@@ -59,7 +89,7 @@ export function ExploreScreen({
   const {
     palette,
     isRtl,
-    t,
+    ms,
     categories,
     creators,
     courses,
@@ -75,37 +105,89 @@ export function ExploreScreen({
   } = useMobileApp();
 
   const [search, setSearch] = useState('');
-  const [selectedCategoryId, setSelectedCategoryId] = useState<string>('all');
+  const [selectedParentCategoryId, setSelectedParentCategoryId] = useState<string>('all');
+  const [selectedSubCategoryId, setSelectedSubCategoryId] = useState<string>('all');
+  const [selectedDifficulty, setSelectedDifficulty] = useState<DifficultyFilter>('all');
+  const [selectedLanguage, setSelectedLanguage] = useState<LanguageFilter>('all');
+  const [sortBy, setSortBy] = useState<SortOption>('recent');
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [page, setPage] = useState(1);
   const [openingId, setOpeningId] = useState<string | null>(null);
   const listRef = useRef<FlatList<Course | Masterclass>>(null);
 
-  const textAlign = isRtl ? 'right' : 'left';
   const rowDir = isRtl ? 'row-reverse' : 'row';
+
+  const { parentCategories, subCategoriesByParent } = useMemo(() => {
+    const byId = new Map<string, Category>();
+    categories.forEach((c) => byId.set(c.id, c));
+    const parents: Category[] = [];
+    const children = new Map<string, Category[]>();
+    for (const c of categories) {
+      if (!c.parentId || c.parentId === c.id || !byId.has(c.parentId)) {
+        parents.push(c);
+      } else {
+        const list = children.get(c.parentId) ?? [];
+        list.push(c);
+        children.set(c.parentId, list);
+      }
+    }
+    return { parentCategories: parents, subCategoriesByParent: children };
+  }, [categories]);
+
+  const activeSubCategories = useMemo(() => {
+    if (selectedParentCategoryId === 'all') return [];
+    return subCategoriesByParent.get(selectedParentCategoryId) ?? [];
+  }, [selectedParentCategoryId, subCategoriesByParent]);
+
+  const activeFilterCount =
+    (selectedDifficulty !== 'all' ? 1 : 0) +
+    (selectedLanguage !== 'all' ? 1 : 0) +
+    (sortBy !== 'recent' ? 1 : 0) +
+    (selectedSubCategoryId !== 'all' ? 1 : 0);
 
   useEffect(() => {
     setPage(1);
-  }, [mode, search, selectedCategoryId]);
+  }, [mode, search, selectedParentCategoryId, selectedSubCategoryId, selectedDifficulty, selectedLanguage, sortBy]);
+
+  const resetFilters = () => {
+    setSelectedParentCategoryId('all');
+    setSelectedSubCategoryId('all');
+    setSelectedDifficulty('all');
+    setSelectedLanguage('all');
+    setSortBy('recent');
+    setSearch('');
+  };
 
   const sectionTitle =
     mode === 'projects'
-      ? 'Projects'
+      ? ms.explore.projectsTitle
       : mode === 'masterclasses'
-        ? 'MasterClass'
-        : 'Courses';
+        ? ms.explore.masterclassTitle
+        : ms.explore.coursesTitle;
 
   const sectionSubtitle =
     mode === 'projects'
-      ? 'Hands-on portfolio tracks with verified certificates'
+      ? ms.explore.projectsSubtitle
       : mode === 'masterclasses'
-        ? 'Standalone deep-dive sessions from top creators'
-        : 'Structured sequential playlists built for mastery';
+        ? ms.explore.masterclassSubtitle
+        : ms.explore.coursesSubtitle;
 
   const filteredItems = useMemo(() => {
     const q = search.trim().toLowerCase();
+    const activeCatId =
+      selectedSubCategoryId !== 'all'
+        ? selectedSubCategoryId
+        : selectedParentCategoryId !== 'all'
+          ? selectedParentCategoryId
+          : null;
+    const allowedCatIds = activeCatId ? collectCategoryDescendantIds(categories, activeCatId) : null;
+
     if (mode === 'masterclasses') {
-      return masterclasses.filter((m) => {
-        if (selectedCategoryId !== 'all' && m.categoryId !== selectedCategoryId) return false;
+      const list = masterclasses.filter((m) => {
+        if (allowedCatIds && !allowedCatIds.has(m.categoryId)) return false;
+        if (selectedLanguage !== 'all' && (m.language || '').toLowerCase() !== selectedLanguage) {
+          return false;
+        }
         if (!q) return true;
         return (
           m.title.toLowerCase().includes(q) ||
@@ -113,11 +195,24 @@ export function ExploreScreen({
           m.categoryName.toLowerCase().includes(q)
         );
       });
+      return [...list].sort((a, b) => {
+        if (sortBy === 'views') return (b.viewCount || 0) - (a.viewCount || 0);
+        if (sortBy === 'likes') return (b.likeCount || 0) - (a.likeCount || 0);
+        if (sortBy === 'duration') return (b.durationSeconds || 0) - (a.durationSeconds || 0);
+        return (b.createdAt || '').localeCompare(a.createdAt || '');
+      });
     }
-    return courses.filter((c) => {
+
+    const list = courses.filter((c) => {
       const proj = isProjectCourse(c);
       if (mode === 'projects' ? !proj : proj) return false;
-      if (selectedCategoryId !== 'all' && c.categoryId !== selectedCategoryId) return false;
+      if (allowedCatIds && !allowedCatIds.has(c.categoryId)) return false;
+      if (selectedDifficulty !== 'all' && (c.difficulty || '').toLowerCase() !== selectedDifficulty) {
+        return false;
+      }
+      if (selectedLanguage !== 'all' && (c.language || '').toLowerCase() !== selectedLanguage) {
+        return false;
+      }
       if (!q) return true;
       return (
         c.title.toLowerCase().includes(q) ||
@@ -125,7 +220,24 @@ export function ExploreScreen({
         c.categoryName.toLowerCase().includes(q)
       );
     });
-  }, [mode, search, selectedCategoryId, courses, masterclasses]);
+    return [...list].sort((a, b) => {
+      if (sortBy === 'views') return (b.viewCount || 0) - (a.viewCount || 0);
+      if (sortBy === 'likes') return (b.likeCount || 0) - (a.likeCount || 0);
+      if (sortBy === 'duration') return (b.totalDurationSeconds || 0) - (a.totalDurationSeconds || 0);
+      return (b.createdAt || '').localeCompare(a.createdAt || '');
+    });
+  }, [
+    mode,
+    search,
+    selectedParentCategoryId,
+    selectedSubCategoryId,
+    selectedDifficulty,
+    selectedLanguage,
+    sortBy,
+    categories,
+    courses,
+    masterclasses,
+  ]);
 
   const totalPages = Math.max(1, Math.ceil(filteredItems.length / CATALOG_PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
@@ -177,6 +289,28 @@ export function ExploreScreen({
     onOpenPlayer();
   };
 
+  const difficultyOptions: Array<{ id: DifficultyFilter; label: string }> = [
+    { id: 'all', label: ms.explore.allLevels },
+    { id: 'beginner', label: ms.explore.beginner },
+    { id: 'intermediate', label: ms.explore.intermediate },
+    { id: 'advanced', label: ms.explore.advanced },
+  ];
+
+  const langOptions: Array<{ id: LanguageFilter; label: string }> = [
+    { id: 'all', label: ms.explore.allLanguages },
+    { id: 'en', label: 'EN' },
+    { id: 'fr', label: 'FR' },
+    { id: 'es', label: 'ES' },
+    { id: 'ar', label: 'العربية' },
+  ];
+
+  const sortOptions: Array<{ id: SortOption; label: string }> = [
+    { id: 'recent', label: ms.explore.sortNewest },
+    { id: 'views', label: ms.explore.sortViews },
+    { id: 'likes', label: ms.explore.sortLikes },
+    { id: 'duration', label: ms.explore.sortDuration },
+  ];
+
   return (
     <SafeAreaView style={[styles.root, { backgroundColor: palette.background }]} edges={['top']}>
       <MobileHeader
@@ -200,10 +334,18 @@ export function ExploreScreen({
             <View style={styles.headerBlock}>
               <View style={[styles.titleRow, { flexDirection: rowDir }]}>
                 <View style={styles.titleCopy}>
-                  <Text style={[styles.heading, { color: palette.textPrimary, textAlign }]}>
+                  <Text
+                    style={[styles.heading, { color: palette.textPrimary }, getMobileTextStyle(isRtl)]}
+                  >
                     {sectionTitle}
                   </Text>
-                  <Text style={[styles.subheading, { color: palette.textSecondary, textAlign }]}>
+                  <Text
+                    style={[
+                      styles.subheading,
+                      { color: palette.textSecondary },
+                      getMobileTextStyle(isRtl, { lineHeight: 18 }),
+                    ]}
+                  >
                     {sectionSubtitle}
                   </Text>
                 </View>
@@ -212,45 +354,83 @@ export function ExploreScreen({
                 </Text>
               </View>
 
-              <View
-                style={[
-                  styles.searchBox,
-                  {
-                    backgroundColor: palette.inputBg,
-                    borderColor: palette.border,
-                    flexDirection: rowDir,
-                  },
-                ]}
-              >
-                <Ionicons name="search" size={18} color={palette.textMuted} />
-                <TextInput
-                  value={search}
-                  onChangeText={setSearch}
-                  placeholder={`Search ${sectionTitle.toLowerCase()}, creators...`}
-                  placeholderTextColor={palette.textMuted}
-                  style={[styles.searchInput, { color: palette.textPrimary, textAlign }]}
-                />
-                {search.length > 0 && (
-                  <Pressable onPress={() => setSearch('')}>
-                    <Ionicons name="close-circle" size={18} color={palette.textMuted} />
-                  </Pressable>
-                )}
+              {/* Search + Smart Filters Toggle */}
+              <View style={[styles.searchRow, { flexDirection: rowDir }]}>
+                <View
+                  style={[
+                    styles.searchBox,
+                    {
+                      backgroundColor: palette.inputBg,
+                      borderColor: palette.border,
+                      flexDirection: rowDir,
+                    },
+                  ]}
+                >
+                  <Ionicons name="search" size={18} color={palette.textMuted} />
+                  <TextInput
+                    value={search}
+                    onChangeText={setSearch}
+                    placeholder={ms.explore.searchPlaceholder(sectionTitle)}
+                    placeholderTextColor={palette.textMuted}
+                    style={[styles.searchInput, { color: palette.textPrimary }, getMobileTextStyle(isRtl)]}
+                  />
+                  {search.length > 0 && (
+                    <Pressable onPress={() => setSearch('')}>
+                      <Ionicons name="close-circle" size={18} color={palette.textMuted} />
+                    </Pressable>
+                  )}
+                </View>
+
+                <Pressable
+                  onPress={() => setFiltersOpen((s) => !s)}
+                  style={[
+                    styles.filterToggleBtn,
+                    {
+                      backgroundColor:
+                        filtersOpen || activeFilterCount > 0
+                          ? palette.accentSoft
+                          : palette.surface,
+                      borderColor:
+                        filtersOpen || activeFilterCount > 0 ? palette.accent : palette.border,
+                      flexDirection: rowDir,
+                    },
+                  ]}
+                >
+                  <Ionicons
+                    name="options-outline"
+                    size={18}
+                    color={
+                      filtersOpen || activeFilterCount > 0
+                        ? palette.accent
+                        : palette.textPrimary
+                    }
+                  />
+                  {activeFilterCount > 0 && (
+                    <Text style={[styles.filterCountText, { color: palette.accent }]}>
+                      {activeFilterCount}
+                    </Text>
+                  )}
+                </Pressable>
               </View>
 
+              {/* Main Categories */}
               <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
                 contentContainerStyle={[styles.categoryRow, { flexDirection: rowDir }]}
               >
                 <Pressable
-                  onPress={() => setSelectedCategoryId('all')}
+                  onPress={() => {
+                    setSelectedParentCategoryId('all');
+                    setSelectedSubCategoryId('all');
+                  }}
                   style={[
                     styles.catChip,
                     {
                       backgroundColor:
-                        selectedCategoryId === 'all' ? palette.accentSoft : palette.surface,
+                        selectedParentCategoryId === 'all' ? palette.accentSoft : palette.surface,
                       borderColor:
-                        selectedCategoryId === 'all' ? palette.accent : palette.border,
+                        selectedParentCategoryId === 'all' ? palette.accent : palette.border,
                     },
                   ]}
                 >
@@ -259,24 +439,32 @@ export function ExploreScreen({
                       styles.catText,
                       {
                         color:
-                          selectedCategoryId === 'all' ? palette.accent : palette.textSecondary,
+                          selectedParentCategoryId === 'all'
+                            ? palette.accent
+                            : palette.textSecondary,
                       },
                     ]}
                   >
-                    {t.common.all}
+                    {ms.common.all}
                   </Text>
                 </Pressable>
-                {categories.map((cat) => {
-                  const active = selectedCategoryId === cat.id;
+                {parentCategories.map((cat) => {
+                  const active = selectedParentCategoryId === cat.id;
+                  const hasKids = (subCategoriesByParent.get(cat.id)?.length ?? 0) > 0;
                   return (
                     <Pressable
                       key={cat.id}
-                      onPress={() => setSelectedCategoryId(cat.id)}
+                      onPress={() => {
+                        setSelectedParentCategoryId(cat.id);
+                        setSelectedSubCategoryId('all');
+                      }}
                       style={[
                         styles.catChip,
                         {
                           backgroundColor: active ? palette.accentSoft : palette.surface,
                           borderColor: active ? palette.accent : palette.border,
+                          flexDirection: rowDir,
+                          gap: 5,
                         },
                       ]}
                     >
@@ -288,18 +476,255 @@ export function ExploreScreen({
                       >
                         {cat.name}
                       </Text>
+                      {hasKids && (
+                        <Ionicons
+                          name="chevron-down"
+                          size={12}
+                          color={active ? palette.accent : palette.textMuted}
+                        />
+                      )}
                     </Pressable>
                   );
                 })}
               </ScrollView>
+
+              {/* Dynamic Sub-categories (when selected parent has children) */}
+              {activeSubCategories.length > 0 && (
+                <View style={styles.subCatBlock}>
+                  <Text
+                    style={[
+                      styles.filterLabel,
+                      { color: palette.textMuted },
+                      getMobileTextStyle(isRtl),
+                    ]}
+                  >
+                    {ms.explore.subCategories}
+                  </Text>
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={[styles.categoryRow, { flexDirection: rowDir }]}
+                  >
+                    <Pressable
+                      onPress={() => setSelectedSubCategoryId('all')}
+                      style={[
+                        styles.subChip,
+                        {
+                          backgroundColor:
+                            selectedSubCategoryId === 'all'
+                              ? palette.accent
+                              : palette.surfaceElevated,
+                          borderColor:
+                            selectedSubCategoryId === 'all' ? palette.accent : palette.border,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.subChipText,
+                          {
+                            color:
+                              selectedSubCategoryId === 'all' ? '#FFFFFF' : palette.textSecondary,
+                          },
+                        ]}
+                      >
+                        {ms.common.all}
+                      </Text>
+                    </Pressable>
+                    {activeSubCategories.map((sub) => {
+                      const active = selectedSubCategoryId === sub.id;
+                      return (
+                        <Pressable
+                          key={sub.id}
+                          onPress={() => setSelectedSubCategoryId(sub.id)}
+                          style={[
+                            styles.subChip,
+                            {
+                              backgroundColor: active ? palette.accent : palette.surfaceElevated,
+                              borderColor: active ? palette.accent : palette.border,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.subChipText,
+                              { color: active ? '#FFFFFF' : palette.textSecondary },
+                            ]}
+                          >
+                            {sub.name}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+                </View>
+              )}
+
+              {/* Expandable Smart Filters Drawer */}
+              {filtersOpen && (
+                <View
+                  style={[
+                    styles.filtersPanel,
+                    { backgroundColor: palette.surface, borderColor: palette.border },
+                  ]}
+                >
+                  {mode !== 'masterclasses' && (
+                    <View style={styles.filterGroup}>
+                      <Text
+                        style={[
+                          styles.filterLabel,
+                          { color: palette.textSecondary },
+                          getMobileTextStyle(isRtl),
+                        ]}
+                      >
+                        {ms.explore.level}
+                      </Text>
+                      <View style={[styles.wrapChips, { flexDirection: rowDir }]}>
+                        {difficultyOptions.map((opt) => {
+                          const active = selectedDifficulty === opt.id;
+                          return (
+                            <Pressable
+                              key={opt.id}
+                              onPress={() => setSelectedDifficulty(opt.id)}
+                              style={[
+                                styles.miniChip,
+                                {
+                                  backgroundColor: active ? palette.accent : palette.inputBg,
+                                  borderColor: active ? palette.accent : palette.border,
+                                },
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  styles.miniChipText,
+                                  { color: active ? '#FFFFFF' : palette.textPrimary },
+                                ]}
+                              >
+                                {opt.label}
+                              </Text>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                    </View>
+                  )}
+
+                  <View style={styles.filterGroup}>
+                    <Text
+                      style={[
+                        styles.filterLabel,
+                        { color: palette.textSecondary },
+                        getMobileTextStyle(isRtl),
+                      ]}
+                    >
+                      {ms.explore.language}
+                    </Text>
+                    <View style={[styles.wrapChips, { flexDirection: rowDir }]}>
+                      {langOptions.map((opt) => {
+                        const active = selectedLanguage === opt.id;
+                        return (
+                          <Pressable
+                            key={opt.id}
+                            onPress={() => setSelectedLanguage(opt.id)}
+                            style={[
+                              styles.miniChip,
+                              {
+                                backgroundColor: active ? palette.accent : palette.inputBg,
+                                borderColor: active ? palette.accent : palette.border,
+                              },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.miniChipText,
+                                { color: active ? '#FFFFFF' : palette.textPrimary },
+                              ]}
+                            >
+                              {opt.label}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  </View>
+
+                  <View style={styles.filterGroup}>
+                    <Text
+                      style={[
+                        styles.filterLabel,
+                        { color: palette.textSecondary },
+                        getMobileTextStyle(isRtl),
+                      ]}
+                    >
+                      {ms.explore.sortBy}
+                    </Text>
+                    <View style={[styles.wrapChips, { flexDirection: rowDir }]}>
+                      {sortOptions.map((opt) => {
+                        const active = sortBy === opt.id;
+                        return (
+                          <Pressable
+                            key={opt.id}
+                            onPress={() => setSortBy(opt.id)}
+                            style={[
+                              styles.miniChip,
+                              {
+                                backgroundColor: active ? palette.accent : palette.inputBg,
+                                borderColor: active ? palette.accent : palette.border,
+                              },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.miniChipText,
+                                { color: active ? '#FFFFFF' : palette.textPrimary },
+                              ]}
+                            >
+                              {opt.label}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  </View>
+
+                  <Pressable
+                    onPress={resetFilters}
+                    style={[
+                      styles.resetBtn,
+                      { borderColor: palette.border, backgroundColor: palette.surfaceElevated },
+                    ]}
+                  >
+                    <Ionicons name="refresh-outline" size={14} color={palette.textSecondary} />
+                    <Text style={[styles.resetText, { color: palette.textSecondary }]}>
+                      {ms.explore.resetFilters}
+                    </Text>
+                  </Pressable>
+                </View>
+              )}
             </View>
           }
           ListEmptyComponent={
             <View style={styles.emptyBox}>
               <Ionicons name="book-outline" size={40} color={palette.textMuted} />
-              <Text style={[styles.emptyText, { color: palette.textSecondary }]}>
-                {t.common.noResults}
+              <Text
+                style={[
+                  styles.emptyText,
+                  { color: palette.textSecondary },
+                  getMobileTextStyle(isRtl, { align: 'center' }),
+                ]}
+              >
+                {ms.common.noResults}
               </Text>
+              {(activeFilterCount > 0 || selectedParentCategoryId !== 'all' || search) && (
+                <Pressable
+                  onPress={resetFilters}
+                  style={[styles.emptyResetBtn, { backgroundColor: palette.accentSoft }]}
+                >
+                  <Text style={[styles.emptyResetText, { color: palette.accent }]}>
+                    {ms.explore.resetFilters}
+                  </Text>
+                </Pressable>
+              )}
             </View>
           }
           ListFooterComponent={
@@ -310,9 +735,20 @@ export function ExploreScreen({
                   { backgroundColor: palette.surface, borderColor: palette.border },
                 ]}
               >
-                <Text style={[styles.pageMeta, { color: palette.textSecondary }]}>
-                  Showing {startIndex + 1}–{Math.min(startIndex + CATALOG_PAGE_SIZE, filteredItems.length)}{' '}
-                  of {filteredItems.length} · Page {safePage} of {totalPages}
+                <Text
+                  style={[
+                    styles.pageMeta,
+                    { color: palette.textSecondary },
+                    getMobileTextStyle(isRtl, { align: 'center' }),
+                  ]}
+                >
+                  {ms.common.showingRange(
+                    startIndex + 1,
+                    Math.min(startIndex + CATALOG_PAGE_SIZE, filteredItems.length),
+                    filteredItems.length,
+                    safePage,
+                    totalPages
+                  )}
                 </Text>
 
                 {totalPages > 1 && (
@@ -335,7 +771,9 @@ export function ExploreScreen({
                         size={16}
                         color={palette.textPrimary}
                       />
-                      <Text style={[styles.pageNavText, { color: palette.textPrimary }]}>Prev</Text>
+                      <Text style={[styles.pageNavText, { color: palette.textPrimary }]}>
+                        {ms.common.prev}
+                      </Text>
                     </Pressable>
 
                     <View style={styles.pageNumbers}>
@@ -392,7 +830,9 @@ export function ExploreScreen({
                         },
                       ]}
                     >
-                      <Text style={[styles.pageNavText, { color: '#FFFFFF' }]}>Next</Text>
+                      <Text style={[styles.pageNavText, { color: '#FFFFFF' }]}>
+                        {ms.common.next}
+                      </Text>
                       <Ionicons
                         name={isRtl ? 'chevron-back' : 'chevron-forward'}
                         size={16}
@@ -492,7 +932,11 @@ export function ExploreScreen({
 
                   {/* Title */}
                   <Text
-                    style={[styles.cardTitle, { color: palette.textPrimary, textAlign }]}
+                    style={[
+                      styles.cardTitle,
+                      { color: palette.textPrimary },
+                      getMobileTextStyle(isRtl, { lineHeight: 22 }),
+                    ]}
                     numberOfLines={2}
                   >
                     {item.title}
@@ -518,7 +962,11 @@ export function ExploreScreen({
                       )}
                     </View>
                     <Text
-                      style={[styles.creatorName, { color: palette.textSecondary, textAlign }]}
+                      style={[
+                        styles.creatorName,
+                        { color: palette.textSecondary },
+                        getMobileTextStyle(isRtl),
+                      ]}
                       numberOfLines={1}
                     >
                       {item.channelName}
@@ -526,7 +974,16 @@ export function ExploreScreen({
                     <Ionicons name="checkmark-circle" size={14} color={palette.accent} />
 
                     {subscriberLabel && (
-                      <View style={[styles.subBadge, { flexDirection: rowDir }]}>
+                      <View
+                        style={[
+                          styles.subBadge,
+                          {
+                            flexDirection: rowDir,
+                            marginLeft: isRtl ? 0 : 'auto',
+                            marginRight: isRtl ? 'auto' : 0,
+                          },
+                        ]}
+                      >
                         <Ionicons name="people-outline" size={13} color={palette.textMuted} />
                         <Text style={[styles.subText, { color: palette.textSecondary }]}>
                           {subscriberLabel}
@@ -537,7 +994,7 @@ export function ExploreScreen({
 
                   {/* Optional progress bar */}
                   {progressPct > 0 && (
-                    <View style={styles.progressWrap}>
+                    <View style={[styles.progressWrap, { flexDirection: rowDir }]}>
                       <View style={[styles.track, { backgroundColor: palette.surfaceElevated }]}>
                         <View
                           style={[
@@ -612,13 +1069,15 @@ const styles = StyleSheet.create({
   root: { flex: 1 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   listContent: { padding: 14, gap: 14, paddingBottom: 28 },
-  headerBlock: { gap: 12, marginBottom: 4 },
+  headerBlock: { gap: 10, marginBottom: 4 },
   titleRow: { alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 },
   titleCopy: { flex: 1, gap: 2 },
   heading: { fontSize: 25, fontWeight: '800' },
   subheading: { fontSize: 13 },
   countBadge: { fontSize: 13, fontWeight: '700', paddingTop: 6 },
+  searchRow: { alignItems: 'center', gap: 8 },
   searchBox: {
+    flex: 1,
     alignItems: 'center',
     borderWidth: 1,
     borderRadius: 12,
@@ -627,16 +1086,64 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   searchInput: { flex: 1, fontSize: 15 },
+  filterToggleBtn: {
+    height: 44,
+    minWidth: 44,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+  },
+  filterCountText: { fontSize: 12, fontWeight: '800' },
   categoryRow: { gap: 8, paddingBottom: 2 },
   catChip: {
     borderWidth: 1,
     borderRadius: 999,
-    paddingHorizontal: 14,
+    paddingHorizontal: 13,
     paddingVertical: 7,
+    alignItems: 'center',
   },
   catText: { fontSize: 12, fontWeight: '600' },
+  subCatBlock: { gap: 6 },
+  subChip: {
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+  },
+  subChipText: { fontSize: 12, fontWeight: '600' },
+  filtersPanel: {
+    borderWidth: 1,
+    borderRadius: 14,
+    padding: 13,
+    gap: 12,
+  },
+  filterGroup: { gap: 6 },
+  filterLabel: { fontSize: 11.5, fontWeight: '700' },
+  wrapChips: { flexWrap: 'wrap', gap: 7 },
+  miniChip: {
+    borderWidth: 1,
+    borderRadius: 9,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+  },
+  miniChipText: { fontSize: 12, fontWeight: '600' },
+  resetBtn: {
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingVertical: 9,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  resetText: { fontSize: 12.5, fontWeight: '700' },
   emptyBox: { alignItems: 'center', justifyContent: 'center', gap: 10, paddingVertical: 56 },
   emptyText: { fontSize: 14, textAlign: 'center' },
+  emptyResetBtn: { paddingHorizontal: 16, paddingVertical: 9, borderRadius: 10, marginTop: 4 },
+  emptyResetText: { fontSize: 13, fontWeight: '700' },
   card: {
     borderWidth: 1,
     borderRadius: 16,
@@ -672,8 +1179,7 @@ const styles = StyleSheet.create({
   catBadge: {
     fontSize: 11,
     fontWeight: '700',
-    textTransform: 'uppercase',
-    letterSpacing: 0.4,
+    letterSpacing: 0.3,
     maxWidth: 170,
   },
   dotSep: { fontSize: 12 },
@@ -693,12 +1199,11 @@ const styles = StyleSheet.create({
   creatorInitial: { fontSize: 11, fontWeight: '800' },
   creatorName: { fontSize: 13, fontWeight: '600', flexShrink: 1 },
   subBadge: {
-    marginLeft: 'auto',
     alignItems: 'center',
     gap: 4,
   },
   subText: { fontSize: 11, fontWeight: '700' },
-  progressWrap: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  progressWrap: { alignItems: 'center', gap: 8 },
   track: { flex: 1, height: 5, borderRadius: 99, overflow: 'hidden' },
   fill: { height: '100%', borderRadius: 99 },
   progressPct: { fontSize: 11, fontWeight: '700' },

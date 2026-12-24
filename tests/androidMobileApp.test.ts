@@ -876,11 +876,17 @@ describe('Android Mobile App Readiness & Release Isolation', () => {
       path.join(process.cwd(), 'apps/mobile/src/screens/WelcomeScreen.tsx'),
       'utf8'
     );
-    expect(welcomeSource).toContain('Get Started & Sign In');
-    expect(welcomeSource).toContain('How to Use SKILLIQ');
+    expect(welcomeSource).toContain('ms.welcome.getStarted');
+    expect(welcomeSource).toContain('ms.welcome.steps');
+    expect(welcomeSource).toContain('Animated.spring');
+    expect(welcomeSource).toContain('LANG_OPTIONS');
+    expect(appSource).toContain('MobileNotificationHost');
+    expect(appSource).toContain('DailyStudyReminderCheck');
+    expect(appSource).toContain('ms.tabs.courses');
+    expect(appSource).toContain('ms.tabs.settings');
   });
 
-  it('fixes YouTube Android WebView Error 152-4 origin/referrer, hides YT header icon, and supports 10-per-page cards with engagement metrics', () => {
+  it('fixes YouTube Android WebView Error 152-4 origin/referrer, hides YT header icon, adds player controls, and supports 10-per-page cards with smart filters', () => {
     const playerSource = fs.readFileSync(
       path.join(process.cwd(), 'apps/mobile/src/screens/VideoPlayerScreen.tsx'),
       'utf8'
@@ -890,12 +896,16 @@ describe('Android Mobile App Readiness & Release Isolation', () => {
     expect(playerSource).toContain('Referer: `${EMBED_APP_ORIGIN}/`');
     expect(playerSource).toContain('thirdPartyCookiesEnabled');
     expect(playerSource).not.toContain('name="logo-youtube"');
+    expect(playerSource).toContain('SPEED_OPTIONS');
+    expect(playerSource).toContain('res.certificate?.certificateId');
+    expect(playerSource).toContain('ms.player.verifyComplete');
 
     const exploreSource = fs.readFileSync(
       path.join(process.cwd(), 'apps/mobile/src/screens/ExploreScreen.tsx'),
       'utf8'
     );
     expect(exploreSource).toContain('CATALOG_PAGE_SIZE = 10');
+    expect(exploreSource).toContain('collectCategoryDescendantIds');
     expect(exploreSource).toContain('item.viewCount');
     expect(exploreSource).toContain('item.likeCount');
     expect(exploreSource).toContain('item.commentCount');
@@ -906,24 +916,86 @@ describe('Android Mobile App Readiness & Release Isolation', () => {
       path.join(process.cwd(), 'apps/mobile/src/screens/AuthScreen.tsx'),
       'utf8'
     );
-    expect(authSource).toContain('Sign in to SKILLIQ');
+    expect(authSource).toContain('ms.auth.signInTitle');
     expect(authSource).not.toContain('Sign in to SKILLIQ Desktop');
-    expect(authSource).toContain('Continue with Google (Gmail)');
+    expect(authSource).toContain('ms.auth.continueWithGoogle');
 
     const settingsSource = fs.readFileSync(
       path.join(process.cwd(), 'apps/mobile/src/screens/SettingsScreen.tsx'),
       'utf8'
     );
-    expect(settingsSource).toContain('Welcome Guide & How to Use');
-    expect(settingsSource).toContain('About SKILLIQ');
-    expect(settingsSource).toContain('Help Desk & Support');
-    expect(settingsSource).toContain('Copyright & DMCA');
+    expect(settingsSource).toContain('ms.settings.welcomeGuideTitle');
+    expect(settingsSource).toContain('ms.settings.about');
+    expect(settingsSource).toContain('ms.settings.support');
+    expect(settingsSource).toContain('ms.settings.copyright');
+    expect(settingsSource).toContain('ms.settings.testReminder');
+    expect(settingsSource).toContain('REMINDER_TIME_OPTIONS');
+    const settingsCodeOnly = settingsSource
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/\/\/[^\n]*/g, '');
+    expect(settingsCodeOnly).not.toContain('Bookmarks & Certificates');
+    expect(settingsCodeOnly).not.toContain('Profile & Privacy Settings');
+
+    // Every screen uses MobileNotificationHost instead of raw Alert.alert
+    const screensDir = path.join(process.cwd(), 'apps/mobile/src/screens');
+    for (const file of fs.readdirSync(screensDir).filter((f) => f.endsWith('.tsx'))) {
+      const content = fs.readFileSync(path.join(screensDir, file), 'utf8');
+      expect(content, `${file} should not call Alert.alert`).not.toContain('Alert.alert(');
+    }
+  });
+
+  it('ships complete en/fr/es/ar mobile translations and defaults mobile API/auth bridge to skilliq-1337.vercel.app', async () => {
+    const { MOBILE_STRINGS, getMobileTextStyle } = await import(
+      '../apps/mobile/src/config/mobileStrings.ts'
+    );
+    const langs = ['en', 'fr', 'es', 'ar'] as const;
+    const expectedSections = Object.keys(MOBILE_STRINGS.en);
+    for (const code of langs) {
+      expect(Object.keys(MOBILE_STRINGS[code])).toEqual(expectedSections);
+      expect(MOBILE_STRINGS[code].welcome.steps).toHaveLength(4);
+      expect(MOBILE_STRINGS[code].settings.testReminder.length).toBeGreaterThan(0);
+    }
+    expect(getMobileTextStyle(true)).toMatchObject({
+      textAlign: 'right',
+      writingDirection: 'rtl',
+      letterSpacing: 0,
+    });
+    expect(getMobileTextStyle(false, { align: 'center', lineHeight: 20 })).toMatchObject({
+      textAlign: 'center',
+      writingDirection: 'ltr',
+      lineHeight: 20,
+    });
+
+    const { DEFAULT_MOBILE_API_BASE_URL } = await import('../apps/mobile/src/services/mobileApi.ts');
+    expect(DEFAULT_MOBILE_API_BASE_URL).toBe('https://skilliq-1337.vercel.app');
+
+    const { collectCategoryDescendantIds } = await import(
+      '../apps/mobile/src/screens/ExploreScreen.tsx'
+    ).catch(() => ({ collectCategoryDescendantIds: null }));
+    if (collectCategoryDescendantIds) {
+      const now = '2026-01-01T00:00:00.000Z';
+      const ids = collectCategoryDescendantIds(
+        [
+          { id: 'dev', name: 'Dev', slug: 'dev', createdAt: now },
+          { id: 'web', name: 'Web', slug: 'web', parentId: 'dev', createdAt: now },
+          { id: 'react', name: 'React', slug: 'react', parentId: 'web', createdAt: now },
+          { id: 'design', name: 'Design', slug: 'design', createdAt: now },
+        ],
+        'dev'
+      );
+      expect([...ids].sort()).toEqual(['dev', 'react', 'web']);
+    }
   });
 
   it('validates mobile Google OAuth URL building and strict skilliq:// callback parsing', async () => {
     const authMod = await import('../apps/mobile/src/services/mobileGoogleAuth.ts').catch(() => null);
     // Direct unit check on bridge source if expo-linking isn't runnable in node vitest
     if (!authMod) {
+      const mobileAuthSource = fs.readFileSync(
+        path.join(process.cwd(), 'apps/mobile/src/services/mobileGoogleAuth.ts'),
+        'utf8'
+      );
+      expect(mobileAuthSource).toContain("DEFAULT_AUTH_BRIDGE_BASE_URL = 'https://skilliq-1337.vercel.app'");
       const bridgeSource = fs.readFileSync(
         path.join(process.cwd(), 'src/components/auth/MobileAuthBridgePage.tsx'),
         'utf8'
@@ -934,7 +1006,7 @@ describe('Android Mobile App Readiness & Release Isolation', () => {
       return;
     }
     const url = authMod.buildMobileGoogleAuthUrl('abcdefghijklmnop1234567890abcdef');
-    expect(url).toContain('https://www.skilliq1337.online/mobile-auth');
+    expect(url).toContain('https://skilliq-1337.vercel.app/mobile-auth');
     expect(url).toContain('redirect=skilliq%3A%2F%2Foauth%2Fcallback');
 
     expect(authMod.parseMobileGoogleCallbackUrl('https://evil.example/#idToken=x')).toBeNull();

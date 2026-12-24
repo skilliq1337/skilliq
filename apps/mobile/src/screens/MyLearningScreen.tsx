@@ -2,7 +2,6 @@ import { Ionicons } from '@expo/vector-icons';
 import React, { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Image,
   Pressable,
   ScrollView,
@@ -12,6 +11,8 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { Course } from '../../../../packages/shared-core/src/index.ts';
+import { useMobileNotify } from '../components/MobileNotificationHost.tsx';
+import { getMobileTextStyle } from '../config/mobileStrings.ts';
 import { useMobileApp } from '../context/MobileAppContext.tsx';
 import { verifyCertificateViaApi } from '../services/mobileApi.ts';
 import { fetchMobileCourseLessons } from '../services/mobileFirestore.ts';
@@ -29,6 +30,7 @@ export function MyLearningScreen({
     palette,
     isRtl,
     t,
+    ms,
     user,
     courses,
     masterclasses,
@@ -39,13 +41,13 @@ export function MyLearningScreen({
     setActivePlayback,
     refreshLearningState,
   } = useMobileApp();
+  const { showToast, showConfirm } = useMobileNotify();
 
   const [tab, setTab] = useState<'enrolled' | 'saved' | 'certificates'>('enrolled');
   const [openingId, setOpeningId] = useState<string | null>(null);
   const [verifyingId, setVerifyingId] = useState<string | null>(null);
 
   const rowDir = isRtl ? 'row-reverse' : 'row';
-  const textAlign = isRtl ? 'right' : 'left';
 
   const enrolledCourses = useMemo(() => {
     return enrollments
@@ -94,14 +96,21 @@ export function MyLearningScreen({
     setVerifyingId(certificateId);
     try {
       const res = await verifyCertificateViaApi(certificateId);
-      Alert.alert(
-        res.valid ? 'Verified Certificate' : 'Not Valid',
-        res.valid
-          ? `ID ${certificateId} is verified on SKILLIQ.`
-          : 'This certificate could not be verified.'
-      );
+      showConfirm({
+        tone: res.valid ? 'success' : 'warning',
+        title: res.valid ? ms.myLearning.verifiedCertTitle : ms.myLearning.invalidCertTitle,
+        message: res.valid
+          ? ms.myLearning.verifiedCertMsg(certificateId)
+          : ms.myLearning.invalidCertMsg,
+        confirmLabel: ms.common.ok,
+        hideCancel: true,
+      });
     } catch (err) {
-      Alert.alert('Verification Unavailable', err instanceof Error ? err.message : 'Network error');
+      showToast({
+        tone: 'error',
+        title: ms.myLearning.verifyUnavailableTitle,
+        message: err instanceof Error ? err.message : ms.myLearning.verifyUnavailableTitle,
+      });
     } finally {
       setVerifyingId(null);
     }
@@ -112,15 +121,31 @@ export function MyLearningScreen({
       <SafeAreaView style={[styles.root, { backgroundColor: palette.background }]} edges={['top']}>
         <View style={styles.authGate}>
           <Ionicons name="school-outline" size={48} color={palette.accent} />
-          <Text style={[styles.authTitle, { color: palette.textPrimary }]}>{t.nav.myLearning}</Text>
-          <Text style={[styles.authSub, { color: palette.textSecondary }]}>
-            Sign in to sync your enrolled courses, lesson progress, XP, and verified certificates.
+          <Text
+            style={[
+              styles.authTitle,
+              { color: palette.textPrimary },
+              getMobileTextStyle(isRtl, { align: 'center' }),
+            ]}
+          >
+            {t.nav.myLearning}
+          </Text>
+          <Text
+            style={[
+              styles.authSub,
+              { color: palette.textSecondary },
+              getMobileTextStyle(isRtl, { align: 'center', lineHeight: 20 }),
+            ]}
+          >
+            {ms.myLearning.authSub}
           </Text>
           <Pressable
             onPress={onOpenAuth}
             style={[styles.primaryBtn, { backgroundColor: palette.accent }]}
           >
-            <Text style={[styles.primaryBtnText, { color: palette.accentText }]}>{t.nav.signIn}</Text>
+            <Text style={[styles.primaryBtnText, { color: palette.accentText }]}>
+              {ms.common.signIn}
+            </Text>
           </Pressable>
         </View>
       </SafeAreaView>
@@ -141,7 +166,15 @@ export function MyLearningScreen({
                 />
               </Pressable>
             )}
-            <Text style={[styles.heading, { color: palette.textPrimary }]}>{t.nav.myLearning}</Text>
+            <Text
+              style={[
+                styles.heading,
+                { color: palette.textPrimary },
+                getMobileTextStyle(isRtl),
+              ]}
+            >
+              {t.nav.myLearning}
+            </Text>
           </View>
           <Pressable onPress={() => void refreshLearningState()} hitSlop={10}>
             <Ionicons name="refresh" size={22} color={palette.textSecondary} />
@@ -150,8 +183,8 @@ export function MyLearningScreen({
         <View style={[styles.tabsRow, { flexDirection: rowDir }]}>
           {(
             [
-              { id: 'enrolled', label: `${t.nav.courses} (${enrolledCourses.length})` },
-              { id: 'saved', label: `${t.nav.bookmarks} (${savedItems.length})` },
+              { id: 'enrolled', label: `${ms.tabs.courses} (${enrolledCourses.length})` },
+              { id: 'saved', label: `${ms.common.saved} (${savedItems.length})` },
               { id: 'certificates', label: `${t.nav.certificates} (${certificates.length})` },
             ] as const
           ).map((item) => {
@@ -186,8 +219,14 @@ export function MyLearningScreen({
       <ScrollView contentContainerStyle={styles.content}>
         {tab === 'enrolled' &&
           (enrolledCourses.length === 0 ? (
-            <Text style={[styles.empty, { color: palette.textSecondary }]}>
-              No enrolled courses yet. Start a course from Explore.
+            <Text
+              style={[
+                styles.empty,
+                { color: palette.textSecondary },
+                getMobileTextStyle(isRtl, { align: 'center', lineHeight: 20 }),
+              ]}
+            >
+              {ms.myLearning.noEnrolled}
             </Text>
           ) : (
             enrolledCourses.map(({ course, enrollment, progress }) => {
@@ -209,12 +248,22 @@ export function MyLearningScreen({
                     )}
                     <View style={styles.cardInfo}>
                       <Text
-                        style={[styles.cardTitle, { color: palette.textPrimary, textAlign }]}
+                        style={[
+                          styles.cardTitle,
+                          { color: palette.textPrimary },
+                          getMobileTextStyle(isRtl, { lineHeight: 20 }),
+                        ]}
                         numberOfLines={2}
                       >
                         {course.title}
                       </Text>
-                      <Text style={[styles.cardMeta, { color: palette.textSecondary, textAlign }]}>
+                      <Text
+                        style={[
+                          styles.cardMeta,
+                          { color: palette.textSecondary },
+                          getMobileTextStyle(isRtl),
+                        ]}
+                      >
                         {course.channelName}
                       </Text>
                       <View style={[styles.track, { backgroundColor: palette.surfaceElevated }]}>
@@ -231,7 +280,7 @@ export function MyLearningScreen({
                           <ActivityIndicator size="small" color={palette.accent} />
                         ) : (
                           <Text style={[styles.resumeText, { color: palette.accent }]}>
-                            {pct >= 100 ? 'Review' : 'Continue'}
+                            {pct >= 100 ? ms.common.review : ms.common.continue}
                           </Text>
                         )}
                       </View>
@@ -244,8 +293,14 @@ export function MyLearningScreen({
 
         {tab === 'saved' &&
           (savedItems.length === 0 ? (
-            <Text style={[styles.empty, { color: palette.textSecondary }]}>
-              No bookmarked courses or masterclasses yet.
+            <Text
+              style={[
+                styles.empty,
+                { color: palette.textSecondary },
+                getMobileTextStyle(isRtl, { align: 'center', lineHeight: 20 }),
+              ]}
+            >
+              {ms.myLearning.noSaved}
             </Text>
           ) : (
             savedItems.map((entry) => (
@@ -264,13 +319,31 @@ export function MyLearningScreen({
                   { backgroundColor: palette.surface, borderColor: palette.border },
                 ]}
               >
-                <Text style={[styles.catLabel, { color: palette.accent, textAlign }]}>
-                  {entry.type}
+                <Text
+                  style={[
+                    styles.catLabel,
+                    { color: palette.accent },
+                    getMobileTextStyle(isRtl),
+                  ]}
+                >
+                  {entry.type === 'masterclass' ? ms.tabs.masterclass : ms.tabs.courses}
                 </Text>
-                <Text style={[styles.cardTitle, { color: palette.textPrimary, textAlign }]}>
+                <Text
+                  style={[
+                    styles.cardTitle,
+                    { color: palette.textPrimary },
+                    getMobileTextStyle(isRtl, { lineHeight: 20 }),
+                  ]}
+                >
                   {entry.item.title}
                 </Text>
-                <Text style={[styles.cardMeta, { color: palette.textSecondary, textAlign }]}>
+                <Text
+                  style={[
+                    styles.cardMeta,
+                    { color: palette.textSecondary },
+                    getMobileTextStyle(isRtl),
+                  ]}
+                >
                   {entry.item.channelName}
                 </Text>
               </Pressable>
@@ -279,8 +352,14 @@ export function MyLearningScreen({
 
         {tab === 'certificates' &&
           (certificates.length === 0 ? (
-            <Text style={[styles.empty, { color: palette.textSecondary }]}>
-              Complete all lessons in a Course or Project to earn a verified certificate.
+            <Text
+              style={[
+                styles.empty,
+                { color: palette.textSecondary },
+                getMobileTextStyle(isRtl, { align: 'center', lineHeight: 20 }),
+              ]}
+            >
+              {ms.myLearning.noCerts}
             </Text>
           ) : (
             certificates.map((cert) => (
@@ -297,10 +376,22 @@ export function MyLearningScreen({
                     {cert.certificateId}
                   </Text>
                 </View>
-                <Text style={[styles.cardTitle, { color: palette.textPrimary, textAlign }]}>
+                <Text
+                  style={[
+                    styles.cardTitle,
+                    { color: palette.textPrimary },
+                    getMobileTextStyle(isRtl, { lineHeight: 20 }),
+                  ]}
+                >
                   {cert.courseTitle}
                 </Text>
-                <Text style={[styles.cardMeta, { color: palette.textSecondary, textAlign }]}>
+                <Text
+                  style={[
+                    styles.cardMeta,
+                    { color: palette.textSecondary },
+                    getMobileTextStyle(isRtl),
+                  ]}
+                >
                   {cert.creatorName} · {new Date(cert.issuedAt).toLocaleDateString()}
                 </Text>
                 <Pressable
@@ -311,7 +402,7 @@ export function MyLearningScreen({
                     <ActivityIndicator size="small" color={palette.accent} />
                   ) : (
                     <Text style={[styles.outlineBtnText, { color: palette.accent }]}>
-                      {t.common.verify}
+                      {ms.common.verify}
                     </Text>
                   )}
                 </Pressable>

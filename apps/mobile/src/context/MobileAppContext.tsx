@@ -43,6 +43,7 @@ import {
   type MobileThemeMode,
   type MobileThemePalette,
 } from '../config/theme.ts';
+import { MOBILE_STRINGS, type MobileStrings } from '../config/mobileStrings.ts';
 import { syncOfflineProgressViaApi } from '../services/mobileApi.ts';
 import { mobileAuth } from '../services/mobileFirebase.ts';
 import {
@@ -72,6 +73,7 @@ import {
 const THEME_STORAGE_KEY = 'skilliq_mobile_theme';
 const LANG_STORAGE_KEY = 'skilliq_mobile_language';
 const WELCOME_SEEN_STORAGE_KEY = 'skilliq_mobile_welcome_seen';
+const REMINDER_TIME_STORAGE_KEY = 'skilliq_mobile_reminder_time';
 
 const DICTIONARIES: Record<MobileLanguageCode, TranslationDictionary> = { en, fr, es, ar };
 
@@ -91,8 +93,11 @@ interface MobileAppContextValue {
   direction: 'ltr' | 'rtl';
   isRtl: boolean;
   t: TranslationDictionary;
+  ms: MobileStrings;
   setTheme: (mode: MobileThemeMode) => Promise<void>;
   setLanguage: (lang: MobileLanguageCode) => Promise<void>;
+  reminderTime: string;
+  setReminderTime: (time: string) => Promise<void>;
 
   // Onboarding Welcome state
   welcomeSeen: boolean;
@@ -175,6 +180,7 @@ export function MobileAppProvider({ children }: { children: React.ReactNode }) {
 
   const [welcomeSeen, setWelcomeSeen] = useState(true);
   const [welcomeLoading, setWelcomeLoading] = useState(true);
+  const [reminderTime, setReminderTimeState] = useState('19:00');
   const [googleAuthError, setGoogleAuthError] = useState<string | null>(null);
 
   const [categories, setCategories] = useState<Category[]>([]);
@@ -201,10 +207,11 @@ export function MobileAppProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     void (async () => {
       try {
-        const [savedTheme, savedLang, savedWelcome] = await Promise.all([
+        const [savedTheme, savedLang, savedWelcome, savedReminderTime] = await Promise.all([
           AsyncStorage.getItem(THEME_STORAGE_KEY),
           AsyncStorage.getItem(LANG_STORAGE_KEY),
           AsyncStorage.getItem(WELCOME_SEEN_STORAGE_KEY),
+          AsyncStorage.getItem(REMINDER_TIME_STORAGE_KEY),
         ]);
         if (savedTheme === 'light' || savedTheme === 'dark') setThemeState(savedTheme);
         if (
@@ -214,6 +221,9 @@ export function MobileAppProvider({ children }: { children: React.ReactNode }) {
           savedLang === 'ar'
         ) {
           setLanguageState(savedLang);
+        }
+        if (savedReminderTime && /^\d{2}:\d{2}$/.test(savedReminderTime)) {
+          setReminderTimeState(savedReminderTime);
         }
         setWelcomeSeen(savedWelcome === '1');
       } catch {
@@ -380,6 +390,12 @@ export function MobileAppProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const setReminderTime = useCallback(async (time: string) => {
+    if (!/^\d{2}:\d{2}$/.test(time)) return;
+    setReminderTimeState(time);
+    await AsyncStorage.setItem(REMINDER_TIME_STORAGE_KEY, time).catch(() => {});
+  }, []);
+
   const markWelcomeSeen = useCallback(async () => {
     setWelcomeSeen(true);
     await AsyncStorage.setItem(WELCOME_SEEN_STORAGE_KEY, '1').catch(() => {});
@@ -524,8 +540,11 @@ export function MobileAppProvider({ children }: { children: React.ReactNode }) {
       direction,
       isRtl: direction === 'rtl',
       t: DICTIONARIES[language],
+      ms: MOBILE_STRINGS[language],
       setTheme,
       setLanguage,
+      reminderTime,
+      setReminderTime,
       welcomeSeen,
       welcomeLoading,
       markWelcomeSeen,
@@ -573,6 +592,8 @@ export function MobileAppProvider({ children }: { children: React.ReactNode }) {
       direction,
       setTheme,
       setLanguage,
+      reminderTime,
+      setReminderTime,
       welcomeSeen,
       welcomeLoading,
       markWelcomeSeen,

@@ -7,7 +7,7 @@ import {
 } from '../config/firebaseMobileConfig.ts';
 
 export const MOBILE_OAUTH_CALLBACK_URI = 'skilliq://oauth/callback';
-const DEFAULT_AUTH_BRIDGE_BASE_URL = 'https://www.skilliq1337.online';
+const DEFAULT_AUTH_BRIDGE_BASE_URL = 'https://skilliq-1337.vercel.app';
 const OAUTH_STATE_STORE_KEY = 'skilliq_mobile_google_oauth_state';
 const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 

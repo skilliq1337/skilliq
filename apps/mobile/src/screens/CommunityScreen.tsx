@@ -1,7 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Alert,
   FlatList,
   Pressable,
   StyleSheet,
@@ -19,6 +18,8 @@ import {
 } from '../../../../src/shared/chatMedia.ts';
 import { formatChatErrorMessage } from '../../../../src/shared/chatUnread.ts';
 import { computeUserUnlockStatus } from '../../../../src/shared/unlocks.ts';
+import { useMobileNotify } from '../components/MobileNotificationHost.tsx';
+import { getMobileTextStyle } from '../config/mobileStrings.ts';
 import { useMobileApp } from '../context/MobileAppContext.tsx';
 import {
   createOrOpenMobileDirectChat,
@@ -42,6 +43,7 @@ export function CommunityScreen({
     palette,
     isRtl,
     t,
+    ms,
     user,
     profile,
     unlocks,
@@ -50,6 +52,7 @@ export function CommunityScreen({
     resendVerificationEmail,
     refreshVerificationState,
   } = useMobileApp();
+  const { showToast, showConfirm } = useMobileNotify();
 
   const [tab, setTab] = useState<'chats' | 'learners'>('chats');
   const [peers, setPeers] = useState<PublicLearnerProfile[]>([]);
@@ -61,7 +64,6 @@ export function CommunityScreen({
   const [roomError, setRoomError] = useState<string | null>(null);
 
   const rowDir = isRtl ? 'row-reverse' : 'row';
-  const textAlign = isRtl ? 'right' : 'left';
 
   const unlockStatus = useMemo(
     () =>
@@ -90,8 +92,8 @@ export function CommunityScreen({
         setRoomError(
           formatChatErrorMessage(
             err,
-            'Conversations require a verified email.',
-            'Verify your email to access participant-only conversations.'
+            ms.community.verifyEmailRequiredMsg,
+            ms.community.verifyEmailBanner
           )
         );
       }
@@ -100,7 +102,7 @@ export function CommunityScreen({
       unsubPeers();
       unsubRooms();
     };
-  }, [user]);
+  }, [user, ms.community.verifyEmailBanner, ms.community.verifyEmailRequiredMsg]);
 
   useEffect(() => {
     if (!activeRoom || !user) {
@@ -109,7 +111,6 @@ export function CommunityScreen({
     }
     return subscribeMobileChatMessages(activeRoom.id, (list) => {
       setMessages(list);
-      // Opportunistically mark expired 24h screenshot attachments
       for (const msg of list) {
         if (msg.attachmentDataUrl && isChatAttachmentExpired(msg)) {
           void expireMobileChatAttachment(activeRoom.id, msg.id);
@@ -128,14 +129,26 @@ export function CommunityScreen({
   const handleStartDm = async (peer: PublicLearnerProfile) => {
     if (!user) return;
     if (!user.emailVerified) {
-      Alert.alert('Email Verification Required', 'Verify your email before starting conversations.');
+      showConfirm({
+        tone: 'warning',
+        title: ms.community.verifyEmailRequiredTitle,
+        message: ms.community.verifyEmailRequiredMsg,
+        confirmLabel: ms.common.ok,
+        hideCancel: true,
+      });
       return;
     }
     if (!unlockStatus.canUseDirectMessages) {
-      Alert.alert(
-        t.community.featureLockedTitle,
-        `Earn ${unlockStatus.dmProgress.required} certificates (or VIP unlock) to start direct messages (${unlockStatus.dmProgress.current}/${unlockStatus.dmProgress.required}).`
-      );
+      showConfirm({
+        tone: 'info',
+        title: t.community.featureLockedTitle,
+        message: ms.community.dmLockedMsg(
+          unlockStatus.dmProgress.required,
+          unlockStatus.dmProgress.current
+        ),
+        confirmLabel: ms.common.ok,
+        hideCancel: true,
+      });
       return;
     }
     try {
@@ -146,7 +159,11 @@ export function CommunityScreen({
       setActiveRoom(room);
       setTab('chats');
     } catch (err) {
-      Alert.alert('Cannot Start Chat', err instanceof Error ? err.message : 'Unable to open chat.');
+      showToast({
+        tone: 'error',
+        title: ms.community.cannotStartChat,
+        message: err instanceof Error ? err.message : ms.community.cannotStartChat,
+      });
     }
   };
 
@@ -163,7 +180,11 @@ export function CommunityScreen({
       });
     } catch (err) {
       setDraft(text);
-      Alert.alert('Send Failed', formatChatErrorMessage(err, 'Unable to send message.', 'Permission denied.'));
+      showToast({
+        tone: 'error',
+        title: ms.community.sendFailed,
+        message: formatChatErrorMessage(err, ms.community.sendFailed, ms.community.verifyEmailBanner),
+      });
     }
   };
 
@@ -175,16 +196,17 @@ export function CommunityScreen({
 
   const handleDeleteMsg = (msg: ChatMessage) => {
     if (!user || !activeRoom || msg.senderId !== user.uid) return;
-    Alert.alert('Delete Message', 'Delete your message from this conversation?', [
-      { text: t.common.cancel, style: 'cancel' },
-      {
-        text: t.common.delete,
-        style: 'destructive',
-        onPress: () => {
-          void deleteMobileChatMessage(activeRoom.id, msg.id).catch(() => {});
-        },
+    showConfirm({
+      tone: 'warning',
+      title: ms.community.deleteMsgTitle,
+      message: ms.community.deleteMsgConfirm,
+      cancelLabel: ms.common.cancel,
+      confirmLabel: ms.common.delete,
+      destructive: true,
+      onConfirm: () => {
+        void deleteMobileChatMessage(activeRoom.id, msg.id).catch(() => {});
       },
-    ]);
+    });
   };
 
   if (!user) {
@@ -192,15 +214,31 @@ export function CommunityScreen({
       <SafeAreaView style={[styles.root, { backgroundColor: palette.background }]} edges={['top']}>
         <View style={styles.authGate}>
           <Ionicons name="chatbubbles-outline" size={48} color={palette.accent} />
-          <Text style={[styles.authTitle, { color: palette.textPrimary }]}>{t.community.title}</Text>
-          <Text style={[styles.authSub, { color: palette.textSecondary }]}>
-            Sign in with a verified account to join participant-only learner conversations.
+          <Text
+            style={[
+              styles.authTitle,
+              { color: palette.textPrimary },
+              getMobileTextStyle(isRtl, { align: 'center' }),
+            ]}
+          >
+            {t.community.title}
+          </Text>
+          <Text
+            style={[
+              styles.authSub,
+              { color: palette.textSecondary },
+              getMobileTextStyle(isRtl, { align: 'center', lineHeight: 20 }),
+            ]}
+          >
+            {ms.community.authSub}
           </Text>
           <Pressable
             onPress={onOpenAuth}
             style={[styles.primaryBtn, { backgroundColor: palette.accent }]}
           >
-            <Text style={[styles.primaryBtnText, { color: palette.accentText }]}>{t.nav.signIn}</Text>
+            <Text style={[styles.primaryBtnText, { color: palette.accentText }]}>
+              {ms.common.signIn}
+            </Text>
           </Pressable>
         </View>
       </SafeAreaView>
@@ -226,11 +264,24 @@ export function CommunityScreen({
             <Ionicons name={isRtl ? 'arrow-forward' : 'arrow-back'} size={24} color={palette.textPrimary} />
           </Pressable>
           <View style={styles.chatHeaderMeta}>
-            <Text style={[styles.roomTitle, { color: palette.textPrimary, textAlign }]} numberOfLines={1}>
+            <Text
+              style={[
+                styles.roomTitle,
+                { color: palette.textPrimary },
+                getMobileTextStyle(isRtl),
+              ]}
+              numberOfLines={1}
+            >
               {otherTitle}
             </Text>
-            <Text style={[styles.roomSub, { color: palette.textMuted, textAlign }]}>
-              Participant-only · {activeRoom.participantIds.length} members
+            <Text
+              style={[
+                styles.roomSub,
+                { color: palette.textMuted },
+                getMobileTextStyle(isRtl),
+              ]}
+            >
+              {ms.community.participantOnly(activeRoom.participantIds.length)}
             </Text>
           </View>
         </View>
@@ -260,16 +311,34 @@ export function CommunityScreen({
                   </Text>
                 )}
                 {item.attachmentDataUrl && !expired ? (
-                  <Text style={[styles.msgText, { color: mine ? '#FFFFFF' : palette.textSecondary }]}>
-                    [Screenshot attachment — view on desktop/web]
+                  <Text
+                    style={[
+                      styles.msgText,
+                      { color: mine ? '#FFFFFF' : palette.textSecondary },
+                      getMobileTextStyle(isRtl, { lineHeight: 20 }),
+                    ]}
+                  >
+                    {ms.community.attachmentDesktopOnly}
                   </Text>
                 ) : item.attachmentExpired ? (
-                  <Text style={[styles.msgText, { color: mine ? '#DBEAFE' : palette.textMuted }]}>
-                    Screenshot expired (24h limit)
+                  <Text
+                    style={[
+                      styles.msgText,
+                      { color: mine ? '#DBEAFE' : palette.textMuted },
+                      getMobileTextStyle(isRtl, { lineHeight: 20 }),
+                    ]}
+                  >
+                    {ms.community.attachmentExpired}
                   </Text>
                 ) : null}
                 {item.text ? (
-                  <Text style={[styles.msgText, { color: mine ? '#FFFFFF' : palette.textPrimary, textAlign }]}>
+                  <Text
+                    style={[
+                      styles.msgText,
+                      { color: mine ? '#FFFFFF' : palette.textPrimary },
+                      getMobileTextStyle(isRtl, { lineHeight: 20 }),
+                    ]}
+                  >
                     {item.text}
                   </Text>
                 ) : null}
@@ -311,15 +380,15 @@ export function CommunityScreen({
           <TextInput
             value={draft}
             onChangeText={setDraft}
-            placeholder="Write a message..."
+            placeholder={ms.community.writeMessagePlaceholder}
             placeholderTextColor={palette.textMuted}
             style={[
               styles.composerInput,
               {
                 backgroundColor: palette.inputBg,
                 color: palette.textPrimary,
-                textAlign,
               },
+              getMobileTextStyle(isRtl),
             ]}
           />
           <Pressable
@@ -346,22 +415,38 @@ export function CommunityScreen({
               />
             </Pressable>
           )}
-          <Text style={[styles.heading, { color: palette.textPrimary, textAlign }]}>
+          <Text
+            style={[
+              styles.heading,
+              { color: palette.textPrimary },
+              getMobileTextStyle(isRtl),
+            ]}
+          >
             {t.community.title}
           </Text>
         </View>
 
         {!user.emailVerified && (
           <View style={[styles.warnBox, { backgroundColor: palette.warningSoft }]}>
-            <Text style={[styles.warnText, { color: palette.warning }]}>
-              Email verification is required for private conversations.
+            <Text
+              style={[
+                styles.warnText,
+                { color: palette.warning },
+                getMobileTextStyle(isRtl, { lineHeight: 18 }),
+              ]}
+            >
+              {ms.community.verifyEmailBanner}
             </Text>
-            <View style={styles.warnActions}>
+            <View style={[styles.warnActions, { flexDirection: rowDir }]}>
               <Pressable onPress={() => void resendVerificationEmail()}>
-                <Text style={[styles.warnLink, { color: palette.warning }]}>Resend</Text>
+                <Text style={[styles.warnLink, { color: palette.warning }]}>
+                  {ms.common.resend}
+                </Text>
               </Pressable>
               <Pressable onPress={() => void refreshVerificationState()}>
-                <Text style={[styles.warnLink, { color: palette.warning }]}>Refresh</Text>
+                <Text style={[styles.warnLink, { color: palette.warning }]}>
+                  {ms.common.refresh}
+                </Text>
               </Pressable>
             </View>
           </View>
@@ -412,15 +497,23 @@ export function CommunityScreen({
                 backgroundColor: palette.inputBg,
                 borderColor: palette.border,
                 color: palette.textPrimary,
-                textAlign,
               },
+              getMobileTextStyle(isRtl),
             ]}
           />
         )}
       </View>
 
       {roomError && tab === 'chats' && (
-        <Text style={[styles.errorText, { color: palette.error }]}>{roomError}</Text>
+        <Text
+          style={[
+            styles.errorText,
+            { color: palette.error },
+            getMobileTextStyle(isRtl),
+          ]}
+        >
+          {roomError}
+        </Text>
       )}
 
       {tab === 'chats' ? (
@@ -429,7 +522,13 @@ export function CommunityScreen({
           keyExtractor={(r) => r.id}
           contentContainerStyle={styles.listContent}
           ListEmptyComponent={
-            <Text style={[styles.emptyText, { color: palette.textSecondary }]}>
+            <Text
+              style={[
+                styles.emptyText,
+                { color: palette.textSecondary },
+                getMobileTextStyle(isRtl, { align: 'center' }),
+              ]}
+            >
               {t.community.noRoomsYet}
             </Text>
           }
@@ -456,17 +555,31 @@ export function CommunityScreen({
                   />
                 </View>
                 <View style={styles.cardInfo}>
-                  <Text style={[styles.roomTitle, { color: palette.textPrimary, textAlign }]}>
+                  <Text
+                    style={[
+                      styles.roomTitle,
+                      { color: palette.textPrimary },
+                      getMobileTextStyle(isRtl),
+                    ]}
+                  >
                     {displayName}
                   </Text>
                   <Text
-                    style={[styles.roomSub, { color: palette.textSecondary, textAlign }]}
+                    style={[
+                      styles.roomSub,
+                      { color: palette.textSecondary },
+                      getMobileTextStyle(isRtl),
+                    ]}
                     numberOfLines={1}
                   >
-                    {preview || `${item.participantIds.length} participants`}
+                    {preview || ms.community.participantsCount(item.participantIds.length)}
                   </Text>
                 </View>
-                <Ionicons name="chevron-forward" size={18} color={palette.textMuted} />
+                <Ionicons
+                  name={isRtl ? 'chevron-back' : 'chevron-forward'}
+                  size={18}
+                  color={palette.textMuted}
+                />
               </Pressable>
             );
           }}
@@ -477,7 +590,13 @@ export function CommunityScreen({
           keyExtractor={(p) => p.uid}
           contentContainerStyle={styles.listContent}
           ListEmptyComponent={
-            <Text style={[styles.emptyText, { color: palette.textSecondary }]}>
+            <Text
+              style={[
+                styles.emptyText,
+                { color: palette.textSecondary },
+                getMobileTextStyle(isRtl, { align: 'center' }),
+              ]}
+            >
               {t.community.noOtherLearnersYet}
             </Text>
           }
@@ -496,12 +615,24 @@ export function CommunityScreen({
                   </Text>
                 </View>
                 <View style={styles.cardInfo}>
-                  <Text style={[styles.roomTitle, { color: palette.textPrimary, textAlign }]}>
+                  <Text
+                    style={[
+                      styles.roomTitle,
+                      { color: palette.textPrimary },
+                      getMobileTextStyle(isRtl),
+                    ]}
+                  >
                     {item.fullName}
                   </Text>
-                  <Text style={[styles.roomSub, { color: palette.textSecondary, textAlign }]}>
-                    {item.level ? `Lvl ${item.level}` : 'Learner'}
-                    {item.totalXp !== undefined ? ` · ${item.totalXp} XP` : ''}
+                  <Text
+                    style={[
+                      styles.roomSub,
+                      { color: palette.textSecondary },
+                      getMobileTextStyle(isRtl),
+                    ]}
+                  >
+                    {item.level ? `${t.common.level} ${item.level}` : ms.community.learnerFallback}
+                    {item.totalXp !== undefined ? ` · ${item.totalXp} ${t.common.xp}` : ''}
                   </Text>
                 </View>
                 <Pressable
@@ -520,7 +651,7 @@ export function CommunityScreen({
                       { color: canDm ? '#FFFFFF' : palette.textMuted },
                     ]}
                   >
-                    {canDm ? 'Message' : 'Closed'}
+                    {canDm ? ms.community.messageBtn : ms.community.closedBtn}
                   </Text>
                 </Pressable>
               </View>
@@ -554,7 +685,7 @@ const styles = StyleSheet.create({
   },
   warnBox: { borderRadius: 12, padding: 12, gap: 6 },
   warnText: { fontSize: 13, fontWeight: '600' },
-  warnActions: { flexDirection: 'row', gap: 16 },
+  warnActions: { gap: 16 },
   warnLink: { fontSize: 13, fontWeight: '800' },
   errorText: { paddingHorizontal: 16, paddingTop: 10, fontSize: 13 },
   listContent: { padding: 16, gap: 10, paddingBottom: 32 },

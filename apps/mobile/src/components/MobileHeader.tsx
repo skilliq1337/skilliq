@@ -16,7 +16,7 @@ export function MobileHeader({
   onOpenProfile,
   onOpenAuth,
 }: MobileHeaderProps) {
-  const { palette, theme, isRtl, isOnline, user, profile, t } = useMobileApp();
+  const { palette, theme, isRtl, isOnline, user, profile, ms } = useMobileApp();
   const rowDir = isRtl ? 'row-reverse' : 'row';
   const initial = (profile?.fullName || user?.displayName || user?.email || 'S')
     .charAt(0)
@@ -53,7 +53,7 @@ export function MobileHeader({
         {onOpenMyLearning && (
           <Pressable
             onPress={onOpenMyLearning}
-            accessibilityLabel={t.nav.myLearning}
+            accessibilityLabel={ms.settings.myLearningTitle}
             style={[
               styles.iconBtn,
               { backgroundColor: palette.surfaceElevated, borderColor: palette.border },
@@ -67,7 +67,7 @@ export function MobileHeader({
         {onOpenCommunity && (
           <Pressable
             onPress={onOpenCommunity}
-            accessibilityLabel={t.nav.community}
+            accessibilityLabel={ms.settings.communityTitle}
             style={[
               styles.iconBtn,
               { backgroundColor: palette.surfaceElevated, borderColor: palette.border },
@@ -81,7 +81,7 @@ export function MobileHeader({
         {user ? (
           <Pressable
             onPress={onOpenProfile}
-            accessibilityLabel={t.nav.profile}
+            accessibilityLabel={ms.tabs.profile}
             style={[
               styles.avatarBtn,
               { backgroundColor: palette.accentSoft, borderColor: palette.accent },
@@ -96,7 +96,7 @@ export function MobileHeader({
             style={[styles.signInBtn, { backgroundColor: palette.accent }]}
           >
             <Text style={[styles.signInText, { color: palette.accentText }]}>
-              {t.nav.signIn}
+              {ms.common.signIn}
             </Text>
           </Pressable>
         )}

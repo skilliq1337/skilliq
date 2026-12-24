@@ -10,6 +10,8 @@ import {
   validateMobileApiBaseUrl,
 } from '../config/firebaseMobileConfig.ts';
 
+export const DEFAULT_MOBILE_API_BASE_URL = 'https://skilliq-1337.vercel.app';
+
 export class MobileApiError extends Error {
   readonly status?: number;
   readonly code: 'MISSING_BASE_URL' | 'INVALID_PATH' | 'NETWORK' | 'TIMEOUT' | 'HTTP';
@@ -53,13 +55,8 @@ export async function mobileApiRequest<T>(
   } = {}
 ): Promise<T> {
   const cleanPath = normalizeEndpointPath(endpointPath);
-  const rawBase = options.baseUrlOverride ?? getOptionalMobileApiBaseUrl();
-  if (!rawBase) {
-    throw new MobileApiError(
-      'Backend API URL is not configured (EXPO_PUBLIC_API_BASE_URL).',
-      'MISSING_BASE_URL'
-    );
-  }
+  const rawBase =
+    options.baseUrlOverride ?? getOptionalMobileApiBaseUrl() ?? DEFAULT_MOBILE_API_BASE_URL;
   const baseUrl = validateMobileApiBaseUrl(rawBase);
 
   const headers: Record<string, string> = {
@@ -100,6 +97,17 @@ export async function mobileApiRequest<T>(
     }
 
     if (!res.ok) {
+      // Automatic fallback if an older APK build still targets skilliq1337.online and receives 404
+      if (
+        res.status === 404 &&
+        !options.baseUrlOverride &&
+        baseUrl.includes('skilliq1337.online')
+      ) {
+        return mobileApiRequest<T>(cleanPath, {
+          ...options,
+          baseUrlOverride: DEFAULT_MOBILE_API_BASE_URL,
+        });
+      }
       const errObj =
         parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
       const msg =
@@ -125,19 +133,22 @@ export async function mobileApiRequest<T>(
 }
 
 export interface CompleteLessonResponse {
-  validated: boolean;
+  verified?: boolean;
+  validated?: boolean;
   persistedByServer?: boolean;
   isDuplicate?: boolean;
   watchedSeconds: number;
   watchedPercent: number;
-  lessonCompleted: boolean;
+  lessonCompleted?: boolean;
   courseCompleted: boolean;
   awardedXp: number;
+  certificate?: Certificate | null;
   certificateId?: string | null;
 }
 
 export function completeLessonViaApi(params: {
   token: string;
+  itemType?: 'course' | 'masterclass';
   courseId: string;
   courseTitle: string;
   creatorName: string;
@@ -152,12 +163,12 @@ export function completeLessonViaApi(params: {
   xpPerLesson?: number;
   xpPerCourse?: number;
 }) {
-  const { token, ...payload } = params;
+  const { token, itemType = 'course', ...payload } = params;
   return mobileApiRequest<CompleteLessonResponse>('/api/learning/complete-lesson', {
     method: 'POST',
     token,
     body: {
-      itemType: 'course',
+      itemType,
       ...payload,
     },
   });

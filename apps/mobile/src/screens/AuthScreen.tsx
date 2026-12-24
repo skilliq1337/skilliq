@@ -18,6 +18,7 @@ import {
   GMAIL_ONLY_ERROR_CODE,
   isAllowedGmailAddress,
 } from '../../../../src/shared/authValidation.ts';
+import { getMobileTextStyle } from '../config/mobileStrings.ts';
 import { useMobileApp } from '../context/MobileAppContext.tsx';
 
 type AuthMode = 'login' | 'register' | 'forgot';
@@ -34,6 +35,7 @@ export function AuthScreen({ onDone, onShowWelcome, isModal = false }: AuthScree
     theme,
     isRtl,
     t,
+    ms,
     user,
     googleAuthError,
     clearGoogleAuthError,
@@ -53,7 +55,6 @@ export function AuthScreen({ onDone, onShowWelcome, isModal = false }: AuthScree
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
 
-  const textAlign = isRtl ? 'right' : 'left';
   const rowDir = isRtl ? 'row-reverse' : 'row';
 
   useEffect(() => {
@@ -76,12 +77,10 @@ export function AuthScreen({ onDone, onShowWelcome, isModal = false }: AuthScree
     setGoogleBusy(true);
     try {
       await signInWithGoogle();
-      setNoticeMsg('Complete Google sign-in in your browser, then you will return automatically.');
+      setNoticeMsg(ms.auth.googleBrowserNotice);
     } catch (err) {
       setErrorMsg(
-        err instanceof Error
-          ? err.message
-          : 'Unable to launch Google sign-in. You can also sign in with your @gmail.com email and password below.'
+        err instanceof Error ? err.message : ms.auth.googleLaunchFallback
       );
     } finally {
       setGoogleBusy(false);
@@ -95,7 +94,7 @@ export function AuthScreen({ onDone, onShowWelcome, isModal = false }: AuthScree
     const cleanEmail = email.trim().toLowerCase();
 
     if (!cleanEmail) {
-      setErrorMsg('Please enter your @gmail.com email address.');
+      setErrorMsg(ms.auth.enterGmailError);
       return;
     }
 
@@ -105,7 +104,7 @@ export function AuthScreen({ onDone, onShowWelcome, isModal = false }: AuthScree
     }
 
     if (mode !== 'forgot' && password.length < 6) {
-      setErrorMsg('Password must be at least 6 characters.');
+      setErrorMsg(ms.auth.passwordLengthError);
       return;
     }
 
@@ -127,11 +126,11 @@ export function AuthScreen({ onDone, onShowWelcome, isModal = false }: AuthScree
       if (code === GMAIL_ONLY_ERROR_CODE) {
         setErrorMsg(t.auth.gmailOnlyError);
       } else if (code === 'auth/invalid-credential' || code === 'auth/wrong-password') {
-        setErrorMsg('Incorrect email or password.');
+        setErrorMsg(ms.auth.invalidCredsError);
       } else if (code === 'auth/email-already-in-use') {
-        setErrorMsg('This @gmail.com address is already registered.');
+        setErrorMsg(ms.auth.emailInUseError);
       } else {
-        setErrorMsg(err instanceof Error ? err.message : 'Authentication failed.');
+        setErrorMsg(err instanceof Error ? err.message : ms.auth.authFailedError);
       }
     } finally {
       setBusy(false);
@@ -171,8 +170,14 @@ export function AuthScreen({ onDone, onShowWelcome, isModal = false }: AuthScree
               style={styles.logo}
               resizeMode="contain"
             />
-            <Text style={[styles.tagline, { color: palette.textSecondary }]}>
-              Structured Virtual School · Courses, Projects & MasterClasses
+            <Text
+              style={[
+                styles.tagline,
+                { color: palette.textSecondary },
+                getMobileTextStyle(isRtl, { align: 'center', lineHeight: 19 }),
+              ]}
+            >
+              {ms.auth.tagline}
             </Text>
           </View>
 
@@ -182,19 +187,31 @@ export function AuthScreen({ onDone, onShowWelcome, isModal = false }: AuthScree
               { backgroundColor: palette.surface, borderColor: palette.border },
             ]}
           >
-            <Text style={[styles.title, { color: palette.textPrimary, textAlign }]}>
+            <Text
+              style={[
+                styles.title,
+                { color: palette.textPrimary },
+                getMobileTextStyle(isRtl, { lineHeight: 28 }),
+              ]}
+            >
               {mode === 'login'
-                ? 'Sign in to SKILLIQ'
+                ? ms.auth.signInTitle
                 : mode === 'register'
-                  ? 'Create Student Account'
-                  : 'Reset Password'}
+                  ? ms.auth.registerTitle
+                  : ms.auth.resetTitle}
             </Text>
-            <Text style={[styles.subtitle, { color: palette.textSecondary, textAlign }]}>
+            <Text
+              style={[
+                styles.subtitle,
+                { color: palette.textSecondary },
+                getMobileTextStyle(isRtl, { lineHeight: 19 }),
+              ]}
+            >
               {mode === 'login'
-                ? 'Sign in to unlock Courses, Projects, MasterClasses, progress sync, and certificates.'
+                ? ms.auth.signInSubtitle
                 : mode === 'register'
                   ? t.auth.gmailOnlyHint
-                  : 'Enter your registered @gmail.com address to receive a password reset link.'}
+                  : ms.auth.resetSubtitle}
             </Text>
 
             {/* Google Gmail Sign-In Button */}
@@ -209,6 +226,7 @@ export function AuthScreen({ onDone, onShowWelcome, isModal = false }: AuthScree
                       backgroundColor: '#FFFFFF',
                       borderColor: palette.border,
                       opacity: googleBusy ? 0.7 : 1,
+                      flexDirection: rowDir,
                     },
                   ]}
                 >
@@ -219,12 +237,20 @@ export function AuthScreen({ onDone, onShowWelcome, isModal = false }: AuthScree
                       <Text style={styles.googleG}>G</Text>
                     </View>
                   )}
-                  <Text style={styles.googleText}>Continue with Google (Gmail)</Text>
+                  <Text style={styles.googleText}>{ms.auth.continueWithGoogle}</Text>
                 </Pressable>
 
                 <View style={styles.dividerRow}>
                   <View style={[styles.dividerLine, { backgroundColor: palette.border }]} />
-                  <Text style={[styles.dividerText, { color: palette.textMuted }]}>or with email</Text>
+                  <Text
+                    style={[
+                      styles.dividerText,
+                      { color: palette.textMuted },
+                      getMobileTextStyle(isRtl, { align: 'center' }),
+                    ]}
+                  >
+                    {ms.auth.orWithEmail}
+                  </Text>
                   <View style={[styles.dividerLine, { backgroundColor: palette.border }]} />
                 </View>
               </>
@@ -232,13 +258,19 @@ export function AuthScreen({ onDone, onShowWelcome, isModal = false }: AuthScree
 
             {mode === 'register' && (
               <View style={styles.field}>
-                <Text style={[styles.label, { color: palette.textSecondary, textAlign }]}>
+                <Text
+                  style={[
+                    styles.label,
+                    { color: palette.textSecondary },
+                    getMobileTextStyle(isRtl),
+                  ]}
+                >
                   {t.auth.fullNameLabel}
                 </Text>
                 <TextInput
                   value={fullName}
                   onChangeText={setFullName}
-                  placeholder="Alex Learner"
+                  placeholder={ms.auth.fullNamePlaceholder}
                   placeholderTextColor={palette.textMuted}
                   autoCapitalize="words"
                   style={[
@@ -247,16 +279,22 @@ export function AuthScreen({ onDone, onShowWelcome, isModal = false }: AuthScree
                       backgroundColor: palette.inputBg,
                       borderColor: palette.border,
                       color: palette.textPrimary,
-                      textAlign,
                     },
+                    getMobileTextStyle(isRtl),
                   ]}
                 />
               </View>
             )}
 
             <View style={styles.field}>
-              <Text style={[styles.label, { color: palette.textSecondary, textAlign }]}>
-                Gmail Address
+              <Text
+                style={[
+                  styles.label,
+                  { color: palette.textSecondary },
+                  getMobileTextStyle(isRtl),
+                ]}
+              >
+                {ms.auth.gmailLabel}
               </Text>
               <TextInput
                 value={email}
@@ -272,7 +310,7 @@ export function AuthScreen({ onDone, onShowWelcome, isModal = false }: AuthScree
                     backgroundColor: palette.inputBg,
                     borderColor: palette.border,
                     color: palette.textPrimary,
-                    textAlign,
+                    textAlign: isRtl ? 'right' : 'left',
                   },
                 ]}
               />
@@ -280,7 +318,13 @@ export function AuthScreen({ onDone, onShowWelcome, isModal = false }: AuthScree
 
             {mode !== 'forgot' && (
               <View style={styles.field}>
-                <Text style={[styles.label, { color: palette.textSecondary, textAlign }]}>
+                <Text
+                  style={[
+                    styles.label,
+                    { color: palette.textSecondary },
+                    getMobileTextStyle(isRtl),
+                  ]}
+                >
                   {t.auth.passwordLabel}
                 </Text>
                 <View
@@ -300,7 +344,13 @@ export function AuthScreen({ onDone, onShowWelcome, isModal = false }: AuthScree
                     placeholderTextColor={palette.textMuted}
                     secureTextEntry={!showPassword}
                     autoCapitalize="none"
-                    style={[styles.passwordInput, { color: palette.textPrimary, textAlign }]}
+                    style={[
+                      styles.passwordInput,
+                      {
+                        color: palette.textPrimary,
+                        textAlign: isRtl ? 'right' : 'left',
+                      },
+                    ]}
                   />
                   <Pressable onPress={() => setShowPassword((s) => !s)} hitSlop={8}>
                     <Ionicons
@@ -314,15 +364,31 @@ export function AuthScreen({ onDone, onShowWelcome, isModal = false }: AuthScree
             )}
 
             {errorMsg && (
-              <View style={[styles.banner, { backgroundColor: palette.errorSoft }]}>
+              <View style={[styles.banner, { backgroundColor: palette.errorSoft, flexDirection: rowDir }]}>
                 <Ionicons name="alert-circle" size={16} color={palette.error} />
-                <Text style={[styles.bannerText, { color: palette.error }]}>{errorMsg}</Text>
+                <Text
+                  style={[
+                    styles.bannerText,
+                    { color: palette.error },
+                    getMobileTextStyle(isRtl, { lineHeight: 18 }),
+                  ]}
+                >
+                  {errorMsg}
+                </Text>
               </View>
             )}
             {noticeMsg && (
-              <View style={[styles.banner, { backgroundColor: palette.successSoft }]}>
+              <View style={[styles.banner, { backgroundColor: palette.successSoft, flexDirection: rowDir }]}>
                 <Ionicons name="checkmark-circle" size={16} color={palette.success} />
-                <Text style={[styles.bannerText, { color: palette.success }]}>{noticeMsg}</Text>
+                <Text
+                  style={[
+                    styles.bannerText,
+                    { color: palette.success },
+                    getMobileTextStyle(isRtl, { lineHeight: 18 }),
+                  ]}
+                >
+                  {noticeMsg}
+                </Text>
               </View>
             )}
 
@@ -339,10 +405,10 @@ export function AuthScreen({ onDone, onShowWelcome, isModal = false }: AuthScree
               ) : (
                 <Text style={[styles.primaryBtnText, { color: palette.accentText }]}>
                   {mode === 'login'
-                    ? 'Sign In'
+                    ? ms.auth.signInBtn
                     : mode === 'register'
-                      ? 'Create Account'
-                      : 'Send Reset Link'}
+                      ? ms.auth.createAccountBtn
+                      : ms.auth.sendResetBtn}
                 </Text>
               )}
             </Pressable>
@@ -357,8 +423,14 @@ export function AuthScreen({ onDone, onShowWelcome, isModal = false }: AuthScree
                       setNoticeMsg(null);
                     }}
                   >
-                    <Text style={[styles.link, { color: palette.textSecondary }]}>
-                      Forgot password?
+                    <Text
+                      style={[
+                        styles.link,
+                        { color: palette.textSecondary },
+                        getMobileTextStyle(isRtl),
+                      ]}
+                    >
+                      {ms.auth.forgotPassword}
                     </Text>
                   </Pressable>
                   <Pressable
@@ -368,7 +440,15 @@ export function AuthScreen({ onDone, onShowWelcome, isModal = false }: AuthScree
                       setNoticeMsg(null);
                     }}
                   >
-                    <Text style={[styles.link, { color: palette.accent }]}>Create Account</Text>
+                    <Text
+                      style={[
+                        styles.link,
+                        { color: palette.accent },
+                        getMobileTextStyle(isRtl),
+                      ]}
+                    >
+                      {ms.auth.createAccount}
+                    </Text>
                   </Pressable>
                 </>
               ) : (
@@ -379,17 +459,34 @@ export function AuthScreen({ onDone, onShowWelcome, isModal = false }: AuthScree
                     setNoticeMsg(null);
                   }}
                 >
-                  <Text style={[styles.link, { color: palette.accent }]}>Back to Sign In</Text>
+                  <Text
+                    style={[
+                      styles.link,
+                      { color: palette.accent },
+                      getMobileTextStyle(isRtl),
+                    ]}
+                  >
+                    {ms.auth.backToSignIn}
+                  </Text>
                 </Pressable>
               )}
             </View>
           </View>
 
           {onShowWelcome && (
-            <Pressable onPress={onShowWelcome} style={styles.welcomeLinkBtn}>
+            <Pressable
+              onPress={onShowWelcome}
+              style={[styles.welcomeLinkBtn, { flexDirection: rowDir }]}
+            >
               <Ionicons name="information-circle-outline" size={16} color={palette.accent} />
-              <Text style={[styles.welcomeLinkText, { color: palette.accent }]}>
-                How SKILLIQ works · View Welcome Guide
+              <Text
+                style={[
+                  styles.welcomeLinkText,
+                  { color: palette.accent },
+                  getMobileTextStyle(isRtl),
+                ]}
+              >
+                {ms.auth.viewWelcomeGuide}
               </Text>
             </Pressable>
           )}
@@ -423,7 +520,6 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     paddingVertical: 12,
     paddingHorizontal: 16,
-    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 10,
@@ -459,7 +555,6 @@ const styles = StyleSheet.create({
   },
   passwordInput: { flex: 1, paddingVertical: 12, fontSize: 15 },
   banner: {
-    flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
     padding: 12,
@@ -479,7 +574,6 @@ const styles = StyleSheet.create({
   },
   link: { fontSize: 13, fontWeight: '600' },
   welcomeLinkBtn: {
-    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
