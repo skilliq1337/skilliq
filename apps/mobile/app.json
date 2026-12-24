@@ -59,7 +59,8 @@
             "minSdkVersion": 24,
             "kotlinVersion": "2.0.21",
             "enableProguardInReleaseBuilds": true,
-            "enableShrinkResourcesInReleaseBuilds": true,
+            "enableShrinkResourcesInReleaseBuilds": false,
+            "extraProguardRules": "# Keep reflection-loaded Expo module registry under AGP 8 / R8 full mode\n-keep class expo.modules.ExpoModulesPackageList { *; }\n-keep class expo.modules.** { *; }\n-keepclassmembers class expo.modules.** { *; }\n-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod\n\n# React Native / Hermes / JNI\n-keep class com.facebook.react.** { *; }\n-keep class com.facebook.hermes.** { *; }\n-keep class com.facebook.jni.** { *; }\n\n# Third-party native modules without consumerProguardFiles\n-keep class com.swmansion.rnscreens.** { *; }\n-dontwarn com.swmansion.rnscreens.**\n-keep class com.th3rdwave.safeareacontext.** { *; }\n-dontwarn com.th3rdwave.safeareacontext.**\n-keep class com.reactnativecommunity.asyncstorage.** { *; }\n-dontwarn com.reactnativecommunity.asyncstorage.**\n-keep class com.reactnativecommunity.netinfo.** { *; }\n-dontwarn com.reactnativecommunity.netinfo.**\n-keep class com.reactnativecommunity.webview.** { *; }\n-dontwarn com.reactnativecommunity.webview.**\n-keep class com.zoontek.rnedgetoedge.** { *; }\n-dontwarn com.zoontek.rnedgetoedge.**",
             "usesCleartextTraffic": false
           }
         }

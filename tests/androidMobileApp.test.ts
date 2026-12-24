@@ -757,4 +757,59 @@ describe('Android Mobile App Readiness & Release Isolation', () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('protects ExpoModulesPackageList and un-proguarded native modules from R8 full-mode stripping', () => {
+    const appJsonPath = path.join(process.cwd(), 'apps/mobile/app.json');
+    const appJson = JSON.parse(fs.readFileSync(appJsonPath, 'utf8'));
+    expect(appJson.expo.android.package).toBe('edu.skilliq.mobile');
+    expect(appJson.expo.version).toBe('1.0.4');
+    expect(appJson.expo.android.versionCode).toBe(10004);
+
+    const buildPropsPlugin = appJson.expo.plugins.find(
+      (p: unknown) => Array.isArray(p) && p[0] === 'expo-build-properties'
+    );
+    expect(buildPropsPlugin).toBeTruthy();
+    const androidCfg = buildPropsPlugin[1].android;
+    expect(androidCfg.minSdkVersion).toBe(24);
+    expect(androidCfg.compileSdkVersion).toBe(35);
+    expect(androidCfg.targetSdkVersion).toBe(35);
+    expect(androidCfg.enableProguardInReleaseBuilds).toBe(true);
+    expect(androidCfg.enableShrinkResourcesInReleaseBuilds).toBe(false);
+    expect(androidCfg.extraProguardRules).toContain(
+      '-keep class expo.modules.ExpoModulesPackageList { *; }'
+    );
+    expect(androidCfg.extraProguardRules).toContain('com.swmansion.rnscreens.**');
+    expect(androidCfg.extraProguardRules).toContain('com.th3rdwave.safeareacontext.**');
+    expect(androidCfg.extraProguardRules).toContain('com.reactnativecommunity.asyncstorage.**');
+    expect(androidCfg.extraProguardRules).toContain('com.reactnativecommunity.netinfo.**');
+    expect(androidCfg.extraProguardRules).toContain('com.reactnativecommunity.webview.**');
+    expect(androidCfg.extraProguardRules).toContain('com.zoontek.rnedgetoedge.**');
+  });
+
+  it('redacts secrets, tokens, emails, and query strings in startup diagnostics', async () => {
+    const {
+      formatStartupErrorReport,
+      sanitizeStartupError,
+    } = await import('../apps/mobile/src/utils/startupDiagnostics.ts');
+    const sampleErr = new Error(
+      'Failed for user@example.com with AIzaSyDUMMYKEY12345678901234567890, Bearer secret_token_abc, eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdef123456, https://example.com/api?token=secret123'
+    );
+    const sanitized = sanitizeStartupError(sampleErr, { phase: 'app-mount', isFatal: true });
+    const report = formatStartupErrorReport(sanitized);
+
+    expect(sanitized.phase).toBe('app-mount');
+    expect(sanitized.isFatal).toBe(true);
+    expect(report).not.toContain('user@example.com');
+    expect(report).not.toContain('AIzaSyDUMMYKEY');
+    expect(report).not.toContain('secret_token_abc');
+    expect(report).not.toContain('eyJhbGciOiJIUzI1NiJ9');
+    expect(report).not.toContain('token=secret123');
+    expect(report).toContain('[REDACTED_EMAIL]');
+    expect(report).toContain('[REDACTED_API_KEY]');
+    expect(report).toContain('Bearer [REDACTED]');
+    expect(report).toContain('[REDACTED_JWT]');
+
+    const appSource = fs.readFileSync(path.join(process.cwd(), 'apps/mobile/App.tsx'), 'utf8');
+    expect(appSource).toContain('StartupErrorBoundary');
+  });
 });

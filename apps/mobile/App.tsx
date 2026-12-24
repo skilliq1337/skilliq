@@ -5,7 +5,9 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { StatusBar } from 'expo-status-bar';
 import React from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { StartupErrorBoundary } from './src/components/StartupErrorBoundary.tsx';
 import { MobileAppProvider, useMobileApp } from './src/context/MobileAppContext.tsx';
+import { setStartupPhase } from './src/utils/startupDiagnostics.ts';
 import { AuthScreen } from './src/screens/AuthScreen.tsx';
 import { CommunityScreen } from './src/screens/CommunityScreen.tsx';
 import { ExploreScreen } from './src/screens/ExploreScreen.tsx';
@@ -140,12 +142,24 @@ function MobileNavigator() {
   );
 }
 
+function ReadyMarker({ children }: { children: React.ReactNode }) {
+  React.useEffect(() => {
+    setStartupPhase('ready');
+  }, []);
+  return <>{children}</>;
+}
+
 export default function App() {
+  setStartupPhase('app-mount');
   return (
-    <SafeAreaProvider>
-      <MobileAppProvider>
-        <MobileNavigator />
-      </MobileAppProvider>
-    </SafeAreaProvider>
+    <StartupErrorBoundary>
+      <SafeAreaProvider>
+        <MobileAppProvider>
+          <ReadyMarker>
+            <MobileNavigator />
+          </ReadyMarker>
+        </MobileAppProvider>
+      </SafeAreaProvider>
+    </StartupErrorBoundary>
   );
 }
