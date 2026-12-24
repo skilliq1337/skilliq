@@ -896,6 +896,7 @@ describe('Android Mobile App Readiness & Release Isolation', () => {
     expect(playerSource).toContain('Referer: `${EMBED_APP_ORIGIN}/`');
     expect(playerSource).toContain('thirdPartyCookiesEnabled');
     expect(playerSource).toContain('controls=0&disablekb=1&fs=0');
+    expect(playerSource).toContain('cc_load_policy=0');
     expect(playerSource).not.toContain('controls=1');
     expect(playerSource).not.toContain('allowsFullscreenVideo');
     expect(playerSource).toContain('yt-shield');
@@ -905,8 +906,27 @@ describe('Android Mobile App Readiness & Release Isolation', () => {
     expect(playerSource).toContain('handleToggleMute');
     expect(playerSource).not.toContain('name="logo-youtube"');
     expect(playerSource).toContain('SPEED_OPTIONS');
+    expect(playerSource).toContain('QUALITY_IDS');
+    expect(playerSource).toContain('setPlaybackQuality');
+    expect(playerSource).toContain('setPlaybackQualityRange');
+    expect(playerSource).toContain('loadModule');
+    expect(playerSource).toContain('unloadModule');
+    expect(playerSource).toContain('focusMode');
+    expect(playerSource).toContain('landscapeRotated');
+    expect(playerSource).toContain('reportModalOpen');
+    expect(playerSource).toContain('VideoIssueType');
+    expect(playerSource).toContain('CourseCelebrationModal');
+    expect(playerSource).toContain("name={saved ? 'heart' : 'heart-outline'}");
     expect(playerSource).toContain('res.certificate?.certificateId');
     expect(playerSource).toContain('ms.player.verifyComplete');
+
+    const celebrationSource = fs.readFileSync(
+      path.join(process.cwd(), 'apps/mobile/src/components/CourseCelebrationModal.tsx'),
+      'utf8'
+    );
+    expect(celebrationSource).toContain('ms.player.congratsTitle');
+    expect(celebrationSource).toContain('ms.player.levelUpBadge');
+    expect(celebrationSource).toContain('ms.player.viewCertificates');
 
     const exploreSource = fs.readFileSync(
       path.join(process.cwd(), 'apps/mobile/src/screens/ExploreScreen.tsx'),
@@ -916,11 +936,29 @@ describe('Android Mobile App Readiness & Release Isolation', () => {
     expect(exploreSource).toContain('collectCategoryDescendantIds');
     expect(exploreSource).toContain('categorySupportsSection(c, mode)');
     expect(exploreSource).toContain('if (total > 0)');
+    expect(exploreSource).toContain('showFavoritesOnly');
+    expect(exploreSource).toContain("name={saved ? 'heart' : 'heart-outline'}");
     expect(exploreSource).toContain('item.viewCount');
     expect(exploreSource).toContain('item.likeCount');
     expect(exploreSource).toContain('item.commentCount');
     expect(exploreSource).toContain('creator.subscriberCount');
     expect(exploreSource).toContain('MobileHeader');
+
+    const profileSource = fs.readFileSync(
+      path.join(process.cwd(), 'apps/mobile/src/screens/ProfileScreen.tsx'),
+      'utf8'
+    );
+    expect(profileSource).toContain('ms.profile.tabCertificates');
+    expect(profileSource).toContain('ms.profile.tabAchievements');
+    expect(profileSource).toContain('ms.profile.tabFavorites');
+    expect(profileSource).toContain('ms.profile.xpToNextLevel');
+    expect(profileSource).toContain('t.gamification.badgeFirstStepTitle');
+    expect(profileSource).toContain('t.gamification.badgeKnowledgeVaultTitle');
+    expect(profileSource).toContain('verifyCertificateViaApi');
+
+    const appSource = fs.readFileSync(path.join(process.cwd(), 'apps/mobile/App.tsx'), 'utf8');
+    expect(appSource).toContain('ms.settings.keepLearningTitle');
+    expect(appSource).toContain('ms.settings.resumeCourseBtn');
 
     const authSource = fs.readFileSync(
       path.join(process.cwd(), 'apps/mobile/src/screens/AuthScreen.tsx'),

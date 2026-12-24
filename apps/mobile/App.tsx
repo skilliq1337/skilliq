@@ -1,12 +1,18 @@
 import { Ionicons } from '@expo/vector-icons';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
-import { DarkTheme, DefaultTheme, NavigationContainer } from '@react-navigation/native';
+import {
+  createNavigationContainerRef,
+  DarkTheme,
+  DefaultTheme,
+  NavigationContainer,
+} from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { StatusBar } from 'expo-status-bar';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import React from 'react';
 import { ActivityIndicator, View } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { fetchMobileCourseLessons } from './src/services/mobileFirestore.ts';
 import { MobileNotificationHost, useMobileNotify } from './src/components/MobileNotificationHost.tsx';
 import { StartupErrorBoundary } from './src/components/StartupErrorBoundary.tsx';
 import { MobileAppProvider, useMobileApp } from './src/context/MobileAppContext.tsx';
@@ -21,7 +27,7 @@ import { WelcomeScreen } from './src/screens/WelcomeScreen.tsx';
 import { setStartupPhase } from './src/utils/startupDiagnostics.ts';
 
 type RootStackParamList = {
-  Tabs: undefined;
+  Tabs: { screen?: keyof TabParamList } | undefined;
   Player: undefined;
   MyLearning: undefined;
   Community: undefined;
@@ -38,6 +44,7 @@ type TabParamList = {
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 const Tab = createBottomTabNavigator<TabParamList>();
+const navigationRef = createNavigationContainerRef<RootStackParamList>();
 
 function MainTabs({
   onOpenPlayer,
@@ -126,6 +133,7 @@ function MainTabs({
             onOpenAuth={onOpenAuth}
             onOpenMyLearning={onOpenMyLearning}
             onOpenCommunity={onOpenCommunity}
+            onOpenPlayer={onOpenPlayer}
           />
         )}
       </Tab.Screen>
@@ -216,7 +224,7 @@ function MobileNavigator() {
         };
 
   return (
-    <NavigationContainer theme={navTheme}>
+    <NavigationContainer ref={navigationRef} theme={navTheme}>
       <StatusBar style={theme === 'dark' ? 'light' : 'dark'} />
       <Stack.Navigator screenOptions={{ headerShown: false }}>
         <Stack.Screen name="Tabs">
@@ -233,7 +241,12 @@ function MobileNavigator() {
           name="Player"
           options={{ animation: 'slide_from_bottom' }}
         >
-          {({ navigation }) => <VideoPlayerScreen onClose={() => navigation.goBack()} />}
+          {({ navigation }) => (
+            <VideoPlayerScreen
+              onClose={() => navigation.goBack()}
+              onOpenCertificates={() => navigation.navigate('Tabs', { screen: 'Profile' })}
+            />
+          )}
         </Stack.Screen>
         <Stack.Screen name="MyLearning">
           {({ navigation }) => (
@@ -271,10 +284,23 @@ function MobileNavigator() {
 const LAST_REMINDER_DATE_KEY = 'skilliq_mobile_last_reminder_date';
 
 function DailyStudyReminderCheck() {
-  const { user, profile, reminderTime, welcomeSeen, ms } = useMobileApp();
+  const {
+    user,
+    profile,
+    reminderTime,
+    welcomeSeen,
+    catalogLoading,
+    courses,
+    enrollments,
+    courseProgress,
+    setActivePlayback,
+    ms,
+  } = useMobileApp();
   const { showToast } = useMobileNotify();
   const checkedRef = React.useRef<string | null>(null);
+  const momentumNudgedRef = React.useRef<string | null>(null);
 
+  // Scheduled daily study reminder at or after reminderTime
   React.useEffect(() => {
     if (!user || !welcomeSeen) return;
     if (!(profile?.desktopNotifications ?? true)) return;
@@ -312,6 +338,75 @@ function DailyStudyReminderCheck() {
     profile?.studyPreferences?.dailyGoalMinutes,
     reminderTime,
     ms.settings,
+    showToast,
+  ]);
+
+  // Automatic in-session "Keep Learning" nudge when user has an in-progress course
+  React.useEffect(() => {
+    if (!user || !welcomeSeen || catalogLoading) return;
+    if (profile?.desktopNotifications === false) return;
+    if (momentumNudgedRef.current === user.uid) return;
+    if (enrollments.length === 0 || courses.length === 0) return;
+
+    const candidate = enrollments
+      .map((enrollment) => {
+        const course = courses.find((c) => c.id === enrollment.courseId);
+        if (!course) return null;
+        const pct = courseProgress[course.id]?.progressPercent ?? 0;
+        if (pct >= 100) return null;
+        return { enrollment, course, pct };
+      })
+      .filter((x): x is NonNullable<typeof x> => Boolean(x))
+      .sort((a, b) => b.pct - a.pct)[0];
+
+    if (!candidate) return;
+
+    momentumNudgedRef.current = user.uid;
+    const timer = setTimeout(() => {
+      showToast({
+        tone: 'info',
+        title: ms.settings.keepLearningTitle,
+        message: ms.settings.keepLearningMsg(
+          candidate.course.title,
+          candidate.pct,
+          profile?.streakDays ?? 0
+        ),
+        durationMs: 7500,
+        actionLabel: ms.settings.resumeCourseBtn,
+        onAction: () => {
+          void fetchMobileCourseLessons(candidate.course.id)
+            .then((lessons) => {
+              const target =
+                lessons.find((l) => l.id === candidate.enrollment.currentLessonId) ||
+                lessons.find((l) => l.isAvailable) ||
+                lessons[0];
+              setActivePlayback({
+                itemType: 'course',
+                course: candidate.course,
+                lessons,
+                lesson: target,
+              });
+              if (navigationRef.isReady()) {
+                navigationRef.navigate('Player');
+              }
+            })
+            .catch(() => {});
+        },
+      });
+    }, 3500);
+
+    return () => clearTimeout(timer);
+  }, [
+    user,
+    welcomeSeen,
+    catalogLoading,
+    courses,
+    enrollments,
+    courseProgress,
+    profile?.desktopNotifications,
+    profile?.streakDays,
+    ms.settings,
+    setActivePlayback,
     showToast,
   ]);
 

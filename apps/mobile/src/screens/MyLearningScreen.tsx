@@ -38,6 +38,7 @@ export function MyLearningScreen({
     courseProgress,
     certificates,
     bookmarks,
+    toggleBookmark,
     setActivePlayback,
     refreshLearningState,
   } = useMobileApp();
@@ -319,33 +320,51 @@ export function MyLearningScreen({
                   { backgroundColor: palette.surface, borderColor: palette.border },
                 ]}
               >
-                <Text
-                  style={[
-                    styles.catLabel,
-                    { color: palette.accent },
-                    getMobileTextStyle(isRtl),
-                  ]}
-                >
-                  {entry.type === 'masterclass' ? ms.tabs.masterclass : ms.tabs.courses}
-                </Text>
-                <Text
-                  style={[
-                    styles.cardTitle,
-                    { color: palette.textPrimary },
-                    getMobileTextStyle(isRtl, { lineHeight: 20 }),
-                  ]}
-                >
-                  {entry.item.title}
-                </Text>
-                <Text
-                  style={[
-                    styles.cardMeta,
-                    { color: palette.textSecondary },
-                    getMobileTextStyle(isRtl),
-                  ]}
-                >
-                  {entry.item.channelName}
-                </Text>
+                <View style={[styles.cardRow, { flexDirection: rowDir }]}>
+                  {entry.item.thumbnailUrl ? (
+                    <Image source={{ uri: entry.item.thumbnailUrl }} style={styles.thumbSm} />
+                  ) : (
+                    <View style={[styles.thumbSm, { backgroundColor: palette.surfaceElevated }]} />
+                  )}
+                  <View style={styles.cardInfo}>
+                    <Text
+                      style={[
+                        styles.catLabel,
+                        { color: palette.accent },
+                        getMobileTextStyle(isRtl),
+                      ]}
+                    >
+                      {entry.type === 'masterclass' ? ms.tabs.masterclass : ms.tabs.courses}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.cardTitle,
+                        { color: palette.textPrimary },
+                        getMobileTextStyle(isRtl, { lineHeight: 20 }),
+                      ]}
+                      numberOfLines={2}
+                    >
+                      {entry.item.title}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.cardMeta,
+                        { color: palette.textSecondary },
+                        getMobileTextStyle(isRtl),
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {entry.item.channelName}
+                    </Text>
+                  </View>
+                  <Pressable
+                    onPress={() => void toggleBookmark(entry.type, entry.item.id)}
+                    hitSlop={10}
+                    accessibilityLabel={ms.player.favorited}
+                  >
+                    <Ionicons name="heart" size={20} color="#F43F5E" />
+                  </Pressable>
+                </View>
               </Pressable>
             ))
           ))}

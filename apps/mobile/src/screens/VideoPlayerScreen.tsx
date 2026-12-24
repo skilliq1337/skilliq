@@ -2,16 +2,20 @@ import { Ionicons } from '@expo/vector-icons';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Modal,
   Pressable,
   ScrollView,
+  StatusBar,
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 import {
+  calculateLevelFromXp,
   calculateWatchedPercentage,
   canCompleteLesson,
   computeLessonStates,
@@ -19,9 +23,14 @@ import {
   formatDuration,
   isProjectCourse,
   type LessonNote,
+  type VideoIssueType,
   type VideoLesson,
   type WatchedInterval,
 } from '../../../../packages/shared-core/src/index.ts';
+import {
+  CourseCelebrationModal,
+  type CourseCelebrationData,
+} from '../components/CourseCelebrationModal.tsx';
 import { useMobileNotify } from '../components/MobileNotificationHost.tsx';
 import { getMobileTextStyle } from '../config/mobileStrings.ts';
 import { useMobileApp } from '../context/MobileAppContext.tsx';
@@ -37,6 +46,8 @@ import { formatCompactMetric } from './ExploreScreen.tsx';
 
 const EMBED_APP_ORIGIN = 'https://www.skilliq1337.online';
 const SPEED_OPTIONS = [0.75, 1, 1.25, 1.5, 2] as const;
+const QUALITY_IDS = ['auto', 'hd1080', 'hd720', 'large', 'medium'] as const;
+type QualityId = (typeof QUALITY_IDS)[number];
 
 function isAllowedYouTubeWebViewRequest(url: string, isTopFrame?: boolean): boolean {
   if (!url || url === 'about:blank' || url.startsWith('data:')) return true;
@@ -67,12 +78,20 @@ function isAllowedYouTubeWebViewRequest(url: string, isTopFrame?: boolean): bool
   }
 }
 
-export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
+export function VideoPlayerScreen({
+  onClose,
+  onOpenCertificates,
+}: {
+  onClose: () => void;
+  onOpenCertificates?: () => void;
+}) {
   const insets = useSafeAreaInsets();
-  const { showToast, showConfirm } = useMobileNotify();
+  const { width: screenWidth, height: screenHeight } = useWindowDimensions();
+  const { showToast } = useMobileNotify();
   const {
     palette,
     isRtl,
+    t,
     ms,
     user,
     profile,
@@ -110,6 +129,17 @@ export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
   const [isMuted, setIsMuted] = useState(false);
   const [playbackRate, setPlaybackRate] = useState<number>(1);
   const [showSpeedMenu, setShowSpeedMenu] = useState(false);
+  const [focusMode, setFocusMode] = useState(false);
+  const [landscapeRotated, setLandscapeRotated] = useState(false);
+  const [controlsVisible, setControlsVisible] = useState(true);
+  const [captionsEnabled, setCaptionsEnabled] = useState(false);
+  const [selectedQuality, setSelectedQuality] = useState<QualityId>('auto');
+  const [showQualityMenu, setShowQualityMenu] = useState(false);
+  const [reportModalOpen, setReportModalOpen] = useState(false);
+  const [reportIssueType, setReportIssueType] = useState<VideoIssueType>('broken_video');
+  const [reportDetails, setReportDetails] = useState('');
+  const [reportSubmitting, setReportSubmitting] = useState(false);
+  const [celebrationData, setCelebrationData] = useState<CourseCelebrationData | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [notes, setNotes] = useState<LessonNote[]>([]);
   const [noteDraft, setNoteDraft] = useState('');
@@ -119,7 +149,34 @@ export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
   const lastSampleRef = useRef<number | null>(null);
   const maxReachedRef = useRef<number>(0);
   const autoVerifiedRef = useRef<string | null>(null);
+  const captionsSyncedRef = useRef(false);
   const webViewRef = useRef<WebView>(null);
+
+  const qualityOptions = useMemo(
+    () => [
+      { id: 'auto' as QualityId, label: ms.player.qualityAuto },
+      { id: 'hd1080' as QualityId, label: '1080p' },
+      { id: 'hd720' as QualityId, label: '720p' },
+      { id: 'large' as QualityId, label: '480p' },
+      { id: 'medium' as QualityId, label: '360p' },
+    ],
+    [ms.player.qualityAuto]
+  );
+
+  const selectedQualityLabel =
+    qualityOptions.find((q) => q.id === selectedQuality)?.label ?? ms.player.qualityAuto;
+
+  const issueOptions = useMemo(
+    () =>
+      [
+        { id: 'broken_video' as VideoIssueType, label: t.learning.reportBrokenVideo },
+        { id: 'broken_link' as VideoIssueType, label: t.learning.reportBrokenLink },
+        { id: 'audio_subtitles' as VideoIssueType, label: t.learning.reportAudioSubtitles },
+        { id: 'wrong_order' as VideoIssueType, label: t.learning.reportWrongOrder },
+        { id: 'other' as VideoIssueType, label: t.learning.reportOther },
+      ],
+    [t.learning]
+  );
 
   const rowDir = isRtl ? 'row-reverse' : 'row';
 
@@ -186,10 +243,13 @@ export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
     setIsBuffering(false);
     setHasStarted(false);
     setShowSpeedMenu(false);
+    setShowQualityMenu(false);
+    setCaptionsEnabled(false);
     setPlayerErrorCode(null);
     lastSampleRef.current = null;
     maxReachedRef.current = existingLessonProg?.watchedSeconds ?? 0;
     autoVerifiedRef.current = null;
+    captionsSyncedRef.current = false;
   }, [activeLesson?.id, masterclass?.id]);
 
   useEffect(() => {
@@ -217,6 +277,101 @@ export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
     webViewRef.current?.injectJavaScript(js);
   }, []);
 
+  const applyCaptions = useCallback((enabled: boolean) => {
+    const js = enabled
+      ? `
+        (function() {
+          var iframe = document.getElementById('ytplayer');
+          if (!iframe || !iframe.contentWindow) return;
+          var mods = ['captions', 'cc'];
+          mods.forEach(function(mod) {
+            try {
+              iframe.contentWindow.postMessage(JSON.stringify({ event: 'command', func: 'loadModule', args: [mod] }), '*');
+              iframe.contentWindow.postMessage(JSON.stringify({ event: 'command', func: 'setOption', args: [mod, 'reload', true] }), '*');
+            } catch (e) {}
+          });
+        })();
+        true;
+      `
+      : `
+        (function() {
+          var iframe = document.getElementById('ytplayer');
+          if (!iframe || !iframe.contentWindow) return;
+          function hide() {
+            var mods = ['captions', 'cc'];
+            mods.forEach(function(mod) {
+              try {
+                iframe.contentWindow.postMessage(JSON.stringify({ event: 'command', func: 'setOption', args: [mod, 'track', {}] }), '*');
+                iframe.contentWindow.postMessage(JSON.stringify({ event: 'command', func: 'unloadModule', args: [mod] }), '*');
+              } catch (e) {}
+            });
+          }
+          hide();
+          setTimeout(hide, 200);
+        })();
+        true;
+      `;
+    webViewRef.current?.injectJavaScript(js);
+  }, []);
+
+  const handleToggleCaptions = () => {
+    const next = !captionsEnabled;
+    setCaptionsEnabled(next);
+    captionsSyncedRef.current = true;
+    applyCaptions(next);
+    showToast({
+      tone: 'info',
+      title: next ? ms.player.subtitlesOn : ms.player.subtitlesOff,
+      durationMs: 1800,
+    });
+  };
+
+  const handleSelectQuality = (qualityId: QualityId, label: string) => {
+    setSelectedQuality(qualityId);
+    setShowQualityMenu(false);
+    if (qualityId === 'auto') {
+      sendPlayerCommand('setPlaybackQuality', ['default']);
+      sendPlayerCommand('setPlaybackQualityRange', ['small', 'hd1080']);
+    } else {
+      sendPlayerCommand('setPlaybackQuality', [qualityId]);
+      sendPlayerCommand('setPlaybackQualityRange', [qualityId, qualityId]);
+    }
+    showToast({
+      tone: 'info',
+      title: ms.player.qualityHint(label),
+      durationMs: 2200,
+    });
+  };
+
+  const handleToggleFocusMode = () => {
+    setFocusMode((prev) => {
+      const next = !prev;
+      if (!next) setLandscapeRotated(false);
+      setControlsVisible(true);
+      setShowSpeedMenu(false);
+      setShowQualityMenu(false);
+      return next;
+    });
+  };
+
+  const handleToggleFavorite = async () => {
+    if (!user || !itemId) {
+      showToast({
+        tone: 'warning',
+        title: ms.player.signInRequiredTitle,
+        message: ms.player.signInRequiredReportMsg,
+      });
+      return;
+    }
+    const willBeSaved = !saved;
+    await toggleBookmark(isCourse ? 'course' : 'masterclass', itemId);
+    showToast({
+      tone: willBeSaved ? 'success' : 'info',
+      title: willBeSaved ? ms.player.addedFavoriteToast : ms.player.removedFavoriteToast,
+      durationMs: 1900,
+    });
+  };
+
   const handleTogglePlay = () => {
     if (playerErrorCode !== null) return;
     if (isPlaying) {
@@ -233,7 +388,18 @@ export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
       if (playbackRate !== 1) {
         sendPlayerCommand('setPlaybackRate', [playbackRate]);
       }
+      if (!captionsEnabled) {
+        applyCaptions(false);
+      }
     }
+  };
+
+  const handleShieldPress = () => {
+    if (focusMode && isPlaying) {
+      setControlsVisible((v) => !v);
+      return;
+    }
+    handleTogglePlay();
   };
 
   const handleToggleMute = () => {
@@ -291,7 +457,7 @@ export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
     if (!safeVideoId) return '';
     const encodedId = encodeURIComponent(safeVideoId);
     const encodedOrigin = encodeURIComponent(EMBED_APP_ORIGIN);
-    const embedSrc = `${embedHost}/embed/${encodedId}?enablejsapi=1&controls=0&disablekb=1&fs=0&playsinline=1&rel=0&modestbranding=1&iv_load_policy=3&origin=${encodedOrigin}&widget_referrer=${encodedOrigin}`;
+    const embedSrc = `${embedHost}/embed/${encodedId}?enablejsapi=1&controls=0&disablekb=1&fs=0&playsinline=1&rel=0&modestbranding=1&iv_load_policy=3&cc_load_policy=0&origin=${encodedOrigin}&widget_referrer=${encodedOrigin}`;
     return `<!DOCTYPE html>
 <html>
 <head>
@@ -401,16 +567,20 @@ export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
         throw new Error('Lesson completion validation failed.');
       }
 
+      const prevLevel = calculateLevelFromXp(profile?.totalXp ?? 0).level;
       const issuedCertId = res.certificate?.certificateId ?? res.certificateId ?? null;
       await refreshLearningState();
 
       if (res.courseCompleted) {
-        showConfirm({
-          tone: 'success',
-          title: ms.player.courseCompletedTitle,
-          message: ms.player.courseCompletedMsg(res.awardedXp, issuedCertId),
-          confirmLabel: ms.common.ok,
-          hideCancel: true,
+        const nextTotalXp = (profile?.totalXp ?? 0) + res.awardedXp;
+        const nextLevel = calculateLevelFromXp(nextTotalXp).level;
+        setCelebrationData({
+          courseTitle: course.title,
+          awardedXp: res.awardedXp,
+          certificateId: issuedCertId,
+          newLevel: nextLevel,
+          leveledUp: nextLevel > prevLevel,
+          isProject: isProjectCourse(course),
         });
       } else {
         showToast({
@@ -445,16 +615,15 @@ export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
     handleGoToLesson,
     intervals,
     lessons,
-    ms.common.ok,
     ms.player,
     nextLessonEntry,
     profile?.fullName,
+    profile?.totalXp,
     refreshLearningState,
     requiredWatchPercent,
     settings?.enableProjectsCertificates,
     settings?.xpPerCourse,
     settings?.xpPerLesson,
-    showConfirm,
     showToast,
     submitting,
     user,
@@ -481,7 +650,13 @@ export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
         const playing = payload.state === 1;
         setIsPlaying(playing);
         setIsBuffering(payload.state === 3);
-        if (playing) setHasStarted(true);
+        if (playing) {
+          setHasStarted(true);
+          if (!captionsEnabled && !captionsSyncedRef.current) {
+            captionsSyncedRef.current = true;
+            applyCaptions(false);
+          }
+        }
         // Video ended (state === 0) — auto-verify if eligible!
         if (
           payload.state === 0 &&
@@ -601,47 +776,48 @@ export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
       });
       return;
     }
-    showConfirm({
-      tone: 'warning',
-      title: ms.player.reportTitle,
-      message: ms.player.reportMsg,
-      confirmLabel: ms.player.reportConfirm,
-      cancelLabel: ms.common.cancel,
-      destructive: true,
-      onConfirm: () => {
-        const now = new Date().toISOString();
-        void submitMobileVideoReport({
-          id: `rep_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-          reporterUid: user.uid,
-          reporterName: profile?.fullName || user.displayName || 'Student',
-          itemType: isCourse ? 'course' : 'masterclass',
-          courseId: course?.id,
-          courseTitle: course?.title || masterclass?.title || 'SKILLIQ Video',
-          lessonId: activeLesson?.id,
-          lessonTitle: activeLesson?.title || masterclass?.title || 'Video',
-          videoId: safeVideoId,
-          issueType: 'broken_video',
-          description: 'Reported from Android app video player.',
-          status: 'open',
-          createdAt: now,
-          updatedAt: now,
-        })
-          .then(() =>
-            showToast({
-              tone: 'success',
-              title: ms.player.reportedTitle,
-              message: ms.player.reportedMsg,
-            })
-          )
-          .catch(() =>
-            showToast({
-              tone: 'error',
-              title: ms.player.reportTitle,
-              message: ms.player.reportErrorMsg,
-            })
-          );
-      },
-    });
+    setReportIssueType('broken_video');
+    setReportDetails('');
+    setReportModalOpen(true);
+  };
+
+  const handleSubmitIssueReport = async () => {
+    if (!user || !safeVideoId || reportSubmitting) return;
+    setReportSubmitting(true);
+    try {
+      const now = new Date().toISOString();
+      await submitMobileVideoReport({
+        id: `rep_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        reporterUid: user.uid,
+        reporterName: profile?.fullName || user.displayName || 'Student',
+        itemType: isCourse ? 'course' : 'masterclass',
+        courseId: course?.id,
+        courseTitle: course?.title || masterclass?.title || 'SKILLIQ Video',
+        lessonId: activeLesson?.id,
+        lessonTitle: activeLesson?.title || masterclass?.title || 'Video',
+        videoId: safeVideoId,
+        issueType: reportIssueType,
+        description: reportDetails.trim() || 'Reported from Android app video player.',
+        status: 'open',
+        createdAt: now,
+        updatedAt: now,
+      });
+      setReportModalOpen(false);
+      setReportDetails('');
+      showToast({
+        tone: 'success',
+        title: ms.player.reportedTitle,
+        message: ms.player.reportedMsg,
+      });
+    } catch {
+      showToast({
+        tone: 'error',
+        title: ms.player.reportTitle,
+        message: ms.player.reportErrorMsg,
+      });
+    } finally {
+      setReportSubmitting(false);
+    }
   };
 
   if (!activePlayback || !safeVideoId) {
@@ -674,268 +850,584 @@ export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
   const title = isCourse ? activeLesson?.title ?? course?.title ?? '' : masterclass?.title ?? '';
   const subtitle = isCourse ? course?.title ?? '' : masterclass?.channelName ?? '';
 
+  const focusStageStyle = focusMode
+    ? landscapeRotated
+      ? {
+          width: screenHeight,
+          height: screenWidth,
+          transform: [{ rotate: '90deg' }],
+          backgroundColor: '#000',
+        }
+      : {
+          width: screenWidth,
+          height: screenHeight,
+          backgroundColor: '#000',
+          justifyContent: 'center' as const,
+        }
+    : null;
+
   return (
-    <SafeAreaView style={[styles.root, { backgroundColor: palette.background }]} edges={['top']}>
+    <SafeAreaView
+      style={[
+        styles.root,
+        { backgroundColor: focusMode ? '#000000' : palette.background },
+      ]}
+      edges={focusMode ? [] : ['top']}
+    >
+      <StatusBar hidden={focusMode} />
+
       {/* Clean top bar — YT icon intentionally hidden */}
-      <View
-        style={[
-          styles.topBar,
-          { backgroundColor: palette.surface, borderBottomColor: palette.border, flexDirection: rowDir },
-        ]}
-      >
-        <Pressable onPress={onClose} hitSlop={10}>
-          <Ionicons
-            name={isRtl ? 'arrow-forward' : 'arrow-back'}
-            size={24}
-            color={palette.textPrimary}
-          />
-        </Pressable>
-        <Text
-          style={[styles.topTitle, { color: palette.textPrimary }, getMobileTextStyle(isRtl)]}
-          numberOfLines={1}
-        >
-          {subtitle}
-        </Text>
-        <View style={[styles.topActions, { flexDirection: rowDir }]}>
-          {user && itemId ? (
-            <Pressable
-              onPress={() => void toggleBookmark(isCourse ? 'course' : 'masterclass', itemId)}
-              hitSlop={10}
-            >
-              <Ionicons
-                name={saved ? 'bookmark' : 'bookmark-outline'}
-                size={21}
-                color={saved ? palette.accent : palette.textSecondary}
-              />
-            </Pressable>
-          ) : null}
-          <Pressable onPress={handleReportBrokenVideo} hitSlop={10}>
-            <Ionicons name="flag-outline" size={20} color={palette.textSecondary} />
-          </Pressable>
-        </View>
-      </View>
-
-      {/* Official Embedded Player with Valid HTTPS Origin & Referer */}
-      <View style={styles.playerBox}>
-        <WebView
-          ref={webViewRef}
-          key={`${safeVideoId}_${embedHost}_${reloadNonce}`}
-          originWhitelist={['https://*', 'about:blank']}
-          source={{
-            html: playerHtml,
-            baseUrl: EMBED_APP_ORIGIN,
-            headers: {
-              Referer: `${EMBED_APP_ORIGIN}/`,
-            },
-          }}
-          allowsInlineMediaPlayback
-          mediaPlaybackRequiresUserAction={false}
-          javaScriptEnabled
-          domStorageEnabled
-          thirdPartyCookiesEnabled
-          androidLayerType="hardware"
-          setSupportMultipleWindows={false}
-          allowFileAccess={false}
-          allowFileAccessFromFileURLs={false}
-          allowUniversalAccessFromFileURLs={false}
-          mixedContentMode="never"
-          onMessage={handleWebViewMessage}
-          onShouldStartLoadWithRequest={(req) =>
-            isAllowedYouTubeWebViewRequest(req.url, (req as { isTopFrame?: boolean }).isTopFrame)
-          }
-          style={styles.webview}
-        />
-
-        {/* Interaction-blocking shield prevents tapping/dragging YouTube native timeline, share, or logo */}
-        {playerErrorCode === null && (
-          <Pressable
-            onPress={handleTogglePlay}
-            accessibilityLabel={isPlaying ? ms.player.pause : ms.player.play}
-            style={[
-              styles.playerShield,
-              !isPlaying && !isBuffering && {
-                backgroundColor: hasStarted ? 'rgba(6, 9, 19, 0.34)' : 'rgba(6, 9, 19, 0.56)',
-              },
-            ]}
-          >
-            {isBuffering ? (
-              <View style={styles.shieldPlayBadge}>
-                <ActivityIndicator size="small" color="#FFFFFF" />
-              </View>
-            ) : !isPlaying ? (
-              <View style={[styles.shieldPlayBadge, { backgroundColor: palette.accent }]}>
-                <Ionicons name="play" size={26} color="#FFFFFF" style={{ marginLeft: 3 }} />
-              </View>
-            ) : null}
-          </Pressable>
-        )}
-
-        {/* Non-interactive thin SKILLIQ playback position bar */}
-        <View pointerEvents="none" style={styles.miniProgressTrack}>
-          <View
-            style={[
-              styles.miniProgressFill,
-              {
-                backgroundColor: palette.accent,
-                width: `${Math.min(100, (currentTime / durationSeconds) * 100)}%`,
-              },
-            ]}
-          />
-        </View>
-
-        {playerErrorCode !== null && (
-          <View style={styles.errorOverlay}>
-            <Ionicons name="alert-circle-outline" size={32} color="#F59E0B" />
-            <Text style={styles.errorTitle}>
-              {ms.player.playbackInterrupted(playerErrorCode)}
-            </Text>
-            <Text style={styles.errorSub}>{ms.player.playbackInterruptedSub}</Text>
-            <View style={styles.errorBtns}>
-              <Pressable
-                onPress={() => handleRetryPlayer(false)}
-                style={[styles.errorBtn, { backgroundColor: palette.accent }]}
-              >
-                <Ionicons name="refresh" size={16} color="#FFFFFF" />
-                <Text style={styles.errorBtnText}>{ms.common.retry}</Text>
-              </Pressable>
-              <Pressable
-                onPress={() => handleRetryPlayer(true)}
-                style={[styles.errorBtn, { backgroundColor: '#1E293B' }]}
-              >
-                <Ionicons name="swap-horizontal" size={16} color="#FFFFFF" />
-                <Text style={styles.errorBtnText}>{ms.player.alternatePlayer}</Text>
-              </Pressable>
-            </View>
-          </View>
-        )}
-      </View>
-
-      {/* Native Mobile Playback Control Bar (Prev · -10s · Play/Pause · Mute · Speed · Next) */}
-      <View
-        style={[
-          styles.controlsBar,
-          { backgroundColor: palette.surface, borderBottomColor: palette.border, flexDirection: rowDir },
-        ]}
-      >
-        <Pressable
-          disabled={!prevLessonEntry}
-          onPress={() => handleGoToLesson(prevLessonEntry)}
-          style={[styles.ctrlIconBtn, { opacity: prevLessonEntry ? 1 : 0.3 }]}
-          accessibilityLabel={ms.player.prevLesson}
-        >
-          <Ionicons
-            name={isRtl ? 'play-skip-forward' : 'play-skip-back'}
-            size={18}
-            color={palette.textPrimary}
-          />
-        </Pressable>
-
-        <Pressable
-          onPress={() => handleSeekBy(-10)}
-          style={[styles.ctrlChip, { backgroundColor: palette.surfaceElevated, borderColor: palette.border }]}
-        >
-          <Text style={[styles.ctrlChipText, { color: palette.textPrimary }]}>
-            {ms.player.rewind10}
-          </Text>
-        </Pressable>
-
-        <Pressable
-          onPress={handleTogglePlay}
-          style={[styles.playPauseBtn, { backgroundColor: palette.accent }]}
-          accessibilityLabel={isPlaying ? ms.player.pause : ms.player.play}
-        >
-          <Ionicons name={isPlaying ? 'pause' : 'play'} size={18} color="#FFFFFF" />
-        </Pressable>
-
-        <Pressable
-          onPress={handleToggleMute}
-          style={[
-            styles.ctrlIconBtn,
-            {
-              backgroundColor: isMuted ? palette.errorSoft : palette.surfaceElevated,
-              borderColor: isMuted ? palette.error : palette.border,
-              borderWidth: 1,
-            },
-          ]}
-          accessibilityLabel={isMuted ? 'Unmute' : 'Mute'}
-        >
-          <Ionicons
-            name={isMuted ? 'volume-mute-outline' : 'volume-high-outline'}
-            size={17}
-            color={isMuted ? palette.error : palette.textPrimary}
-          />
-        </Pressable>
-
-        <Pressable
-          onPress={() => setShowSpeedMenu((s) => !s)}
-          style={[
-            styles.speedBtn,
-            {
-              backgroundColor: showSpeedMenu ? palette.accentSoft : palette.surfaceElevated,
-              borderColor: showSpeedMenu ? palette.accent : palette.border,
-            },
-          ]}
-        >
-          <Text
-            style={[
-              styles.speedBtnText,
-              { color: showSpeedMenu ? palette.accent : palette.textPrimary },
-            ]}
-          >
-            {playbackRate}x
-          </Text>
-        </Pressable>
-
-        <Pressable
-          disabled={!nextLessonEntry}
-          onPress={() => handleGoToLesson(nextLessonEntry, alreadyCompleted)}
-          style={[styles.ctrlIconBtn, { opacity: nextLessonEntry ? 1 : 0.3 }]}
-          accessibilityLabel={ms.player.nextLesson}
-        >
-          <Ionicons
-            name={isRtl ? 'play-skip-back' : 'play-skip-forward'}
-            size={18}
-            color={palette.textPrimary}
-          />
-        </Pressable>
-      </View>
-
-      {/* Expandable Speed Picker */}
-      {showSpeedMenu && (
+      {!focusMode && (
         <View
           style={[
-            styles.speedMenu,
-            { backgroundColor: palette.surfaceElevated, borderBottomColor: palette.border, flexDirection: rowDir },
+            styles.topBar,
+            { backgroundColor: palette.surface, borderBottomColor: palette.border, flexDirection: rowDir },
           ]}
         >
-          {SPEED_OPTIONS.map((rate) => {
-            const active = Math.abs(playbackRate - rate) < 0.01;
-            return (
+          <Pressable onPress={onClose} hitSlop={10}>
+            <Ionicons
+              name={isRtl ? 'arrow-forward' : 'arrow-back'}
+              size={24}
+              color={palette.textPrimary}
+            />
+          </Pressable>
+          <Text
+            style={[styles.topTitle, { color: palette.textPrimary }, getMobileTextStyle(isRtl)]}
+            numberOfLines={1}
+          >
+            {subtitle}
+          </Text>
+          <View style={[styles.topActions, { flexDirection: rowDir }]}>
+            {user && itemId ? (
               <Pressable
-                key={rate}
-                onPress={() => handleSetSpeed(rate)}
-                style={[
-                  styles.speedOption,
-                  {
-                    backgroundColor: active ? palette.accent : palette.surface,
-                    borderColor: active ? palette.accent : palette.border,
-                  },
-                ]}
+                onPress={() => void handleToggleFavorite()}
+                hitSlop={10}
+                accessibilityLabel={saved ? ms.player.favorited : ms.player.favorite}
               >
-                <Text
-                  style={[
-                    styles.speedOptionText,
-                    { color: active ? '#FFFFFF' : palette.textPrimary },
-                  ]}
-                >
-                  {rate}x
-                </Text>
+                <Ionicons
+                  name={saved ? 'heart' : 'heart-outline'}
+                  size={22}
+                  color={saved ? '#F43F5E' : palette.textSecondary}
+                />
               </Pressable>
-            );
-          })}
+            ) : null}
+            <Pressable
+              onPress={handleReportBrokenVideo}
+              hitSlop={10}
+              accessibilityLabel={ms.player.reportIssueBtn}
+            >
+              <Ionicons name="flag-outline" size={20} color={palette.textSecondary} />
+            </Pressable>
+          </View>
         </View>
       )}
 
+      {/* Single persistent Player Stage (never unmounts WebView on Focus Mode or Rotate!) */}
+      <View style={focusMode ? styles.focusBackdrop : undefined}>
+        <View style={focusMode ? focusStageStyle : undefined}>
+          <View style={focusMode ? (landscapeRotated ? styles.playerBoxFill : styles.playerBox) : styles.playerBox}>
+            <WebView
+              ref={webViewRef}
+              key={`${safeVideoId}_${embedHost}_${reloadNonce}`}
+              originWhitelist={['https://*', 'about:blank']}
+              source={{
+                html: playerHtml,
+                baseUrl: EMBED_APP_ORIGIN,
+                headers: {
+                  Referer: `${EMBED_APP_ORIGIN}/`,
+                },
+              }}
+              allowsInlineMediaPlayback
+              mediaPlaybackRequiresUserAction={false}
+              javaScriptEnabled
+              domStorageEnabled
+              thirdPartyCookiesEnabled
+              androidLayerType="hardware"
+              setSupportMultipleWindows={false}
+              allowFileAccess={false}
+              allowFileAccessFromFileURLs={false}
+              allowUniversalAccessFromFileURLs={false}
+              mixedContentMode="never"
+              onMessage={handleWebViewMessage}
+              onShouldStartLoadWithRequest={(req) =>
+                isAllowedYouTubeWebViewRequest(req.url, (req as { isTopFrame?: boolean }).isTopFrame)
+              }
+              style={styles.webview}
+            />
+
+            {/* Interaction-blocking shield prevents tapping/dragging YouTube native timeline, share, or logo */}
+            {playerErrorCode === null && (
+              <Pressable
+                onPress={handleShieldPress}
+                accessibilityLabel={isPlaying ? ms.player.pause : ms.player.play}
+                style={[
+                  styles.playerShield,
+                  !isPlaying && !isBuffering && {
+                    backgroundColor: hasStarted ? 'rgba(6, 9, 19, 0.34)' : 'rgba(6, 9, 19, 0.56)',
+                  },
+                ]}
+              >
+                {isBuffering ? (
+                  <View style={styles.shieldPlayBadge}>
+                    <ActivityIndicator size="small" color="#FFFFFF" />
+                  </View>
+                ) : !isPlaying ? (
+                  <View style={[styles.shieldPlayBadge, { backgroundColor: palette.accent }]}>
+                    <Ionicons name="play" size={26} color="#FFFFFF" style={{ marginLeft: 3 }} />
+                  </View>
+                ) : null}
+              </Pressable>
+            )}
+
+            {/* Non-interactive thin SKILLIQ playback position bar */}
+            <View pointerEvents="none" style={styles.miniProgressTrack}>
+              <View
+                style={[
+                  styles.miniProgressFill,
+                  {
+                    backgroundColor: palette.accent,
+                    width: `${Math.min(100, (currentTime / durationSeconds) * 100)}%`,
+                  },
+                ]}
+              />
+            </View>
+
+            {playerErrorCode !== null && (
+              <View style={styles.errorOverlay}>
+                <Ionicons name="alert-circle-outline" size={32} color="#F59E0B" />
+                <Text style={styles.errorTitle}>
+                  {ms.player.playbackInterrupted(playerErrorCode)}
+                </Text>
+                <Text style={styles.errorSub}>{ms.player.playbackInterruptedSub}</Text>
+                <View style={styles.errorBtns}>
+                  <Pressable
+                    onPress={() => handleRetryPlayer(false)}
+                    style={[styles.errorBtn, { backgroundColor: palette.accent }]}
+                  >
+                    <Ionicons name="refresh" size={16} color="#FFFFFF" />
+                    <Text style={styles.errorBtnText}>{ms.common.retry}</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => handleRetryPlayer(true)}
+                    style={[styles.errorBtn, { backgroundColor: '#1E293B' }]}
+                  >
+                    <Ionicons name="swap-horizontal" size={16} color="#FFFFFF" />
+                    <Text style={styles.errorBtnText}>{ms.player.alternatePlayer}</Text>
+                  </Pressable>
+                </View>
+              </View>
+            )}
+          </View>
+
+          {/* Focus Mode Floating Top & Bottom Bars */}
+          {focusMode && (controlsVisible || !isPlaying) && (
+            <>
+              <View
+                style={[
+                  styles.focusTopBar,
+                  {
+                    flexDirection: rowDir,
+                    paddingTop: landscapeRotated ? 14 : Math.max(insets.top, 14),
+                  },
+                ]}
+              >
+                <Pressable onPress={handleToggleFocusMode} style={styles.focusPillBtn}>
+                  <Ionicons name="contract-outline" size={16} color="#FFFFFF" />
+                  <Text style={styles.focusPillText}>{ms.player.exitFocusMode}</Text>
+                </Pressable>
+                <Text style={styles.focusTitle} numberOfLines={1}>
+                  {title}
+                </Text>
+                <Pressable
+                  onPress={() => setLandscapeRotated((r) => !r)}
+                  style={[
+                    styles.focusPillBtn,
+                    landscapeRotated && { backgroundColor: palette.accent },
+                  ]}
+                >
+                  <Ionicons name="phone-landscape-outline" size={16} color="#FFFFFF" />
+                  <Text style={styles.focusPillText}>{ms.player.rotateView}</Text>
+                </Pressable>
+              </View>
+
+              <View
+                style={[
+                  styles.focusBottomBar,
+                  {
+                    paddingBottom: landscapeRotated ? 14 : Math.max(insets.bottom, 14),
+                  },
+                ]}
+              >
+                {(showSpeedMenu || showQualityMenu) && (
+                  <View style={[styles.focusPopupRow, { flexDirection: rowDir }]}>
+                    {showSpeedMenu &&
+                      SPEED_OPTIONS.map((rate) => {
+                        const active = Math.abs(playbackRate - rate) < 0.01;
+                        return (
+                          <Pressable
+                            key={rate}
+                            onPress={() => handleSetSpeed(rate)}
+                            style={[
+                              styles.focusOptionChip,
+                              active && { backgroundColor: palette.accent, borderColor: palette.accent },
+                            ]}
+                          >
+                            <Text style={styles.focusOptionText}>{rate}x</Text>
+                          </Pressable>
+                        );
+                      })}
+                    {showQualityMenu &&
+                      qualityOptions.map((q) => {
+                        const active = selectedQuality === q.id;
+                        return (
+                          <Pressable
+                            key={q.id}
+                            onPress={() => handleSelectQuality(q.id, q.label)}
+                            style={[
+                              styles.focusOptionChip,
+                              active && { backgroundColor: palette.accent, borderColor: palette.accent },
+                            ]}
+                          >
+                            <Text style={styles.focusOptionText}>{q.label}</Text>
+                          </Pressable>
+                        );
+                      })}
+                  </View>
+                )}
+
+                <View style={[styles.focusCtrlRow, { flexDirection: rowDir }]}>
+                  <Pressable
+                    disabled={!prevLessonEntry}
+                    onPress={() => handleGoToLesson(prevLessonEntry)}
+                    style={[styles.focusIconBtn, { opacity: prevLessonEntry ? 1 : 0.35 }]}
+                  >
+                    <Ionicons
+                      name={isRtl ? 'play-skip-forward' : 'play-skip-back'}
+                      size={18}
+                      color="#FFFFFF"
+                    />
+                  </Pressable>
+                  <Pressable onPress={() => handleSeekBy(-10)} style={styles.focusChipBtn}>
+                    <Text style={styles.focusChipText}>{ms.player.rewind10}</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={handleTogglePlay}
+                    style={[styles.playPauseBtn, { backgroundColor: palette.accent }]}
+                  >
+                    <Ionicons name={isPlaying ? 'pause' : 'play'} size={18} color="#FFFFFF" />
+                  </Pressable>
+                  <Pressable onPress={handleToggleMute} style={styles.focusIconBtn}>
+                    <Ionicons
+                      name={isMuted ? 'volume-mute-outline' : 'volume-high-outline'}
+                      size={18}
+                      color={isMuted ? '#F43F5E' : '#FFFFFF'}
+                    />
+                  </Pressable>
+                  <Pressable
+                    onPress={handleToggleCaptions}
+                    style={[
+                      styles.focusChipBtn,
+                      captionsEnabled && { backgroundColor: palette.accent, borderColor: palette.accent },
+                    ]}
+                  >
+                    <Text style={styles.focusChipText}>{ms.player.cc}</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => {
+                      setShowQualityMenu((v) => !v);
+                      setShowSpeedMenu(false);
+                    }}
+                    style={[
+                      styles.focusChipBtn,
+                      showQualityMenu && { backgroundColor: palette.accent, borderColor: palette.accent },
+                    ]}
+                  >
+                    <Text style={styles.focusChipText}>{selectedQualityLabel}</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => {
+                      setShowSpeedMenu((v) => !v);
+                      setShowQualityMenu(false);
+                    }}
+                    style={[
+                      styles.focusChipBtn,
+                      showSpeedMenu && { backgroundColor: palette.accent, borderColor: palette.accent },
+                    ]}
+                  >
+                    <Text style={styles.focusChipText}>{playbackRate}x</Text>
+                  </Pressable>
+                  <Pressable
+                    disabled={!nextLessonEntry}
+                    onPress={() => handleGoToLesson(nextLessonEntry, alreadyCompleted)}
+                    style={[styles.focusIconBtn, { opacity: nextLessonEntry ? 1 : 0.35 }]}
+                  >
+                    <Ionicons
+                      name={isRtl ? 'play-skip-back' : 'play-skip-forward'}
+                      size={18}
+                      color="#FFFFFF"
+                    />
+                  </Pressable>
+                </View>
+              </View>
+            </>
+          )}
+        </View>
+      </View>
+
+      {/* Normal 2-row Mobile Playback Control Bar (clean & readable on 360px phones) */}
+      {!focusMode && (
+        <>
+          <View
+            style={[
+              styles.controlsBar,
+              { backgroundColor: palette.surface, borderBottomColor: palette.border },
+            ]}
+          >
+            {/* Row 1: Transport controls */}
+            <View style={[styles.ctrlRow, { flexDirection: rowDir }]}>
+              <Pressable
+                disabled={!prevLessonEntry}
+                onPress={() => handleGoToLesson(prevLessonEntry)}
+                style={[styles.ctrlIconBtn, { opacity: prevLessonEntry ? 1 : 0.3 }]}
+                accessibilityLabel={ms.player.prevLesson}
+              >
+                <Ionicons
+                  name={isRtl ? 'play-skip-forward' : 'play-skip-back'}
+                  size={18}
+                  color={palette.textPrimary}
+                />
+              </Pressable>
+
+              <Pressable
+                onPress={() => handleSeekBy(-10)}
+                style={[styles.ctrlChip, { backgroundColor: palette.surfaceElevated, borderColor: palette.border }]}
+              >
+                <Text style={[styles.ctrlChipText, { color: palette.textPrimary }]}>
+                  {ms.player.rewind10}
+                </Text>
+              </Pressable>
+
+              <Pressable
+                onPress={handleTogglePlay}
+                style={[styles.playPauseBtn, { backgroundColor: palette.accent }]}
+                accessibilityLabel={isPlaying ? ms.player.pause : ms.player.play}
+              >
+                <Ionicons name={isPlaying ? 'pause' : 'play'} size={19} color="#FFFFFF" />
+              </Pressable>
+
+              <Pressable
+                onPress={handleToggleMute}
+                style={[
+                  styles.ctrlIconBtn,
+                  {
+                    backgroundColor: isMuted ? palette.errorSoft : palette.surfaceElevated,
+                    borderColor: isMuted ? palette.error : palette.border,
+                    borderWidth: 1,
+                  },
+                ]}
+                accessibilityLabel={isMuted ? 'Unmute' : 'Mute'}
+              >
+                <Ionicons
+                  name={isMuted ? 'volume-mute-outline' : 'volume-high-outline'}
+                  size={17}
+                  color={isMuted ? palette.error : palette.textPrimary}
+                />
+              </Pressable>
+
+              <Pressable
+                disabled={!nextLessonEntry}
+                onPress={() => handleGoToLesson(nextLessonEntry, alreadyCompleted)}
+                style={[styles.ctrlIconBtn, { opacity: nextLessonEntry ? 1 : 0.3 }]}
+                accessibilityLabel={ms.player.nextLesson}
+              >
+                <Ionicons
+                  name={isRtl ? 'play-skip-back' : 'play-skip-forward'}
+                  size={18}
+                  color={palette.textPrimary}
+                />
+              </Pressable>
+            </View>
+
+            {/* Row 2: CC · Quality · Speed · Focus Mode */}
+            <View style={[styles.ctrlSecondaryRow, { flexDirection: rowDir }]}>
+              <Pressable
+                onPress={handleToggleCaptions}
+                style={[
+                  styles.secondaryCtrlBtn,
+                  {
+                    backgroundColor: captionsEnabled ? palette.accentSoft : palette.surfaceElevated,
+                    borderColor: captionsEnabled ? palette.accent : palette.border,
+                    flexDirection: rowDir,
+                  },
+                ]}
+              >
+                <Ionicons
+                  name="text-outline"
+                  size={14}
+                  color={captionsEnabled ? palette.accent : palette.textSecondary}
+                />
+                <Text
+                  style={[
+                    styles.secondaryCtrlText,
+                    { color: captionsEnabled ? palette.accent : palette.textPrimary },
+                  ]}
+                >
+                  {ms.player.cc}
+                </Text>
+              </Pressable>
+
+              <Pressable
+                onPress={() => {
+                  setShowQualityMenu((v) => !v);
+                  setShowSpeedMenu(false);
+                }}
+                style={[
+                  styles.secondaryCtrlBtn,
+                  {
+                    backgroundColor: showQualityMenu ? palette.accentSoft : palette.surfaceElevated,
+                    borderColor: showQualityMenu ? palette.accent : palette.border,
+                    flexDirection: rowDir,
+                  },
+                ]}
+              >
+                <Ionicons
+                  name="settings-outline"
+                  size={14}
+                  color={showQualityMenu ? palette.accent : palette.textSecondary}
+                />
+                <Text
+                  style={[
+                    styles.secondaryCtrlText,
+                    { color: showQualityMenu ? palette.accent : palette.textPrimary },
+                  ]}
+                >
+                  {selectedQualityLabel}
+                </Text>
+              </Pressable>
+
+              <Pressable
+                onPress={() => {
+                  setShowSpeedMenu((v) => !v);
+                  setShowQualityMenu(false);
+                }}
+                style={[
+                  styles.secondaryCtrlBtn,
+                  {
+                    backgroundColor: showSpeedMenu ? palette.accentSoft : palette.surfaceElevated,
+                    borderColor: showSpeedMenu ? palette.accent : palette.border,
+                    flexDirection: rowDir,
+                  },
+                ]}
+              >
+                <Ionicons
+                  name="speedometer-outline"
+                  size={14}
+                  color={showSpeedMenu ? palette.accent : palette.textSecondary}
+                />
+                <Text
+                  style={[
+                    styles.secondaryCtrlText,
+                    { color: showSpeedMenu ? palette.accent : palette.textPrimary },
+                  ]}
+                >
+                  {playbackRate}x
+                </Text>
+              </Pressable>
+
+              <Pressable
+                onPress={handleToggleFocusMode}
+                style={[
+                  styles.secondaryCtrlBtn,
+                  {
+                    backgroundColor: palette.surfaceElevated,
+                    borderColor: palette.border,
+                    flexDirection: rowDir,
+                  },
+                ]}
+              >
+                <Ionicons name="expand-outline" size={14} color={palette.textPrimary} />
+                <Text style={[styles.secondaryCtrlText, { color: palette.textPrimary }]}>
+                  {ms.player.focusMode}
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+
+          {/* Expandable Speed Picker */}
+          {showSpeedMenu && (
+            <View
+              style={[
+                styles.speedMenu,
+                { backgroundColor: palette.surfaceElevated, borderBottomColor: palette.border, flexDirection: rowDir },
+              ]}
+            >
+              {SPEED_OPTIONS.map((rate) => {
+                const active = Math.abs(playbackRate - rate) < 0.01;
+                return (
+                  <Pressable
+                    key={rate}
+                    onPress={() => handleSetSpeed(rate)}
+                    style={[
+                      styles.speedOption,
+                      {
+                        backgroundColor: active ? palette.accent : palette.surface,
+                        borderColor: active ? palette.accent : palette.border,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.speedOptionText,
+                        { color: active ? '#FFFFFF' : palette.textPrimary },
+                      ]}
+                    >
+                      {rate}x
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          )}
+
+          {/* Expandable Quality Picker */}
+          {showQualityMenu && (
+            <View
+              style={[
+                styles.speedMenu,
+                { backgroundColor: palette.surfaceElevated, borderBottomColor: palette.border, flexDirection: rowDir },
+              ]}
+            >
+              {qualityOptions.map((q) => {
+                const active = selectedQuality === q.id;
+                return (
+                  <Pressable
+                    key={q.id}
+                    onPress={() => handleSelectQuality(q.id, q.label)}
+                    style={[
+                      styles.speedOption,
+                      {
+                        backgroundColor: active ? palette.accent : palette.surface,
+                        borderColor: active ? palette.accent : palette.border,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.speedOptionText,
+                        { color: active ? '#FFFFFF' : palette.textPrimary },
+                      ]}
+                    >
+                      {q.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          )}
+        </>
+      )}
+
+      {!focusMode && (
       <ScrollView
         contentContainerStyle={[
           styles.body,
@@ -985,6 +1477,70 @@ export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
               </Text>
             </View>
           )}
+        </View>
+
+        {/* Quick Learner Actions: Favorite · Report Issue · Focus Mode */}
+        <View style={[styles.quickActionRow, { flexDirection: rowDir }]}>
+          <Pressable
+            onPress={() => void handleToggleFavorite()}
+            style={[
+              styles.quickActionPill,
+              {
+                backgroundColor: saved ? 'rgba(244, 63, 94, 0.14)' : palette.surface,
+                borderColor: saved ? '#F43F5E' : palette.border,
+                flexDirection: rowDir,
+              },
+            ]}
+          >
+            <Ionicons
+              name={saved ? 'heart' : 'heart-outline'}
+              size={15}
+              color={saved ? '#F43F5E' : palette.textSecondary}
+            />
+            <Text
+              style={[
+                styles.quickActionText,
+                { color: saved ? '#F43F5E' : palette.textPrimary },
+              ]}
+              numberOfLines={1}
+            >
+              {saved ? ms.player.favorited : ms.player.favorite}
+            </Text>
+          </Pressable>
+
+          <Pressable
+            onPress={handleReportBrokenVideo}
+            style={[
+              styles.quickActionPill,
+              {
+                backgroundColor: palette.surface,
+                borderColor: palette.border,
+                flexDirection: rowDir,
+              },
+            ]}
+          >
+            <Ionicons name="flag-outline" size={15} color={palette.textSecondary} />
+            <Text style={[styles.quickActionText, { color: palette.textPrimary }]} numberOfLines={1}>
+              {ms.player.reportIssueBtn}
+            </Text>
+          </Pressable>
+
+          <Pressable
+            onPress={handleToggleFocusMode}
+            style={[
+              styles.quickActionPill,
+              {
+                backgroundColor: palette.surface,
+                borderColor: palette.border,
+                flexDirection: rowDir,
+              },
+            ]}
+          >
+            <Ionicons name="expand-outline" size={15} color={palette.accent} />
+            <Text style={[styles.quickActionText, { color: palette.textPrimary }]} numberOfLines={1}>
+              {ms.player.focusMode}
+            </Text>
+          </Pressable>
         </View>
 
         <View style={[styles.policyRow, { flexDirection: rowDir }]}>
@@ -1281,6 +1837,150 @@ export function VideoPlayerScreen({ onClose }: { onClose: () => void }) {
           </View>
         )}
       </ScrollView>
+      )}
+
+      {/* Rich Report Issue Modal matching Web & Desktop */}
+      <Modal
+        visible={reportModalOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setReportModalOpen(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View
+            style={[
+              styles.reportModalCard,
+              { backgroundColor: palette.surface, borderColor: palette.border },
+            ]}
+          >
+            <View style={[styles.reportHeader, { flexDirection: rowDir }]}>
+              <Ionicons name="flag" size={20} color="#F59E0B" />
+              <Text
+                style={[
+                  styles.reportTitle,
+                  { color: palette.textPrimary },
+                  getMobileTextStyle(isRtl),
+                ]}
+              >
+                {ms.player.reportTitle}
+              </Text>
+              <Pressable onPress={() => setReportModalOpen(false)} hitSlop={10}>
+                <Ionicons name="close" size={22} color={palette.textMuted} />
+              </Pressable>
+            </View>
+            <Text
+              style={[
+                styles.reportSub,
+                { color: palette.textSecondary },
+                getMobileTextStyle(isRtl, { lineHeight: 19 }),
+              ]}
+            >
+              {ms.player.reportSubtitle}
+            </Text>
+            <Text
+              style={[
+                styles.reportLabel,
+                { color: palette.textPrimary },
+                getMobileTextStyle(isRtl),
+              ]}
+            >
+              {ms.player.reportTypeLabel}
+            </Text>
+            <View style={styles.issueList}>
+              {issueOptions.map((opt) => {
+                const active = reportIssueType === opt.id;
+                return (
+                  <Pressable
+                    key={opt.id}
+                    onPress={() => setReportIssueType(opt.id)}
+                    style={[
+                      styles.issueChip,
+                      {
+                        backgroundColor: active ? palette.accentSoft : palette.inputBg,
+                        borderColor: active ? palette.accent : palette.border,
+                        flexDirection: rowDir,
+                      },
+                    ]}
+                  >
+                    <Ionicons
+                      name={active ? 'radio-button-on' : 'radio-button-off'}
+                      size={16}
+                      color={active ? palette.accent : palette.textMuted}
+                    />
+                    <Text
+                      style={[
+                        styles.issueChipText,
+                        { color: active ? palette.accent : palette.textPrimary },
+                        getMobileTextStyle(isRtl),
+                      ]}
+                    >
+                      {opt.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+            <TextInput
+              value={reportDetails}
+              onChangeText={setReportDetails}
+              placeholder={ms.player.reportDetailsPlaceholder}
+              placeholderTextColor={palette.textMuted}
+              multiline
+              maxLength={500}
+              style={[
+                styles.reportInput,
+                {
+                  backgroundColor: palette.inputBg,
+                  borderColor: palette.border,
+                  color: palette.textPrimary,
+                },
+                getMobileTextStyle(isRtl),
+              ]}
+            />
+            <View style={[styles.reportBtns, { flexDirection: rowDir }]}>
+              <Pressable
+                onPress={() => setReportModalOpen(false)}
+                style={[
+                  styles.reportCancelBtn,
+                  { backgroundColor: palette.surfaceElevated, borderColor: palette.border },
+                ]}
+              >
+                <Text style={[styles.reportBtnText, { color: palette.textPrimary }]}>
+                  {ms.common.cancel}
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => void handleSubmitIssueReport()}
+                disabled={reportSubmitting}
+                style={[
+                  styles.reportSubmitBtn,
+                  { backgroundColor: palette.accent, opacity: reportSubmitting ? 0.7 : 1 },
+                ]}
+              >
+                {reportSubmitting ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.reportSubmitText}>{ms.player.submitReport}</Text>
+                )}
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Course Completion Celebration Modal */}
+      <CourseCelebrationModal
+        data={celebrationData}
+        onClose={() => setCelebrationData(null)}
+        onViewCertificates={() => {
+          setCelebrationData(null);
+          if (onOpenCertificates) {
+            onOpenCertificates();
+          } else {
+            onClose();
+          }
+        }}
+      />
     </SafeAreaView>
   );
 }
@@ -1297,12 +1997,99 @@ const styles = StyleSheet.create({
   },
   topTitle: { flex: 1, fontSize: 15, fontWeight: '700' },
   topActions: { alignItems: 'center', gap: 14 },
+  focusBackdrop: {
+    flex: 1,
+    backgroundColor: '#000000',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   playerBox: {
     width: '100%',
     aspectRatio: 16 / 9,
     backgroundColor: '#000',
     position: 'relative',
   },
+  playerBoxFill: {
+    flex: 1,
+    width: '100%',
+    height: '100%',
+    backgroundColor: '#000',
+    position: 'relative',
+  },
+  focusTopBar: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 12,
+    paddingHorizontal: 14,
+    paddingBottom: 10,
+    backgroundColor: 'rgba(2, 6, 23, 0.72)',
+    alignItems: 'center',
+    gap: 10,
+  },
+  focusTitle: { flex: 1, color: '#F8FAFC', fontSize: 13.5, fontWeight: '700' },
+  focusPillBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 9,
+    backgroundColor: 'rgba(30, 41, 59, 0.85)',
+    borderWidth: 1,
+    borderColor: 'rgba(148, 163, 184, 0.3)',
+  },
+  focusPillText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
+  focusBottomBar: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    zIndex: 12,
+    paddingHorizontal: 12,
+    paddingTop: 10,
+    backgroundColor: 'rgba(2, 6, 23, 0.76)',
+    gap: 8,
+  },
+  focusPopupRow: {
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 7,
+    flexWrap: 'wrap',
+  },
+  focusOptionChip: {
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: 'rgba(15, 23, 42, 0.9)',
+    borderWidth: 1,
+    borderColor: 'rgba(148, 163, 184, 0.35)',
+  },
+  focusOptionText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
+  focusCtrlRow: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    flexWrap: 'wrap',
+  },
+  focusIconBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(30, 41, 59, 0.75)',
+  },
+  focusChipBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: 'rgba(30, 41, 59, 0.8)',
+    borderWidth: 1,
+    borderColor: 'rgba(148, 163, 184, 0.3)',
+  },
+  focusChipText: { color: '#FFFFFF', fontSize: 11.5, fontWeight: '700' },
   webview: { flex: 1, backgroundColor: '#000' },
   playerShield: {
     ...StyleSheet.absoluteFillObject,
@@ -1340,10 +2127,29 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     paddingHorizontal: 12,
     paddingVertical: 8,
+    gap: 8,
+  },
+  ctrlRow: {
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
   },
+  ctrlSecondaryRow: {
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 6,
+  },
+  secondaryCtrlBtn: {
+    flex: 1,
+    borderWidth: 1,
+    borderRadius: 9,
+    paddingVertical: 7,
+    paddingHorizontal: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+  },
+  secondaryCtrlText: { fontSize: 11.5, fontWeight: '700' },
   ctrlIconBtn: {
     width: 36,
     height: 36,
@@ -1365,20 +2171,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  speedBtn: {
-    borderWidth: 1,
-    borderRadius: 9,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    minWidth: 48,
-    alignItems: 'center',
-  },
-  speedBtnText: { fontSize: 12, fontWeight: '800' },
   speedMenu: {
     borderBottomWidth: 1,
     paddingHorizontal: 12,
     paddingVertical: 8,
-    gap: 8,
+    gap: 7,
     justifyContent: 'center',
   },
   speedOption: {
@@ -1388,7 +2185,7 @@ const styles = StyleSheet.create({
     paddingVertical: 7,
     alignItems: 'center',
   },
-  speedOptionText: { fontSize: 12, fontWeight: '700' },
+  speedOptionText: { fontSize: 11.5, fontWeight: '700' },
   errorOverlay: {
     ...StyleSheet.absoluteFillObject,
     zIndex: 5,
@@ -1481,4 +2278,71 @@ const styles = StyleSheet.create({
   emptyText: { fontSize: 14, textAlign: 'center', lineHeight: 20 },
   primaryBtn: { paddingHorizontal: 24, paddingVertical: 12, borderRadius: 12 },
   primaryBtnText: { fontSize: 14, fontWeight: '700' },
+  quickActionRow: { gap: 8 },
+  quickActionPill: {
+    flex: 1,
+    borderWidth: 1,
+    borderRadius: 11,
+    paddingVertical: 9,
+    paddingHorizontal: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+  },
+  quickActionText: { fontSize: 12, fontWeight: '700' },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(2, 6, 23, 0.78)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 18,
+  },
+  reportModalCard: {
+    width: '100%',
+    maxWidth: 400,
+    borderWidth: 1,
+    borderRadius: 20,
+    padding: 18,
+    gap: 11,
+  },
+  reportHeader: { alignItems: 'center', gap: 8 },
+  reportTitle: { flex: 1, fontSize: 17, fontWeight: '800' },
+  reportSub: { fontSize: 12.5, lineHeight: 18 },
+  reportLabel: { fontSize: 12.5, fontWeight: '700', marginTop: 2 },
+  issueList: { gap: 7 },
+  issueChip: {
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 11,
+    paddingVertical: 9,
+    alignItems: 'center',
+    gap: 8,
+  },
+  issueChipText: { flex: 1, fontSize: 13, fontWeight: '600' },
+  reportInput: {
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    minHeight: 74,
+    textAlignVertical: 'top',
+    fontSize: 13.5,
+  },
+  reportBtns: { gap: 10, marginTop: 4 },
+  reportCancelBtn: {
+    flex: 1,
+    borderWidth: 1,
+    borderRadius: 11,
+    paddingVertical: 12,
+    alignItems: 'center',
+  },
+  reportSubmitBtn: {
+    flex: 1.3,
+    borderRadius: 11,
+    paddingVertical: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  reportBtnText: { fontSize: 13.5, fontWeight: '700' },
+  reportSubmitText: { color: '#FFFFFF', fontSize: 13.5, fontWeight: '800' },
 });

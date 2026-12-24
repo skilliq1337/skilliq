@@ -62,6 +62,7 @@ export interface MobileStrings {
     sortLikes: string;
     sortDuration: string;
     resetFilters: string;
+    favoritesFilter: string;
   };
   player: {
     emptyMessage: string;
@@ -102,6 +103,30 @@ export interface MobileStrings {
     lockedLessonTitle: string;
     lockedLessonMsg: (reqPct: number) => string;
     autoAdvancing: string;
+    focusMode: string;
+    exitFocusMode: string;
+    rotateView: string;
+    quality: string;
+    qualityAuto: string;
+    qualityHint: (label: string) => string;
+    cc: string;
+    subtitlesOn: string;
+    subtitlesOff: string;
+    favorite: string;
+    favorited: string;
+    addedFavoriteToast: string;
+    removedFavoriteToast: string;
+    reportIssueBtn: string;
+    reportSubtitle: string;
+    reportTypeLabel: string;
+    reportDetailsPlaceholder: string;
+    submitReport: string;
+    congratsTitle: string;
+    congratsSubtitle: (courseTitle: string) => string;
+    certificateReady: string;
+    levelUpBadge: (level: number) => string;
+    viewCertificates: string;
+    keepLearning: string;
   };
   auth: {
     tagline: string;
@@ -166,6 +191,9 @@ export interface MobileStrings {
     testReminderMsg: (mins: number) => string;
     dailyReminderTitle: string;
     dailyReminderMsg: (mins: number) => string;
+    keepLearningTitle: string;
+    keepLearningMsg: (courseTitle: string, pct: number, streakDays: number) => string;
+    resumeCourseBtn: string;
     importantPages: string;
     welcomeGuideTitle: string;
     welcomeGuideSub: string;
@@ -204,6 +232,21 @@ export interface MobileStrings {
     savedTitle: string;
     savedMsg: string;
     saveFailedTitle: string;
+    tabCertificates: string;
+    tabAchievements: string;
+    tabFavorites: string;
+    tabEdit: string;
+    xpToNextLevel: (remaining: number, nextLevel: number) => string;
+    certificatesTitle: string;
+    achievementsTitle: string;
+    favoritesTitle: string;
+    badgesUnlocked: (unlocked: number, total: number) => string;
+    filterAll: string;
+    filterUnlocked: string;
+    filterLocked: string;
+    noFavorites: string;
+    noCerts: string;
+    viewAll: string;
   };
   myLearning: {
     authSub: string;
@@ -299,6 +342,7 @@ const EN: MobileStrings = {
     sortLikes: 'Most Liked',
     sortDuration: 'Longest',
     resetFilters: 'Reset Filters',
+    favoritesFilter: 'Favorites',
   },
   player: {
     emptyMessage: 'Select a course, project, or masterclass to start watching.',
@@ -344,6 +388,31 @@ const EN: MobileStrings = {
     lockedLessonMsg: (reqPct) =>
       `Complete ${reqPct}% of the current lesson and tap Verify to unlock the next lesson.`,
     autoAdvancing: 'Lesson finished — verifying your progress...',
+    focusMode: 'Focus Mode',
+    exitFocusMode: 'Exit Focus',
+    rotateView: 'Rotate',
+    quality: 'Quality',
+    qualityAuto: 'Auto',
+    qualityHint: (label) => `Requested ${label} quality (depends on stream availability).`,
+    cc: 'CC',
+    subtitlesOn: 'Subtitles On',
+    subtitlesOff: 'Subtitles Off',
+    favorite: 'Favorite',
+    favorited: 'Favorited',
+    addedFavoriteToast: 'Added to your favorites',
+    removedFavoriteToast: 'Removed from favorites',
+    reportIssueBtn: 'Report Issue',
+    reportSubtitle: 'Tell us what went wrong with this lesson video.',
+    reportTypeLabel: 'Issue Type',
+    reportDetailsPlaceholder: 'Add details to help us fix it faster (optional)...',
+    submitReport: 'Submit Report',
+    congratsTitle: 'Congratulations!',
+    congratsSubtitle: (courseTitle) =>
+      `You should be proud — you completed "${courseTitle}" from start to finish!`,
+    certificateReady: 'Official Verified Certificate',
+    levelUpBadge: (level) => `LEVEL UP · LVL ${level}!`,
+    viewCertificates: 'My Certificates',
+    keepLearning: 'Keep Learning',
   },
   auth: {
     tagline: 'Structured Virtual School · Courses, Projects & MasterClasses',
@@ -486,6 +555,12 @@ const EN: MobileStrings = {
     dailyReminderTitle: 'Time for Your Daily Study',
     dailyReminderMsg: (mins) =>
       `Spend ${mins} minutes on SKILLIQ today to stay on track and grow your XP.`,
+    keepLearningTitle: 'Keep Your Momentum Going!',
+    keepLearningMsg: (courseTitle, pct, streakDays) =>
+      streakDays > 0
+        ? `${streakDays}-day streak! You are ${pct}% through "${courseTitle}".`
+        : `Pick up where you left off — ${pct}% done in "${courseTitle}".`,
+    resumeCourseBtn: 'Continue',
     importantPages: 'Important Pages & Help',
     welcomeGuideTitle: 'Welcome Guide & How to Use',
     welcomeGuideSub: 'Replay the onboarding walkthrough',
@@ -524,6 +599,21 @@ const EN: MobileStrings = {
     savedTitle: 'Profile Saved',
     savedMsg: 'Your profile and privacy settings have been updated.',
     saveFailedTitle: 'Save Failed',
+    tabCertificates: 'Certificates',
+    tabAchievements: 'Achievements',
+    tabFavorites: 'Favorites',
+    tabEdit: 'Edit',
+    xpToNextLevel: (remaining, nextLevel) => `${remaining} XP to Level ${nextLevel}`,
+    certificatesTitle: 'My Certificates',
+    achievementsTitle: 'Achievements & Badges',
+    favoritesTitle: 'Favorite Courses',
+    badgesUnlocked: (unlocked, total) => `${unlocked} / ${total} Unlocked`,
+    filterAll: 'All',
+    filterUnlocked: 'Unlocked',
+    filterLocked: 'Locked',
+    noFavorites: 'Tap the heart on any course, project, or masterclass to save it here.',
+    noCerts: 'Complete all lessons in a Course or Project to earn your first verified certificate.',
+    viewAll: 'View All',
   },
   myLearning: {
     authSub: 'Sign in to sync your enrolled courses, lesson progress, XP, and verified certificates.',
@@ -620,6 +710,7 @@ const FR: MobileStrings = {
     sortLikes: 'Plus aimés',
     sortDuration: 'Plus longs',
     resetFilters: 'Réinitialiser les filtres',
+    favoritesFilter: 'Favoris',
   },
   player: {
     emptyMessage: 'Sélectionnez un cours, projet ou masterclass pour commencer.',
@@ -665,6 +756,31 @@ const FR: MobileStrings = {
     lockedLessonMsg: (reqPct) =>
       `Regardez ${reqPct}% de la leçon actuelle puis appuyez sur Vérifier.`,
     autoAdvancing: 'Leçon terminée — vérification en cours...',
+    focusMode: 'Mode Focus',
+    exitFocusMode: 'Quitter Focus',
+    rotateView: 'Pivoter',
+    quality: 'Qualité',
+    qualityAuto: 'Auto',
+    qualityHint: (label) => `Qualité ${label} demandée (selon le flux disponible).`,
+    cc: 'CC',
+    subtitlesOn: 'Sous-titres activés',
+    subtitlesOff: 'Sous-titres désactivés',
+    favorite: 'Favori',
+    favorited: 'En favori',
+    addedFavoriteToast: 'Ajouté à vos favoris',
+    removedFavoriteToast: 'Retiré de vos favoris',
+    reportIssueBtn: 'Signaler un problème',
+    reportSubtitle: 'Indiquez le problème rencontré sur cette leçon.',
+    reportTypeLabel: 'Type de problème',
+    reportDetailsPlaceholder: 'Ajoutez des détails pour nous aider (optionnel)...',
+    submitReport: 'Envoyer le signalement',
+    congratsTitle: 'Félicitations !',
+    congratsSubtitle: (courseTitle) =>
+      `Bravo ! Vous avez terminé « ${courseTitle} » du début à la fin !`,
+    certificateReady: 'Certificat officiel vérifié',
+    levelUpBadge: (level) => `NIVEAU SUPÉRIEUR · NIV. ${level} !`,
+    viewCertificates: 'Mes certificats',
+    keepLearning: 'Continuer',
   },
   auth: {
     tagline: 'École virtuelle structurée · Cours, Projets & MasterClass',
@@ -807,6 +923,12 @@ const FR: MobileStrings = {
     dailyReminderTitle: 'C’est l’heure d’étudier',
     dailyReminderMsg: (mins) =>
       `Consacrez ${mins} minutes sur SKILLIQ aujourd’hui pour gagner de l’XP.`,
+    keepLearningTitle: 'Gardez le rythme !',
+    keepLearningMsg: (courseTitle, pct, streakDays) =>
+      streakDays > 0
+        ? `Série de ${streakDays} jours ! Vous êtes à ${pct}% de « ${courseTitle} ».`
+        : `Reprenez « ${courseTitle} » — déjà ${pct}% complété.`,
+    resumeCourseBtn: 'Reprendre',
     importantPages: 'Pages importantes & aide',
     welcomeGuideTitle: 'Guide de bienvenue',
     welcomeGuideSub: 'Revoir la présentation de l’application',
@@ -845,6 +967,21 @@ const FR: MobileStrings = {
     savedTitle: 'Profil enregistré',
     savedMsg: 'Votre profil et vos préférences de confidentialité sont à jour.',
     saveFailedTitle: 'Échec',
+    tabCertificates: 'Certificats',
+    tabAchievements: 'Succès',
+    tabFavorites: 'Favoris',
+    tabEdit: 'Profil',
+    xpToNextLevel: (remaining, nextLevel) => `${remaining} XP avant le niveau ${nextLevel}`,
+    certificatesTitle: 'Mes certificats',
+    achievementsTitle: 'Succès & badges',
+    favoritesTitle: 'Cours favoris',
+    badgesUnlocked: (unlocked, total) => `${unlocked} / ${total} débloqués`,
+    filterAll: 'Tous',
+    filterUnlocked: 'Débloqués',
+    filterLocked: 'Verrouillés',
+    noFavorites: 'Appuyez sur le cœur d’un cours, projet ou masterclass pour le retrouver ici.',
+    noCerts: 'Terminez un Cours ou Projet complet pour obtenir votre premier certificat.',
+    viewAll: 'Tout voir',
   },
   myLearning: {
     authSub: 'Connectez-vous pour synchroniser vos cours, progrès et certificats vérifiés.',
@@ -941,6 +1078,7 @@ const ES: MobileStrings = {
     sortLikes: 'Más gustados',
     sortDuration: 'Más largos',
     resetFilters: 'Limpiar filtros',
+    favoritesFilter: 'Favoritos',
   },
   player: {
     emptyMessage: 'Selecciona un curso, proyecto o masterclass para comenzar.',
@@ -986,6 +1124,31 @@ const ES: MobileStrings = {
     lockedLessonMsg: (reqPct) =>
       `Mira ${reqPct}% de la lección actual y pulsa Verificar para desbloquear la siguiente.`,
     autoAdvancing: 'Lección finalizada — verificando tu progreso...',
+    focusMode: 'Modo Enfoque',
+    exitFocusMode: 'Salir',
+    rotateView: 'Rotar',
+    quality: 'Calidad',
+    qualityAuto: 'Auto',
+    qualityHint: (label) => `Calidad ${label} solicitada (depende de la transmisión).`,
+    cc: 'CC',
+    subtitlesOn: 'Subtítulos activados',
+    subtitlesOff: 'Subtítulos desactivados',
+    favorite: 'Favorito',
+    favorited: 'En favoritos',
+    addedFavoriteToast: 'Añadido a tus favoritos',
+    removedFavoriteToast: 'Eliminado de favoritos',
+    reportIssueBtn: 'Reportar problema',
+    reportSubtitle: 'Cuéntanos qué ocurrió con este video.',
+    reportTypeLabel: 'Tipo de problema',
+    reportDetailsPlaceholder: 'Añade detalles para solucionarlo más rápido (opcional)...',
+    submitReport: 'Enviar reporte',
+    congratsTitle: '¡Felicidades!',
+    congratsSubtitle: (courseTitle) =>
+      `¡Siéntete orgulloso! Completaste «${courseTitle}» de principio a fin.`,
+    certificateReady: 'Certificado oficial verificado',
+    levelUpBadge: (level) => `¡SUBISTE AL NIVEL ${level}!`,
+    viewCertificates: 'Mis certificados',
+    keepLearning: 'Seguir aprendiendo',
   },
   auth: {
     tagline: 'Escuela virtual estructurada · Cursos, Proyectos y MasterClass',
@@ -1128,6 +1291,12 @@ const ES: MobileStrings = {
     dailyReminderTitle: 'Hora de estudiar',
     dailyReminderMsg: (mins) =>
       `Dedica ${mins} minutos en SKILLIQ hoy para avanzar y ganar XP.`,
+    keepLearningTitle: '¡Sigue con tu racha!',
+    keepLearningMsg: (courseTitle, pct, streakDays) =>
+      streakDays > 0
+        ? `¡Racha de ${streakDays} días! Llevas ${pct}% de «${courseTitle}».`
+        : `Continúa «${courseTitle}» — ya completaste el ${pct}%.`,
+    resumeCourseBtn: 'Continuar',
     importantPages: 'Páginas importantes y ayuda',
     welcomeGuideTitle: 'Guía de bienvenida',
     welcomeGuideSub: 'Volver a ver la introducción de la app',
@@ -1166,6 +1335,21 @@ const ES: MobileStrings = {
     savedTitle: 'Perfil guardado',
     savedMsg: 'Tu perfil y ajustes de privacidad han sido actualizados.',
     saveFailedTitle: 'Error al guardar',
+    tabCertificates: 'Certificados',
+    tabAchievements: 'Logros',
+    tabFavorites: 'Favoritos',
+    tabEdit: 'Editar',
+    xpToNextLevel: (remaining, nextLevel) => `${remaining} XP para Nivel ${nextLevel}`,
+    certificatesTitle: 'Mis certificados',
+    achievementsTitle: 'Logros e insignias',
+    favoritesTitle: 'Cursos favoritos',
+    badgesUnlocked: (unlocked, total) => `${unlocked} / ${total} desbloqueados`,
+    filterAll: 'Todos',
+    filterUnlocked: 'Obtenidos',
+    filterLocked: 'Bloqueados',
+    noFavorites: 'Pulsa el corazón en cualquier curso, proyecto o masterclass para guardarlo.',
+    noCerts: 'Completa todas las lecciones de un Curso o Proyecto para obtener tu certificado.',
+    viewAll: 'Ver todo',
   },
   myLearning: {
     authSub: 'Inicia sesión para sincronizar tus cursos, progreso y certificados.',
@@ -1262,6 +1446,7 @@ const AR: MobileStrings = {
     sortLikes: 'الأكثر إعجاباً',
     sortDuration: 'الأطول مدة',
     resetFilters: 'إعادة ضبط التصفية',
+    favoritesFilter: 'المفضلة',
   },
   player: {
     emptyMessage: 'اختر دورة أو مشروعاً أو جلسة ماستركلاس لبدء المشاهدة.',
@@ -1307,6 +1492,31 @@ const AR: MobileStrings = {
     lockedLessonMsg: (reqPct) =>
       `أكمل مشاهدة ${reqPct}% من الدرس الحالي ثم اضغط توثيق لفتح الدرس التالي.`,
     autoAdvancing: 'انتهى الفيديو — جاري توثيق تقدمك...',
+    focusMode: 'وضع التركيز',
+    exitFocusMode: 'خروج',
+    rotateView: 'تدوير',
+    quality: 'الجودة',
+    qualityAuto: 'تلقائي',
+    qualityHint: (label) => `تم طلب جودة ${label} (حسب توفر البث).`,
+    cc: 'CC',
+    subtitlesOn: 'الترجمة مفعلة',
+    subtitlesOff: 'الترجمة مغلقة',
+    favorite: 'مفضلة',
+    favorited: 'في المفضلة',
+    addedFavoriteToast: 'تمت الإضافة إلى المفضلة',
+    removedFavoriteToast: 'تمت الإزالة من المفضلة',
+    reportIssueBtn: 'الإبلاغ عن مشكلة',
+    reportSubtitle: 'أخبرنا بالمشكلة التي واجهتها في هذا الفيديو.',
+    reportTypeLabel: 'نوع المشكلة',
+    reportDetailsPlaceholder: 'أضف تفاصيل تساعدنا في حل المشكلة بسرعة (اختياري)...',
+    submitReport: 'إرسال البلاغ',
+    congratsTitle: 'ألف مبروك!',
+    congratsSubtitle: (courseTitle) =>
+      `افتخر بإنجازك! لقد أتممت «${courseTitle}» بنجاح من البداية حتى النهاية.`,
+    certificateReady: 'شهادة رسمية موثقة',
+    levelUpBadge: (level) => `ترقية مستوى · المستوى ${level}!`,
+    viewCertificates: 'شهاداتي',
+    keepLearning: 'متابعة التعلّم',
   },
   auth: {
     tagline: 'مدرسة افتراضية منظمة · دورات ومشاريع وماستركلاس',
@@ -1447,6 +1657,12 @@ const AR: MobileStrings = {
     dailyReminderTitle: 'حان وقت الدراسة اليومية',
     dailyReminderMsg: (mins) =>
       `اقضِ ${mins} دقيقة على SKILLIQ اليوم لتواصل التقدم وتزيد نقاط خبرتك.`,
+    keepLearningTitle: 'واصل رحلتك التعليمية!',
+    keepLearningMsg: (courseTitle, pct, streakDays) =>
+      streakDays > 0
+        ? `سلسلة ${streakDays} أيام متواصلة! أنجزت ${pct}% من «${courseTitle}».`
+        : `أكمل من حيث توقفت — أنجزت ${pct}% من «${courseTitle}».`,
+    resumeCourseBtn: 'متابعة',
     importantPages: 'صفحات مهمة والمساعدة',
     welcomeGuideTitle: 'الدليل الترحيبي وطريقة الاستخدام',
     welcomeGuideSub: 'إعادة عرض جولة التعريف بالتطبيق',
@@ -1485,6 +1701,21 @@ const AR: MobileStrings = {
     savedTitle: 'تم حفظ الحساب',
     savedMsg: 'تم تحديث ملفك الشخصي وإعدادات الخصوصية.',
     saveFailedTitle: 'فشل الحفظ',
+    tabCertificates: 'الشهادات',
+    tabAchievements: 'الإنجازات',
+    tabFavorites: 'المفضلة',
+    tabEdit: 'تعديل',
+    xpToNextLevel: (remaining, nextLevel) => `متبقي ${remaining} XP للمستوى ${nextLevel}`,
+    certificatesTitle: 'شهاداتي',
+    achievementsTitle: 'الإنجازات والأوسمة',
+    favoritesTitle: 'الدورات المفضلة',
+    badgesUnlocked: (unlocked, total) => `${unlocked} / ${total} مفتوح`,
+    filterAll: 'الكل',
+    filterUnlocked: 'المفتوحة',
+    filterLocked: 'المقفلة',
+    noFavorites: 'اضغط على القلب في أي دورة أو مشروع أو ماستركلاس لحفظه هنا.',
+    noCerts: 'أكمل جميع دروس الدورة أو المشروع لتحصل على أول شهادة موثقة.',
+    viewAll: 'عرض الكل',
   },
   myLearning: {
     authSub: 'سجل الدخول لمزامنة دوراتك وتقدمك وشهاداتك الموثقة.',

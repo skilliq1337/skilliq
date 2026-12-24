@@ -289,13 +289,17 @@ export async function fetchMobileLearningState(uid: string): Promise<{
   courseProgress: Record<string, CourseProgress>;
   certificates: Certificate[];
   bookmarks: Bookmark[];
+  totalNotesCount: number;
 }> {
-  const [enrSnap, lpSnap, cpSnap, certSnap, bmSnap] = await Promise.all([
+  const [enrSnap, lpSnap, cpSnap, certSnap, bmSnap, notesSnap] = await Promise.all([
     getDocs(query(collection(mobileDb, 'enrollments'), where('userId', '==', uid))),
     getDocs(query(collection(mobileDb, 'lessonProgress'), where('userId', '==', uid))),
     getDocs(query(collection(mobileDb, 'courseProgress'), where('userId', '==', uid))),
     getDocs(query(collection(mobileDb, 'certificates'), where('userId', '==', uid))),
     getDocs(query(collection(mobileDb, 'bookmarks'), where('userId', '==', uid))),
+    getDocs(query(collection(mobileDb, 'lessonNotes'), where('userId', '==', uid))).catch(
+      () => null
+    ),
   ]);
 
   const lessonProgress: Record<string, LessonProgress> = {};
@@ -316,6 +320,7 @@ export async function fetchMobileLearningState(uid: string): Promise<{
     courseProgress,
     certificates: certSnap.docs.map((d) => d.data() as Certificate),
     bookmarks: bmSnap.docs.map((d) => d.data() as Bookmark),
+    totalNotesCount: notesSnap ? notesSnap.size : 0,
   };
 }
 

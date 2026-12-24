@@ -110,6 +110,7 @@ export function ExploreScreen({
   const [selectedSubCategoryId, setSelectedSubCategoryId] = useState<string>('all');
   const [selectedDifficulty, setSelectedDifficulty] = useState<DifficultyFilter>('all');
   const [selectedLanguage, setSelectedLanguage] = useState<LanguageFilter>('all');
+  const [showFavoritesOnly, setShowFavoritesOnly] = useState(false);
   const [sortBy, setSortBy] = useState<SortOption>('recent');
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [page, setPage] = useState(1);
@@ -167,10 +168,16 @@ export function ExploreScreen({
     return subCategoriesByParent.get(selectedParentCategoryId) ?? [];
   }, [selectedParentCategoryId, subCategoriesByParent]);
 
+  const favoritesCount = useMemo(() => {
+    const bmType = mode === 'masterclasses' ? 'masterclass' : 'course';
+    return sectionItems.filter((item) => isBookmarked(bmType, item.id)).length;
+  }, [mode, sectionItems, isBookmarked]);
+
   // Reset selected category whenever switching between Courses, Projects, and MasterClass
   useEffect(() => {
     setSelectedParentCategoryId('all');
     setSelectedSubCategoryId('all');
+    setShowFavoritesOnly(false);
   }, [mode]);
 
   useEffect(() => {
@@ -187,17 +194,19 @@ export function ExploreScreen({
     (selectedDifficulty !== 'all' ? 1 : 0) +
     (selectedLanguage !== 'all' ? 1 : 0) +
     (sortBy !== 'recent' ? 1 : 0) +
-    (selectedSubCategoryId !== 'all' ? 1 : 0);
+    (selectedSubCategoryId !== 'all' ? 1 : 0) +
+    (showFavoritesOnly ? 1 : 0);
 
   useEffect(() => {
     setPage(1);
-  }, [mode, search, selectedParentCategoryId, selectedSubCategoryId, selectedDifficulty, selectedLanguage, sortBy]);
+  }, [mode, search, selectedParentCategoryId, selectedSubCategoryId, selectedDifficulty, selectedLanguage, showFavoritesOnly, sortBy]);
 
   const resetFilters = () => {
     setSelectedParentCategoryId('all');
     setSelectedSubCategoryId('all');
     setSelectedDifficulty('all');
     setSelectedLanguage('all');
+    setShowFavoritesOnly(false);
     setSortBy('recent');
     setSearch('');
   };
@@ -228,6 +237,7 @@ export function ExploreScreen({
 
     if (mode === 'masterclasses') {
       const list = masterclasses.filter((m) => {
+        if (showFavoritesOnly && !isBookmarked('masterclass', m.id)) return false;
         if (allowedCatIds && !allowedCatIds.has(m.categoryId)) return false;
         if (selectedLanguage !== 'all' && (m.language || '').toLowerCase() !== selectedLanguage) {
           return false;
@@ -250,6 +260,7 @@ export function ExploreScreen({
     const list = courses.filter((c) => {
       const proj = isProjectCourse(c);
       if (mode === 'projects' ? !proj : proj) return false;
+      if (showFavoritesOnly && !isBookmarked('course', c.id)) return false;
       if (allowedCatIds && !allowedCatIds.has(c.categoryId)) return false;
       if (selectedDifficulty !== 'all' && (c.difficulty || '').toLowerCase() !== selectedDifficulty) {
         return false;
@@ -277,6 +288,8 @@ export function ExploreScreen({
     selectedSubCategoryId,
     selectedDifficulty,
     selectedLanguage,
+    showFavoritesOnly,
+    isBookmarked,
     sortBy,
     categories,
     courses,
@@ -467,14 +480,19 @@ export function ExploreScreen({
                   onPress={() => {
                     setSelectedParentCategoryId('all');
                     setSelectedSubCategoryId('all');
+                    setShowFavoritesOnly(false);
                   }}
                   style={[
                     styles.catChip,
                     {
                       backgroundColor:
-                        selectedParentCategoryId === 'all' ? palette.accentSoft : palette.surface,
+                        selectedParentCategoryId === 'all' && !showFavoritesOnly
+                          ? palette.accentSoft
+                          : palette.surface,
                       borderColor:
-                        selectedParentCategoryId === 'all' ? palette.accent : palette.border,
+                        selectedParentCategoryId === 'all' && !showFavoritesOnly
+                          ? palette.accent
+                          : palette.border,
                     },
                   ]}
                 >
@@ -483,7 +501,7 @@ export function ExploreScreen({
                       styles.catText,
                       {
                         color:
-                          selectedParentCategoryId === 'all'
+                          selectedParentCategoryId === 'all' && !showFavoritesOnly
                             ? palette.accent
                             : palette.textSecondary,
                       },
@@ -492,6 +510,46 @@ export function ExploreScreen({
                     {ms.common.all}
                   </Text>
                 </Pressable>
+                {user && (
+                  <Pressable
+                    onPress={() => setShowFavoritesOnly((prev) => !prev)}
+                    style={[
+                      styles.catChip,
+                      {
+                        backgroundColor: showFavoritesOnly
+                          ? 'rgba(244, 63, 94, 0.14)'
+                          : palette.surface,
+                        borderColor: showFavoritesOnly ? '#F43F5E' : palette.border,
+                        flexDirection: rowDir,
+                        gap: 5,
+                      },
+                    ]}
+                  >
+                    <Ionicons
+                      name={showFavoritesOnly ? 'heart' : 'heart-outline'}
+                      size={13}
+                      color={showFavoritesOnly ? '#F43F5E' : palette.textSecondary}
+                    />
+                    <Text
+                      style={[
+                        styles.catText,
+                        { color: showFavoritesOnly ? '#F43F5E' : palette.textSecondary },
+                      ]}
+                    >
+                      {ms.explore.favoritesFilter}
+                    </Text>
+                    {favoritesCount > 0 && (
+                      <Text
+                        style={[
+                          styles.catCountText,
+                          { color: showFavoritesOnly ? '#F43F5E' : palette.textMuted },
+                        ]}
+                      >
+                        {favoritesCount}
+                      </Text>
+                    )}
+                  </Pressable>
+                )}
                 {parentCategories.map((cat) => {
                   const active = selectedParentCategoryId === cat.id;
                   const hasKids = (subCategoriesByParent.get(cat.id)?.length ?? 0) > 0;
@@ -947,11 +1005,12 @@ export function ExploreScreen({
                       onPress={() => void toggleBookmark(bmType, item.id)}
                       hitSlop={10}
                       style={styles.bookmarkFab}
+                      accessibilityLabel={saved ? ms.player.favorited : ms.player.favorite}
                     >
                       <Ionicons
-                        name={saved ? 'bookmark' : 'bookmark-outline'}
+                        name={saved ? 'heart' : 'heart-outline'}
                         size={17}
-                        color={saved ? '#3B82F6' : '#FFFFFF'}
+                        color={saved ? '#F43F5E' : '#FFFFFF'}
                       />
                     </Pressable>
                   )}

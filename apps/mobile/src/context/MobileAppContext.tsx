@@ -153,6 +153,7 @@ interface MobileAppContextValue {
   courseProgress: Record<string, CourseProgress>;
   certificates: Certificate[];
   bookmarks: Bookmark[];
+  totalNotesCount: number;
   catalogLoading: boolean;
   refreshLearningState: () => Promise<void>;
   enrollCourse: (courseId: string, firstLessonId?: string) => Promise<void>;
@@ -195,6 +196,7 @@ export function MobileAppProvider({ children }: { children: React.ReactNode }) {
   const [courseProgress, setCourseProgress] = useState<Record<string, CourseProgress>>({});
   const [certificates, setCertificates] = useState<Certificate[]>([]);
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
+  const [totalNotesCount, setTotalNotesCount] = useState(0);
 
   const [activePlayback, setActivePlayback] = useState<ActivePlaybackTarget | null>(null);
 
@@ -291,15 +293,22 @@ export function MobileAppProvider({ children }: { children: React.ReactNode }) {
       setCourseProgress({});
       setCertificates([]);
       setBookmarks([]);
+      setTotalNotesCount(0);
       return;
     }
     try {
-      const data = await fetchMobileLearningState(targetUid);
+      const [data, userData] = await Promise.all([
+        fetchMobileLearningState(targetUid),
+        explicitUid ? Promise.resolve(null) : fetchMobileUserData(targetUid).catch(() => null),
+      ]);
       setEnrollments(data.enrollments);
       setLessonProgress(data.lessonProgress);
       setCourseProgress(data.courseProgress);
       setCertificates(data.certificates);
       setBookmarks(data.bookmarks);
+      setTotalNotesCount(data.totalNotesCount);
+      if (userData?.profile) setProfile(userData.profile);
+      if (userData?.unlocks) setUnlocks(userData.unlocks);
     } catch (err) {
       console.warn('Unable to load mobile learning state:', err);
     }
@@ -337,6 +346,7 @@ export function MobileAppProvider({ children }: { children: React.ReactNode }) {
         setCourseProgress({});
         setCertificates([]);
         setBookmarks([]);
+        setTotalNotesCount(0);
         setAuthLoading(false);
         return;
       }
@@ -578,6 +588,7 @@ export function MobileAppProvider({ children }: { children: React.ReactNode }) {
       courseProgress,
       certificates,
       bookmarks,
+      totalNotesCount,
       catalogLoading,
       refreshLearningState: () => refreshLearningState(),
       enrollCourse,
@@ -626,6 +637,7 @@ export function MobileAppProvider({ children }: { children: React.ReactNode }) {
       courseProgress,
       certificates,
       bookmarks,
+      totalNotesCount,
       catalogLoading,
       refreshLearningState,
       enrollCourse,
