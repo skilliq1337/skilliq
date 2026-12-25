@@ -207,6 +207,16 @@ export function VideoPlayerScreen({
     () => lessonStates.findIndex((ls) => ls.lesson.id === activeLesson?.id),
     [lessonStates, activeLesson?.id]
   );
+  const currentLessonEntry =
+    currentLessonIndex >= 0 ? lessonStates[currentLessonIndex] : undefined;
+  const firstIncompleteEntry = useMemo(
+    () => lessonStates.find((ls) => ls.state === 'unlocked'),
+    [lessonStates]
+  );
+  const firstIncompleteLessonNumber = firstIncompleteEntry
+    ? lessonStates.findIndex((ls) => ls.lesson.id === firstIncompleteEntry.lesson.id) + 1
+    : 1;
+  const isCurrentLocked = Boolean(isCourse && currentLessonEntry?.state === 'locked');
   const prevLessonEntry = currentLessonIndex > 0 ? lessonStates[currentLessonIndex - 1] : undefined;
   const nextLessonEntry =
     currentLessonIndex >= 0 && currentLessonIndex < lessonStates.length - 1
@@ -223,6 +233,7 @@ export function VideoPlayerScreen({
   const eligibleToComplete =
     isCourse &&
     !alreadyCompleted &&
+    !isCurrentLocked &&
     canCompleteLesson(effectiveWatchedPercent, requiredWatchPercent);
 
   const requiredSeconds = Math.ceil((durationSeconds * requiredWatchPercent) / 100);
@@ -561,13 +572,21 @@ export function VideoPlayerScreen({
   }, [safeVideoId, embedHost]);
 
   const handleCompleteLesson = useCallback(
-    async (opts?: { autoAdvance?: boolean; overrideIntervals?: WatchedInterval[] }) => {
+    async (opts?: { overrideIntervals?: WatchedInterval[] }) => {
       if (!user || !course || !activeLesson || submitting) return;
+      if (isCurrentLocked && firstIncompleteEntry) {
+        showToast({
+          tone: 'warning',
+          title: ms.player.lockedLessonTitle,
+          message: `Complete lesson ${firstIncompleteLessonNumber} first to unlock this lesson.`,
+          durationMs: 3200,
+        });
+        handleGoToLesson(firstIncompleteEntry, false);
+        return;
+      }
       const submitIntervals = opts?.overrideIntervals ?? intervalsRef.current;
       const submitPct = calculateWatchedPercentage(submitIntervals, durationSeconds);
       if (!canCompleteLesson(submitPct, requiredWatchPercent)) {
-        // Keep auto-retry clean if user has not actually finished yet
-        autoVerifiedRef.current = null;
         return;
       }
       setSubmitting(true);
@@ -575,8 +594,6 @@ export function VideoPlayerScreen({
         const token = await getIdToken();
         if (!token) throw new Error('Sign in required to verify lesson completion.');
         const alreadyIds = courseProgress[course.id]?.completedLessonIds ?? [];
-        const suppressProjectCert =
-          isProjectCourse(course) && settings?.enableProjectsCertificates === false;
 
         const res = await completeLessonViaApi({
           token,
@@ -615,33 +632,36 @@ export function VideoPlayerScreen({
             leveledUp: nextLevel > prevLevel,
             isProject: isProjectCourse(course),
           });
-        } else if (nextLessonEntry && opts?.autoAdvance !== false) {
+        } else {
           showToast({
             tone: 'success',
             title: ms.player.lessonVerifiedTitle,
             message: ms.player.lessonVerifiedMsg(res.awardedXp),
             durationMs: 3200,
           });
-          if (autoAdvanceTimerRef.current) clearTimeout(autoAdvanceTimerRef.current);
-          autoAdvanceTimerRef.current = setTimeout(() => {
+          if (nextLessonEntry) {
             handleGoToLesson(nextLessonEntry, true);
-          }, 900);
-        } else {
-          showToast({
-            tone: 'success',
-            title: ms.player.lessonVerifiedTitle,
-            message: ms.player.lessonVerifiedMsg(res.awardedXp),
-            durationMs: 4000,
-          });
+          }
         }
       } catch (err) {
-        autoVerifiedRef.current = null;
-        showToast({
-          tone: 'error',
-          title: ms.player.completionFailedTitle,
-          message: err instanceof Error ? err.message : 'Unable to verify completion right now.',
-          durationMs: 5500,
-        });
+        const msg = err instanceof Error ? err.message : 'Unable to verify completion right now.';
+        const isLockErr = msg.toLowerCase().includes('sequential lock');
+        if (isLockErr && firstIncompleteEntry) {
+          showToast({
+            tone: 'warning',
+            title: ms.player.lockedLessonTitle,
+            message: msg,
+            durationMs: 3800,
+          });
+          handleGoToLesson(firstIncompleteEntry, false);
+        } else {
+          showToast({
+            tone: 'error',
+            title: ms.player.completionFailedTitle,
+            message: msg,
+            durationMs: 4800,
+          });
+        }
       } finally {
         setSubmitting(false);
       }
@@ -651,8 +671,11 @@ export function VideoPlayerScreen({
       course,
       courseProgress,
       durationSeconds,
+      firstIncompleteEntry,
+      firstIncompleteLessonNumber,
       getIdToken,
       handleGoToLesson,
+      isCurrentLocked,
       lessons,
       ms.player,
       nextLessonEntry,
@@ -660,7 +683,6 @@ export function VideoPlayerScreen({
       profile?.totalXp,
       refreshLearningState,
       requiredWatchPercent,
-      settings?.enableProjectsCertificates,
       settings?.xpPerCourse,
       settings?.xpPerLesson,
       showToast,
@@ -668,9 +690,6 @@ export function VideoPlayerScreen({
       user,
     ]
   );
-
-  const handleCompleteLessonRef = useRef(handleCompleteLesson);
-  handleCompleteLessonRef.current = handleCompleteLesson;
 
   const handleWebViewMessage = (event: WebViewMessageEvent) => {
     try {
@@ -693,7 +712,10 @@ export function VideoPlayerScreen({
         ) {
           const deadLessonId = activeLesson.id;
           const deadVideoId = activeLesson.videoId;
-          const fallbackEntry = nextLessonEntry || prevLessonEntry;
+          const fallbackEntry =
+            (firstIncompleteEntry && firstIncompleteEntry.lesson.id !== deadLessonId
+              ? firstIncompleteEntry
+              : undefined) || prevLessonEntry;
           void (async () => {
             try {
               const token = await getIdToken().catch(() => null);
@@ -741,12 +763,13 @@ export function VideoPlayerScreen({
             applyCaptions(false);
           }
         }
-        // Video ended (state === 0) — close tiny trailing rounding gap and auto-verify/advance!
+        // Video ended (state === 0) — close tiny trailing gap and let learner tap Verify & Complete Lesson manually
         if (
           payload.state === 0 &&
           isCourse &&
           activeLesson &&
           !alreadyCompleted &&
+          !isCurrentLocked &&
           autoVerifiedRef.current !== activeLesson.id
         ) {
           let finalIntervals = intervalsRef.current;
@@ -766,13 +789,10 @@ export function VideoPlayerScreen({
           if (canCompleteLesson(pctNow, requiredWatchPercent)) {
             autoVerifiedRef.current = activeLesson.id;
             showToast({
-              tone: 'info',
-              title: ms.player.autoAdvancing,
-              durationMs: 2200,
-            });
-            void handleCompleteLessonRef.current({
-              autoAdvance: true,
-              overrideIntervals: finalIntervals,
+              tone: 'success',
+              title: ms.player.verifyComplete,
+              message: `${effectiveWatchedPercent}% · 100%`,
+              durationMs: 2800,
             });
           }
         }
@@ -838,24 +858,21 @@ export function VideoPlayerScreen({
         }
       }
 
-      // Automatically verify & advance as soon as the student hits the required watch threshold!
+      // Notify once when the watch threshold is reached so the learner manually taps Verify & Complete Lesson
       if (
         isCourse &&
         user &&
         activeLesson &&
         !alreadyCompleted &&
+        !isCurrentLocked &&
         canCompleteLesson(livePct, requiredWatchPercent) &&
         autoVerifiedRef.current !== activeLesson.id
       ) {
         autoVerifiedRef.current = activeLesson.id;
         showToast({
-          tone: 'info',
-          title: ms.player.autoAdvancing,
-          durationMs: 2200,
-        });
-        void handleCompleteLessonRef.current({
-          autoAdvance: true,
-          overrideIntervals: nextIntervals,
+          tone: 'success',
+          title: ms.player.verifyComplete,
+          durationMs: 2600,
         });
       }
     } catch {
@@ -1207,6 +1224,24 @@ export function VideoPlayerScreen({
                   </View>
                 )}
 
+                <View style={[styles.focusTimeBar, { flexDirection: rowDir }]}>
+                  <Text style={styles.focusTimeText}>{formatDuration(currentTime)}</Text>
+                  <View style={styles.focusTimeTrack}>
+                    <View
+                      style={[
+                        styles.focusTimeFill,
+                        {
+                          width: `${Math.min(
+                            100,
+                            durationSeconds > 0 ? Math.round((currentTime / durationSeconds) * 100) : 0
+                          )}%`,
+                        },
+                      ]}
+                    />
+                  </View>
+                  <Text style={styles.focusTimeText}>{formatDuration(durationSeconds)}</Text>
+                </View>
+
                 <View style={[styles.focusCtrlRow, { flexDirection: rowDir }]}>
                   <Pressable
                     disabled={!prevLessonEntry}
@@ -1280,6 +1315,34 @@ export function VideoPlayerScreen({
               { backgroundColor: palette.surface, borderBottomColor: palette.border },
             ]}
           >
+            {/* Always-visible video time & learn progress readout (read-only) */}
+            <View style={[styles.timeProgressStrip, { flexDirection: rowDir }]}>
+              <Text style={[styles.timeReadout, { color: palette.textPrimary }]}>
+                {formatDuration(currentTime)}
+              </Text>
+              <View style={[styles.timeTrack, { backgroundColor: palette.surfaceElevated }]}>
+                <View
+                  style={[
+                    styles.timeFill,
+                    {
+                      backgroundColor:
+                        alreadyCompleted || eligibleToComplete ? palette.success : palette.accent,
+                      width: `${Math.min(
+                        100,
+                        Math.max(
+                          isCourse ? effectiveWatchedPercent : 0,
+                          durationSeconds > 0 ? Math.round((currentTime / durationSeconds) * 100) : 0
+                        )
+                      )}%`,
+                    },
+                  ]}
+                />
+              </View>
+              <Text style={[styles.timeReadout, { color: palette.textSecondary }]}>
+                {formatDuration(durationSeconds)}
+              </Text>
+            </View>
+
             {/* Row 1: Transport controls */}
             <View style={[styles.ctrlRow, { flexDirection: rowDir }]}>
               <Pressable
@@ -1678,9 +1741,14 @@ export function VideoPlayerScreen({
               <Text style={[styles.progressLabel, { color: palette.textSecondary }]}>
                 {ms.player.watchProgress(requiredWatchPercent)}
               </Text>
-              <Text style={[styles.progressPct, { color: palette.textPrimary }]}>
-                {effectiveWatchedPercent}%
-              </Text>
+              <View style={[styles.progressStatsRight, { flexDirection: rowDir }]}>
+                <Text style={[styles.progressTimeInline, { color: palette.textMuted }]}>
+                  {formatDuration(currentTime)} / {formatDuration(durationSeconds)}
+                </Text>
+                <Text style={[styles.progressPct, { color: palette.textPrimary }]}>
+                  {effectiveWatchedPercent}%
+                </Text>
+              </View>
             </View>
             <View style={[styles.track, { backgroundColor: palette.surfaceElevated }]}>
               <View
@@ -1694,54 +1762,66 @@ export function VideoPlayerScreen({
                 ]}
               />
             </View>
-            {!alreadyCompleted && remainingSeconds > 0 && (
+            {!alreadyCompleted && !isCurrentLocked && (
               <Text
                 style={[styles.remainingText, { color: palette.textMuted }, getMobileTextStyle(isRtl)]}
               >
-                {ms.player.timeLeft(formatDuration(remainingSeconds))} · {formatDuration(currentTime)}{' '}
-                / {formatDuration(durationSeconds)}
+                {remainingSeconds > 0
+                  ? `${ms.player.timeLeft(formatDuration(remainingSeconds))} · ${formatDuration(currentTime)} / ${formatDuration(durationSeconds)}`
+                  : `${formatDuration(durationSeconds)} / ${formatDuration(durationSeconds)} · Ready to verify`}
               </Text>
             )}
 
             <View style={[styles.actionBtnRow, { flexDirection: rowDir }]}>
-              <Pressable
-                onPress={() => void handleCompleteLesson()}
-                disabled={submitting || alreadyCompleted || !eligibleToComplete}
-                style={[
-                  styles.completeBtn,
-                  {
-                    flex: 1,
-                    backgroundColor: alreadyCompleted
-                      ? palette.successSoft
-                      : eligibleToComplete
-                        ? palette.success
-                        : palette.surfaceElevated,
-                  },
-                ]}
-              >
-                {submitting ? (
-                  <ActivityIndicator color="#FFFFFF" />
-                ) : (
-                  <Text
-                    style={[
-                      styles.completeBtnText,
-                      {
-                        color: alreadyCompleted
-                          ? palette.success
-                          : eligibleToComplete
-                            ? '#FFFFFF'
-                            : palette.textMuted,
-                      },
-                    ]}
-                  >
-                    {alreadyCompleted
-                      ? ms.player.completedVerified
-                      : eligibleToComplete
-                        ? ms.player.verifyComplete
-                        : ms.player.watchToComplete(requiredWatchPercent)}
+              {isCurrentLocked && firstIncompleteEntry ? (
+                <Pressable
+                  onPress={() => handleGoToLesson(firstIncompleteEntry, false)}
+                  style={[styles.completeBtn, { flex: 1, backgroundColor: palette.accent }]}
+                >
+                  <Text style={[styles.completeBtnText, { color: '#FFFFFF' }]}>
+                    {`Go to Lesson ${firstIncompleteLessonNumber} to Unlock`}
                   </Text>
-                )}
-              </Pressable>
+                </Pressable>
+              ) : (
+                <Pressable
+                  onPress={() => void handleCompleteLesson()}
+                  disabled={submitting || alreadyCompleted || !eligibleToComplete}
+                  style={[
+                    styles.completeBtn,
+                    {
+                      flex: 1,
+                      backgroundColor: alreadyCompleted
+                        ? palette.successSoft
+                        : eligibleToComplete
+                          ? palette.success
+                          : palette.surfaceElevated,
+                    },
+                  ]}
+                >
+                  {submitting ? (
+                    <ActivityIndicator color="#FFFFFF" />
+                  ) : (
+                    <Text
+                      style={[
+                        styles.completeBtnText,
+                        {
+                          color: alreadyCompleted
+                            ? palette.success
+                            : eligibleToComplete
+                              ? '#FFFFFF'
+                              : palette.textMuted,
+                        },
+                      ]}
+                    >
+                      {alreadyCompleted
+                        ? ms.player.completedVerified
+                        : eligibleToComplete
+                          ? ms.player.verifyComplete
+                          : ms.player.watchToComplete(requiredWatchPercent)}
+                    </Text>
+                  )}
+                </Pressable>
+              )}
 
               {alreadyCompleted && nextLessonEntry && (
                 <Pressable
@@ -2234,6 +2314,29 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(148, 163, 184, 0.35)',
   },
   focusOptionText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
+  focusTimeBar: {
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 4,
+  },
+  focusTimeText: {
+    color: '#E2E8F0',
+    fontSize: 11.5,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  focusTimeTrack: {
+    flex: 1,
+    height: 4,
+    borderRadius: 99,
+    backgroundColor: 'rgba(255,255,255,0.22)',
+    overflow: 'hidden',
+  },
+  focusTimeFill: {
+    height: '100%',
+    borderRadius: 99,
+    backgroundColor: '#3B82F6',
+  },
   focusCtrlRow: {
     alignItems: 'center',
     justifyContent: 'center',
@@ -2423,8 +2526,30 @@ const styles = StyleSheet.create({
   includesRow: { alignItems: 'center', gap: 9 },
   includesText: { flex: 1, fontSize: 12.5, fontWeight: '500' },
   progressCard: { borderWidth: 1, borderRadius: 14, padding: 14, gap: 9 },
-  progressHeader: { justifyContent: 'space-between', alignItems: 'center' },
-  progressLabel: { fontSize: 13, fontWeight: '600' },
+  timeProgressStrip: {
+    alignItems: 'center',
+    gap: 9,
+    paddingHorizontal: 4,
+  },
+  timeReadout: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  timeTrack: {
+    flex: 1,
+    height: 4.5,
+    borderRadius: 99,
+    overflow: 'hidden',
+  },
+  timeFill: {
+    height: '100%',
+    borderRadius: 99,
+  },
+  progressHeader: { justifyContent: 'space-between', alignItems: 'center', gap: 8 },
+  progressStatsRight: { alignItems: 'center', gap: 8 },
+  progressTimeInline: { fontSize: 11.5, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  progressLabel: { fontSize: 13, fontWeight: '600', flex: 1 },
   progressPct: { fontSize: 13, fontWeight: '800' },
   remainingText: { fontSize: 11.5, fontWeight: '600' },
   track: { height: 7, borderRadius: 99, overflow: 'hidden' },

@@ -45,8 +45,11 @@ function redirectBackToApp(params: {
 export function MobileAuthBridgePage() {
   const [bridgeParams] = useState(() => readBridgeParams());
   const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState<'idle' | 'redirecting' | 'error'>('idle');
+  const [status, setStatus] = useState<'starting' | 'idle' | 'redirecting' | 'error'>(
+    () => (readBridgeParams() ? 'starting' : 'idle')
+  );
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [deepLinkUrl, setDeepLinkUrl] = useState<string | null>(null);
 
   const forwardCredential = useCallback(
     (idToken?: string, accessToken?: string) => {
@@ -55,6 +58,11 @@ export function MobileAuthBridgePage() {
         setErrorMsg('Google did not return a valid sign-in token. Please try again.');
         return;
       }
+      const fragment = new URLSearchParams();
+      fragment.set('state', bridgeParams.state);
+      fragment.set('idToken', idToken);
+      if (accessToken) fragment.set('accessToken', accessToken);
+      setDeepLinkUrl(`${ALLOWED_REDIRECT_URI}#${fragment.toString()}`);
       setStatus('redirecting');
       redirectBackToApp({
         state: bridgeParams.state,
@@ -68,16 +76,48 @@ export function MobileAuthBridgePage() {
   useEffect(() => {
     if (!bridgeParams) return;
     let active = true;
+    const autoStartKey = `skilliq_mobile_oauth_autostarted_${bridgeParams.state}`;
     void (async () => {
       try {
         const result = await getRedirectResult(auth);
-        if (!active || !result) return;
-        const cred = GoogleAuthProvider.credentialFromResult(result);
-        if (cred?.idToken) {
-          forwardCredential(cred.idToken, cred.accessToken);
+        if (!active) return;
+        if (result) {
+          try {
+            sessionStorage.removeItem(autoStartKey);
+          } catch {
+            // ignore storage errors
+          }
+          const cred = GoogleAuthProvider.credentialFromResult(result);
+          if (cred?.idToken) {
+            forwardCredential(cred.idToken, cred.accessToken);
+            return;
+          }
         }
+        let alreadyStarted = false;
+        try {
+          alreadyStarted = sessionStorage.getItem(autoStartKey) === '1';
+        } catch {
+          alreadyStarted = false;
+        }
+        if (!alreadyStarted) {
+          try {
+            sessionStorage.setItem(autoStartKey, '1');
+          } catch {
+            // ignore storage errors
+          }
+          const provider = new GoogleAuthProvider();
+          provider.setCustomParameters({ prompt: 'select_account' });
+          await signInWithRedirect(auth, provider);
+          return;
+        }
+        setStatus('idle');
       } catch (err) {
         if (!active) return;
+        try {
+          sessionStorage.removeItem(autoStartKey);
+        } catch {
+          // ignore storage errors
+        }
         setStatus('error');
         setErrorMsg(err instanceof Error ? err.message : 'Unable to complete Google sign-in.');
       }
@@ -140,10 +180,25 @@ export function MobileAuthBridgePage() {
               Invalid mobile sign-in link. Please return to the SKILLIQ app and tap Continue with Google again.
             </p>
           </div>
+        ) : status === 'starting' ? (
+          <div className="rounded-xl border border-blue-500/30 bg-blue-500/10 p-4 flex items-center justify-center gap-3 text-sm text-blue-200">
+            <Loader2 className="w-5 h-5 animate-spin shrink-0" />
+            <p>Opening Google account selector...</p>
+          </div>
         ) : status === 'redirecting' ? (
-          <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4 flex items-center gap-3 text-sm text-emerald-300">
-            <CheckCircle2 className="w-5 h-5 shrink-0" />
-            <p>Signed in! Returning you to the SKILLIQ app...</p>
+          <div className="space-y-4">
+            <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4 flex items-center gap-3 text-sm text-emerald-300">
+              <CheckCircle2 className="w-5 h-5 shrink-0" />
+              <p>Signed in! Returning you to the SKILLIQ app...</p>
+            </div>
+            {deepLinkUrl && (
+              <a
+                href={deepLinkUrl}
+                className="w-full py-3.5 px-4 rounded-xl bg-blue-600 text-white font-semibold text-sm flex items-center justify-center hover:bg-blue-500 transition"
+              >
+                Return to SKILLIQ App
+              </a>
+            )}
           </div>
         ) : (
           <>

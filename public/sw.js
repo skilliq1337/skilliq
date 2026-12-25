@@ -2,7 +2,7 @@
  * Strictly never caches YouTube audiovisual streams, Firebase Auth/Firestore APIs,
  * or backend /api/* mutations.
  */
-const CACHE_NAME = 'skilliq-shell-v1';
+const CACHE_NAME = 'skilliq-shell-v2';
 const APP_SHELL_URLS = [
   '/',
   '/index.html',
@@ -14,6 +14,7 @@ const APP_SHELL_URLS = [
 
 const BYPASS_PREFIXES = [
   '/api/',
+  '/__/',
   '/healthz',
   '/downloads/',
   '/version.json',

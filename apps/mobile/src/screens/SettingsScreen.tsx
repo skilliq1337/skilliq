@@ -2,6 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import Constants from 'expo-constants';
 import React, { useState } from 'react';
 import {
+  ActivityIndicator,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -81,7 +82,8 @@ export function SettingsScreen({
   } = useMobileApp();
 
   const [savingPref, setSavingPref] = useState(false);
-  const [diagBusy, setDiagBusy] = useState(false);
+  const [testingCerts, setTestingCerts] = useState(false);
+  const [cleaningVideos, setCleaningVideos] = useState(false);
 
   const rowDir = isRtl ? 'row-reverse' : 'row';
   const appVersion = Constants.expoConfig?.version || '1.0.4';
@@ -165,8 +167,8 @@ export function SettingsScreen({
   };
 
   const handleTestCertificates = async () => {
-    if (!isAdmin || diagBusy || !user) return;
-    setDiagBusy(true);
+    if (!isAdmin || testingCerts || !user) return;
+    setTestingCerts(true);
     try {
       const token = await getIdToken();
       let res: {
@@ -202,13 +204,13 @@ export function SettingsScreen({
         message: err instanceof Error ? err.message : 'Unable to reach server diagnostics.',
       });
     } finally {
-      setDiagBusy(false);
+      setTestingCerts(false);
     }
   };
 
   const handleCleanDeadVideos = async () => {
-    if (!isAdmin || diagBusy) return;
-    setDiagBusy(true);
+    if (!isAdmin || cleaningVideos) return;
+    setCleaningVideos(true);
     try {
       const token = await getIdToken();
       let res: { coursesScanned: number; coursesCleaned: number; totalRemoved: number };
@@ -238,7 +240,7 @@ export function SettingsScreen({
         message: err instanceof Error ? err.message : 'Unable to clean unavailable videos.',
       });
     } finally {
-      setDiagBusy(false);
+      setCleaningVideos(false);
     }
   };
 
@@ -608,9 +610,9 @@ export function SettingsScreen({
               Admin Diagnostics
             </Text>
             <Pressable
-              disabled={diagBusy}
+              disabled={testingCerts}
               onPress={() => void handleTestCertificates()}
-              style={[styles.navRow, { flexDirection: rowDir, opacity: diagBusy ? 0.6 : 1 }]}
+              style={[styles.navRow, { flexDirection: rowDir, opacity: testingCerts ? 0.72 : 1 }]}
             >
               <View style={[styles.rowIconBox, { backgroundColor: palette.accentSoft }]}>
                 <Ionicons name="shield-checkmark-outline" size={18} color={palette.accent} />
@@ -620,10 +622,14 @@ export function SettingsScreen({
               >
                 Test Course & Project Certificates
               </Text>
-              <Ionicons name="chevron-forward" size={16} color={palette.textMuted} />
+              {testingCerts ? (
+                <ActivityIndicator size="small" color={palette.accent} />
+              ) : (
+                <Ionicons name="chevron-forward" size={16} color={palette.textMuted} />
+              )}
             </Pressable>
             <Pressable
-              disabled={diagBusy}
+              disabled={cleaningVideos}
               onPress={() => void handleCleanDeadVideos()}
               style={[
                 styles.navRow,
@@ -631,7 +637,7 @@ export function SettingsScreen({
                   borderTopWidth: 1,
                   borderTopColor: palette.border,
                   flexDirection: rowDir,
-                  opacity: diagBusy ? 0.6 : 1,
+                  opacity: cleaningVideos ? 0.72 : 1,
                 },
               ]}
             >
@@ -643,7 +649,11 @@ export function SettingsScreen({
               >
                 Clean Private & Dead Videos
               </Text>
-              <Ionicons name="chevron-forward" size={16} color={palette.textMuted} />
+              {cleaningVideos ? (
+                <ActivityIndicator size="small" color="#F59E0B" />
+              ) : (
+                <Ionicons name="chevron-forward" size={16} color={palette.textMuted} />
+              )}
             </Pressable>
           </View>
         )}

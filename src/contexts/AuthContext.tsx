@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  browserLocalPersistence,
   createUserWithEmailAndPassword,
   deleteUser,
   EmailAuthProvider,
@@ -10,6 +11,7 @@ import {
   reauthenticateWithPopup,
   sendEmailVerification,
   sendPasswordResetEmail,
+  setPersistence,
   signInWithCredential,
   signInWithEmailAndPassword,
   signInWithPopup,
@@ -439,24 +441,75 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       window.addEventListener('offline', handleOffline);
     }
 
+    const REDIRECT_PENDING_KEY = 'skilliq_google_redirect_pending';
+    let redirectCheckDone = isElectronEnvironment();
+    let initialAuthSnapshotSeen = false;
+    let latestObservedUser: User | null = null;
+
+    const finalizeAuthCheck = () => {
+      if (!cancelled && redirectCheckDone && initialAuthSnapshotSeen) {
+        setIsAuthReady(true);
+      }
+    };
+
     if (!isElectronEnvironment()) {
-      void getRedirectResult(auth).catch((err) => {
-        console.warn('Google redirect sign-in result check failed:', err);
-      });
+      const redirectPromise = Promise.race([
+        getRedirectResult(auth),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 5000)),
+      ]);
+      void redirectPromise
+        .then(async (result) => {
+          if (cancelled) return;
+          if (result?.user) {
+            try {
+              sessionStorage.removeItem(REDIRECT_PENDING_KEY);
+            } catch {
+              // ignore storage errors
+            }
+            latestObservedUser = result.user;
+            setFirebaseUser(result.user);
+            await resolveUserData(result.user);
+          } else {
+            try {
+              const wasPending = sessionStorage.getItem(REDIRECT_PENDING_KEY) === '1';
+              if (wasPending) {
+                sessionStorage.removeItem(REDIRECT_PENDING_KEY);
+              }
+            } catch {
+              // ignore storage errors
+            }
+          }
+        })
+        .catch((err) => {
+          console.warn('Google redirect sign-in result check failed:', err);
+          try {
+            sessionStorage.removeItem(REDIRECT_PENDING_KEY);
+          } catch {
+            // ignore storage errors
+          }
+        })
+        .finally(() => {
+          redirectCheckDone = true;
+          finalizeAuthCheck();
+        });
     }
+
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       try {
-        setFirebaseUser(user);
+        latestObservedUser = user;
         if (user) {
+          setFirebaseUser(user);
           await resolveUserData(user);
-        } else {
+        } else if (redirectCheckDone || !latestObservedUser) {
+          setFirebaseUser(null);
           setAccount(null);
           setProfile(null);
           setRole('student');
           setContentLanguagesState(readGuestContentLanguages());
         }
       } finally {
-        setIsAuthReady(true);
+        initialAuthSnapshotSeen = true;
+        finalizeAuthCheck();
       }
     });
     return () => {
@@ -504,13 +557,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (isElectronEnvironment() && window.skilliqDesktop?.signInWithGoogle) {
       const tokens = await window.skilliqDesktop.signInWithGoogle();
       const credential = GoogleAuthProvider.credential(tokens.idToken, tokens.accessToken);
-      await signInWithCredential(auth, credential);
+      const result = await signInWithCredential(auth, credential);
+      setFirebaseUser(result.user);
+      await resolveUserData(result.user);
       return;
+    }
+    try {
+      await setPersistence(auth, browserLocalPersistence);
+    } catch {
+      // keep existing configured persistence chain (IndexedDB / localStorage)
     }
     const provider = new GoogleAuthProvider();
     provider.setCustomParameters({ prompt: 'select_account' });
     try {
-      await signInWithPopup(auth, provider);
+      const result = await signInWithPopup(auth, provider);
+      if (result?.user) {
+        setFirebaseUser(result.user);
+        await resolveUserData(result.user);
+      }
     } catch (err) {
       const code = extractFirebaseErrorCode(err);
       if (
@@ -518,12 +582,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           code === 'auth/operation-not-supported-in-this-environment') &&
         !isEmbeddedIframe()
       ) {
+        try {
+          sessionStorage.setItem('skilliq_google_redirect_pending', '1');
+        } catch {
+          // ignore storage errors
+        }
         await signInWithRedirect(auth, provider);
         return;
       }
       throw err;
     }
-  }, []);
+  }, [resolveUserData]);
 
   const sendResetPassword = useCallback(
     async (email: string) => {

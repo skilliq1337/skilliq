@@ -61,7 +61,15 @@
       "destination": "/api/index"
     },
     {
-      "source": "/((?!api(?:/|$)|healthz(?:/|$)|downloads(?:/|$)|robots\\.txt$|sitemap\\.xml$|manifest\\.webmanifest$|sw\\.js$).*)",
+      "source": "/__/auth/(.*)",
+      "destination": "https://skilliq1337school.firebaseapp.com/__/auth/$1"
+    },
+    {
+      "source": "/__/firebase/(.*)",
+      "destination": "https://skilliq1337school.firebaseapp.com/__/firebase/$1"
+    },
+    {
+      "source": "/((?!api(?:/|$)|__(?:/|$)|healthz(?:/|$)|downloads(?:/|$)|robots\\.txt$|sitemap\\.xml$|manifest\\.webmanifest$|sw\\.js$).*)",
       "destination": "/index.html"
     }
   ]
