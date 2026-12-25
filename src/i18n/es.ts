@@ -220,6 +220,12 @@ export const es: TranslationDictionary = {
     offlineVideoHint: 'Las lecciones en video de YouTube requieren conexión a internet. Tu progreso guardado, notas inteligentes y catálogo siguen disponibles.',
     retryConnection: 'Reintentar conexión',
     offlineCourseUnavailable: 'El temario de este curso aún no se ha guardado en caché sin conexión. Conéctate una vez para sincronizarlo.',
+    certificateBadge: 'Certificado',
+    finalLessonCertHint: 'Completa todas las lecciones y este último video para recibir automáticamente tu certificado en tu perfil.',
+    courseIncludesTitle: 'Este curso incluye:',
+    projectIncludesTitle: 'Este proyecto incluye:',
+    includesCrossPlatform: 'Acceso en móvil, web y escritorio',
+    includesCertificate: 'Certificado de finalización',
   },
   projects: {
     title: 'Proyectos Prácticos',

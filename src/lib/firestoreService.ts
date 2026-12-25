@@ -30,6 +30,11 @@ import {
   MAX_CHAT_IMAGE_DATA_URL_LENGTH,
   SCREENSHOT_TTL_MS,
 } from '../shared/chatMedia.ts';
+import {
+  sanitizeId as sharedSanitizeId,
+  sanitizePlainText,
+  stripUndefinedDeep as sharedStripUndefinedDeep,
+} from '../shared/sanitize.ts';
 import type {
   Achievement,
   AppNotification,
@@ -87,21 +92,7 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   updatedAt: new Date().toISOString(),
 };
 
-export function stripUndefinedDeep<T>(value: T): T {
-  if (Array.isArray(value)) {
-    return value.map((item) => stripUndefinedDeep(item)) as unknown as T;
-  }
-  if (value && typeof value === 'object') {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      if (v !== undefined) {
-        out[k] = stripUndefinedDeep(v);
-      }
-    }
-    return out as T;
-  }
-  return value;
-}
+export const stripUndefinedDeep = sharedStripUndefinedDeep;
 
 function isClientOnline(): boolean {
   return typeof navigator === 'undefined' ? true : navigator.onLine;
@@ -154,9 +145,7 @@ function writeCachedLessons(courseId: string, lessons: VideoLesson[]): void {
   }
 }
 
-export function sanitizeId(raw: string): string {
-  return raw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
-}
+export const sanitizeId = sharedSanitizeId;
 
 async function syncLessonPositionDirect(progress: LessonProgress): Promise<void> {
   const currentUser = auth.currentUser;
@@ -932,6 +921,22 @@ export async function upsertUserTelemetryDoc(telemetry: UserTelemetry): Promise<
     const clean = stripUndefinedDeep({ ...telemetry });
     await setDoc(doc(db, 'userTelemetry', telemetry.uid), clean, { merge: true });
   } catch (error) {
+    const code = (error as { code?: string })?.code || '';
+    if (code === 'permission-denied' && telemetry.platformVersions) {
+      try {
+        const { platformVersions: _omitted, ...legacyPayload } = telemetry;
+        void _omitted;
+        await setDoc(
+          doc(db, 'userTelemetry', telemetry.uid),
+          stripUndefinedDeep({ ...legacyPayload }),
+          { merge: true }
+        );
+        return;
+      } catch (retryErr) {
+        console.warn('User telemetry legacy retry skipped:', retryErr);
+        return;
+      }
+    }
     console.warn('User telemetry sync skipped:', error);
   }
 }
@@ -943,6 +948,68 @@ export async function fetchUserTelemetryDoc(uid: string): Promise<UserTelemetry 
   } catch {
     return null;
   }
+}
+
+export async function sendAdminPushNotification(params: {
+  recipientUids: string[];
+  title: string;
+  body: string;
+  kind?: AppNotification['kind'];
+  targetPlatform?: AppNotification['targetPlatform'];
+}): Promise<{ sentCount: number }> {
+  const uniqueUids = Array.from(new Set(params.recipientUids.map((u) => u.trim()).filter(Boolean)));
+  const cleanTitle = sanitizePlainText(params.title, 120);
+  const cleanBody = sanitizePlainText(params.body, 600);
+  if (uniqueUids.length === 0 || !cleanTitle || !cleanBody) {
+    throw new Error('Select at least one recipient and enter both a title and message.');
+  }
+
+  const now = new Date().toISOString();
+  const stamp = Date.now();
+  const chunkSize = 400;
+  let sentCount = 0;
+
+  for (let i = 0; i < uniqueUids.length; i += chunkSize) {
+    const chunk = uniqueUids.slice(i, i + chunkSize);
+    const batch = writeBatch(db);
+    for (const uid of chunk) {
+      const suffix = Math.random().toString(36).slice(2, 7);
+      const id = sanitizeId(`admin_${stamp}_${suffix}_${uid.slice(0, 8)}`);
+      const payload: AppNotification = {
+        id,
+        userId: uid,
+        title: cleanTitle,
+        body: cleanBody,
+        read: false,
+        createdAt: now,
+        kind: params.kind || 'announcement',
+        targetPlatform: params.targetPlatform || 'all',
+        sentByAdmin: true,
+      };
+      batch.set(doc(db, 'notifications', id), stripUndefinedDeep({ ...payload }));
+    }
+    await batch.commit();
+    sentCount += chunk.length;
+  }
+
+  return { sentCount };
+}
+
+export function subscribeUserNotifications(
+  uid: string,
+  onUpdate: (items: AppNotification[]) => void
+): Unsubscribe {
+  const q = query(collection(db, 'notifications'), where('userId', '==', uid), limit(40));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs
+        .map((d) => d.data() as AppNotification)
+        .sort((a, b) => (Date.parse(b.createdAt || '') || 0) - (Date.parse(a.createdAt || '') || 0));
+      onUpdate(items);
+    },
+    (err) => console.warn('Notifications subscription skipped:', err)
+  );
 }
 
 export async function fetchAdminDashboardData(): Promise<{

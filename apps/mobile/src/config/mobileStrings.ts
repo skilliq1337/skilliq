@@ -87,6 +87,12 @@ export interface MobileStrings {
     notePlaceholder: (time: string) => string;
     signInForNotes: string;
     masterclassDefaultDesc: string;
+    certificateBadge: string;
+    finalLessonCertHint: string;
+    courseIncludesTitle: string;
+    projectIncludesTitle: string;
+    includesCrossPlatform: string;
+    includesCertificate: string;
     lessonVerifiedTitle: string;
     lessonVerifiedMsg: (xp: number) => string;
     courseCompletedTitle: string;
@@ -368,6 +374,12 @@ const EN: MobileStrings = {
     notePlaceholder: (time) => `Note at ${time}...`,
     signInForNotes: 'Sign in to save personal lesson notes.',
     masterclassDefaultDesc: 'Standalone MasterClass session (no certificate issued).',
+    certificateBadge: 'Certificate',
+    finalLessonCertHint: 'Complete all lessons & this final video to automatically unlock your certificate in your profile.',
+    courseIncludesTitle: 'This course includes:',
+    projectIncludesTitle: 'This project includes:',
+    includesCrossPlatform: 'Access on mobile, web, and desktop',
+    includesCertificate: 'Certificate of completion',
     lessonVerifiedTitle: 'Lesson Verified!',
     lessonVerifiedMsg: (xp) => `Great progress! You earned +${xp} XP. Next lesson is unlocked.`,
     courseCompletedTitle: 'Certificate Issued!',
@@ -451,21 +463,21 @@ const EN: MobileStrings = {
     builtBy: 'built by :',
     steps: [
       {
-        eyebrow: 'INTERNET FOR EVERYONE',
+        eyebrow: 'FREE VIRTUAL SCHOOL',
         title: 'Welcome to SKILLIQ',
-        lead: 'Your structured virtual school in your pocket. Follow curated tracks, build real projects, and earn verified certificates — free.',
+        lead: 'Courses, Projects, and MasterClasses with verified certificates — free.',
         items: [
           {
-            title: '100% Free & Open Access',
-            desc: 'Every course, project, and masterclass stays free with zero paywalls.',
+            title: 'Free',
+            desc: 'Open access to every track. Zero paywalls.',
           },
           {
-            title: 'Creator-First Streaming',
-            desc: 'Official embedded players respect creators and preserve 100% of credit.',
+            title: 'Creator-first',
+            desc: 'Official embeds keep 100% creator credit.',
           },
           {
-            title: 'Focused Mobile Classroom',
-            desc: 'Zero distractions — designed to turn playlists into verifiable mastery.',
+            title: 'Focused',
+            desc: 'Built to finish, without distractions.',
           },
         ],
       },
@@ -736,6 +748,12 @@ const FR: MobileStrings = {
     notePlaceholder: (time) => `Note à ${time}...`,
     signInForNotes: 'Connectez-vous pour enregistrer vos notes.',
     masterclassDefaultDesc: 'Session MasterClass autonome (sans certificat).',
+    certificateBadge: 'Certificat',
+    finalLessonCertHint: 'Terminez toutes les leçons et cette dernière vidéo pour recevoir automatiquement votre certificat dans votre profil.',
+    courseIncludesTitle: 'Ce cours comprend :',
+    projectIncludesTitle: 'Ce projet comprend :',
+    includesCrossPlatform: 'Accès sur mobile, web et ordinateur',
+    includesCertificate: 'Certificat d’accomplissement',
     lessonVerifiedTitle: 'Leçon vérifiée !',
     lessonVerifiedMsg: (xp) => `Bravo ! +${xp} XP gagnés. La leçon suivante est débloquée.`,
     courseCompletedTitle: 'Certificat délivré !',
@@ -819,21 +837,21 @@ const FR: MobileStrings = {
     builtBy: 'développé par :',
     steps: [
       {
-        eyebrow: 'INTERNET POUR TOUS',
+        eyebrow: 'ÉCOLE VIRTUELLE GRATUITE',
         title: 'Bienvenue sur SKILLIQ',
-        lead: 'Votre école virtuelle structurée dans votre poche. Cours, projets pratiques et certificats vérifiés — 100% gratuit.',
+        lead: 'Cours, Projets et MasterClass avec certificats vérifiés — gratuit.',
         items: [
           {
-            title: 'Accès 100% gratuit',
-            desc: 'Tous les cours, projets et masterclass sont gratuits sans abonnement.',
+            title: 'Gratuit',
+            desc: 'Accès ouvert à chaque parcours, sans abonnement.',
           },
           {
             title: 'Respect des créateurs',
-            desc: 'Les lecteurs officiels préservent 100% du crédit et des vues des auteurs.',
+            desc: 'Lecteurs officiels, 100% du crédit préservé.',
           },
           {
-            title: 'Classe mobile concentrée',
-            desc: 'Sans distractions, conçue pour transformer les vidéos en compétences réelles.',
+            title: 'Concentré',
+            desc: 'Conçu pour terminer, sans distractions.',
           },
         ],
       },
@@ -1104,6 +1122,12 @@ const ES: MobileStrings = {
     notePlaceholder: (time) => `Nota en ${time}...`,
     signInForNotes: 'Inicia sesión para guardar notas personales.',
     masterclassDefaultDesc: 'Sesión MasterClass independiente (sin certificado).',
+    certificateBadge: 'Certificado',
+    finalLessonCertHint: 'Completa todas las lecciones y este último video para recibir automáticamente tu certificado en tu perfil.',
+    courseIncludesTitle: 'Este curso incluye:',
+    projectIncludesTitle: 'Este proyecto incluye:',
+    includesCrossPlatform: 'Acceso en móvil, web y escritorio',
+    includesCertificate: 'Certificado de finalización',
     lessonVerifiedTitle: '¡Lección verificada!',
     lessonVerifiedMsg: (xp) => `¡Excelente! Ganaste +${xp} XP. Siguiente lección desbloqueada.`,
     courseCompletedTitle: '¡Certificado emitido!',
@@ -1187,21 +1211,21 @@ const ES: MobileStrings = {
     builtBy: 'creado por :',
     steps: [
       {
-        eyebrow: 'INTERNET PARA TODOS',
+        eyebrow: 'ESCUELA VIRTUAL GRATIS',
         title: 'Bienvenido a SKILLIQ',
-        lead: 'Tu escuela virtual estructurada en el bolsillo. Cursos, proyectos reales y certificados verificados — gratis.',
+        lead: 'Cursos, Proyectos y MasterClass con certificados verificados — gratis.',
         items: [
           {
-            title: '100% gratis y abierto',
-            desc: 'Todos los cursos, proyectos y masterclass sin muros de pago.',
+            title: 'Gratis',
+            desc: 'Acceso abierto a cada ruta, sin pagos.',
           },
           {
-            title: 'Ética para creadores',
-            desc: 'Los reproductores oficiales respetan y conservan el 100% de las visitas.',
+            title: 'Para creadores',
+            desc: 'Reproductores oficiales que conservan su crédito.',
           },
           {
-            title: 'Aula móvil sin distracciones',
-            desc: 'Diseñada para convertir videos en habilidades verificables.',
+            title: 'Enfocado',
+            desc: 'Hecho para terminar, sin distracciones.',
           },
         ],
       },
@@ -1472,6 +1496,12 @@ const AR: MobileStrings = {
     notePlaceholder: (time) => `ملاحظة عند ${time}...`,
     signInForNotes: 'سجل الدخول لحفظ ملاحظاتك الشخصية.',
     masterclassDefaultDesc: 'جلسة ماستركلاس مستقلة (بدون شهادة).',
+    certificateBadge: 'شهادة',
+    finalLessonCertHint: 'أكمل جميع الدروس وهذا الدرس الأخير للحصول تلقائياً على شهادتك في ملفك الشخصي.',
+    courseIncludesTitle: 'تشمل هذه الدورة:',
+    projectIncludesTitle: 'يشمل هذا المشروع:',
+    includesCrossPlatform: 'إمكانية الوصول عبر الهاتف والويب وسطح المكتب',
+    includesCertificate: 'شهادة إتمام',
     lessonVerifiedTitle: 'تم توثيق الدرس!',
     lessonVerifiedMsg: (xp) => `أحسنت! ربحت +${xp} نقطة خبرة. تم فتح الدرس التالي.`,
     courseCompletedTitle: 'تم إصدار الشهادة!',
@@ -1553,21 +1583,21 @@ const AR: MobileStrings = {
     builtBy: 'تطوير :',
     steps: [
       {
-        eyebrow: 'الإنترنت للجميع',
+        eyebrow: 'مدرسة افتراضية مجانية',
         title: 'مرحباً بك في SKILLIQ',
-        lead: 'مدرستك الافتراضية المنظمة في جيبك. دورات متكاملة، مشاريع تطبيقية، وشهادات موثقة — مجاناً بالكامل.',
+        lead: 'دورات ومشاريع وماستركلاس بشهادات موثقة — مجاناً.',
         items: [
           {
-            title: 'مجاني 100% ومفتوح للجميع',
-            desc: 'جميع الدورات والمشاريع وجلسات الماستركلاس متاحة مجاناً بدون اشتراكات.',
+            title: 'مجاني',
+            desc: 'وصول مفتوح لكل المسارات دون اشتراكات.',
           },
           {
-            title: 'احترام حقوق صناع المحتوى',
-            desc: 'المشغل الرسمي يحفظ 100% من المشاهدات والتقدير لأصحاب المحتوى.',
+            title: 'يحترم الصناع',
+            desc: 'بث رسمي يحفظ كامل الحقوق للمبدعين.',
           },
           {
-            title: 'بيئة تعليمية خالية من التشتيت',
-            desc: 'مصممة لتحويل الفيديوهات إلى مهارات حقيقية موثقة.',
+            title: 'بتركيز تام',
+            desc: 'مصمم لإتمام التعلّم بدون تشتيت.',
           },
         ],
       },

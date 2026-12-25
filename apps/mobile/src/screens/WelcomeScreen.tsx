@@ -1,19 +1,33 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Animated,
   Easing,
   Image,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { OnboardingProgressDots } from '../components/onboarding/OnboardingProgressDots.tsx';
+import { ScaleButton } from '../components/onboarding/ScaleButton.tsx';
+import { WelcomeHeroIllustration } from '../components/onboarding/WelcomeHeroIllustration.tsx';
 import { getMobileTextStyle } from '../config/mobileStrings.ts';
-import type { MobileLanguageCode } from '../config/theme.ts';
+import {
+  MOTION,
+  RADIUS,
+  SPACE,
+  TOUCH,
+  getTypographyStyle,
+  type MobileLanguageCode,
+} from '../config/theme.ts';
 import { useMobileApp } from '../context/MobileAppContext.tsx';
+import { useReduceMotion } from '../utils/useReduceMotion.ts';
 
 interface WelcomeScreenProps {
   onFinish: () => void;
@@ -21,7 +35,16 @@ interface WelcomeScreenProps {
 
 const TOTAL_STEPS = 4;
 
-const STEP_META: Array<{
+const SCREEN1_HIGHLIGHT_ICONS: Array<{
+  name: keyof typeof Ionicons.glyphMap;
+  tint: string;
+}> = [
+  { name: 'globe-outline', tint: '#3B82F6' },
+  { name: 'shield-checkmark-outline', tint: '#7C3AED' },
+  { name: 'phone-portrait-outline', tint: '#10B981' },
+];
+
+const LEGACY_STEP_META: Array<{
   heroIcon: keyof typeof Ionicons.glyphMap;
   accentKind: 'accent' | 'success';
   itemIcons: Array<keyof typeof Ionicons.glyphMap>;
@@ -57,90 +80,166 @@ const LANG_OPTIONS: Array<{ code: MobileLanguageCode; label: string }> = [
 
 export function WelcomeScreen({ onFinish }: WelcomeScreenProps) {
   const { palette, theme, language, setLanguage, isRtl, ms, openSafeExternalUrl } = useMobileApp();
+  const { width: screenWidth, height: screenHeight } = useWindowDimensions();
+  const reduceMotion = useReduceMotion();
   const [step, setStep] = useState(0);
+
+  const pagerRef = useRef<ScrollView>(null);
+  const scrollX = useRef(new Animated.Value(0)).current;
+  const ctaToneAnim = useRef(new Animated.Value(0)).current;
+
+  // Staggered entrance values for Screen 1
+  const s1TitleOpacity = useRef(new Animated.Value(reduceMotion ? 1 : 0)).current;
+  const s1TitleY = useRef(new Animated.Value(reduceMotion ? 0 : 14)).current;
+  const s1CardOpacities = useRef([
+    new Animated.Value(reduceMotion ? 1 : 0),
+    new Animated.Value(reduceMotion ? 1 : 0),
+    new Animated.Value(reduceMotion ? 1 : 0),
+  ]).current;
+  const s1CardYs = useRef([
+    new Animated.Value(reduceMotion ? 0 : 16),
+    new Animated.Value(reduceMotion ? 0 : 16),
+    new Animated.Value(reduceMotion ? 0 : 16),
+  ]).current;
+
+  // Legacy entrance animation for steps 2–4 (pending user approval before redesign)
+  const legacyOpacity = useRef(new Animated.Value(1)).current;
+  const legacyShift = useRef(new Animated.Value(0)).current;
 
   const rowDir = isRtl ? 'row-reverse' : 'row';
   const isLast = step === TOTAL_STEPS - 1;
-  const currentStep = ms.welcome.steps[step] ?? ms.welcome.steps[0];
-  const meta = STEP_META[step] ?? STEP_META[0];
-  const heroColor = meta.accentKind === 'success' ? palette.success : palette.accent;
-  const heroSoft = meta.accentKind === 'success' ? palette.successSoft : palette.accentSoft;
+  const compact = screenHeight < 720;
+  const dotColor = isLast ? palette.success : palette.accent;
 
-  const contentOpacity = useRef(new Animated.Value(0)).current;
-  const contentShift = useRef(new Animated.Value(18)).current;
-  const floatAnim = useRef(new Animated.Value(0)).current;
-  const progressAnim = useRef(new Animated.Value(1 / TOTAL_STEPS)).current;
-  const pulseAnim = useRef(new Animated.Value(1)).current;
-
+  // Run staggered entrance for Screen 1 on mount / when motion setting resolves
   useEffect(() => {
-    const floatLoop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(floatAnim, {
-          toValue: -6,
-          duration: 1900,
-          easing: Easing.inOut(Easing.sin),
-          useNativeDriver: true,
-        }),
-        Animated.timing(floatAnim, {
-          toValue: 0,
-          duration: 1900,
-          easing: Easing.inOut(Easing.sin),
-          useNativeDriver: true,
-        }),
-      ])
-    );
-    const pulseLoop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulseAnim, {
-          toValue: 1.07,
-          duration: 1900,
-          easing: Easing.inOut(Easing.sin),
-          useNativeDriver: true,
-        }),
-        Animated.timing(pulseAnim, {
+    if (reduceMotion) {
+      s1TitleOpacity.setValue(1);
+      s1TitleY.setValue(0);
+      s1CardOpacities.forEach((v) => v.setValue(1));
+      s1CardYs.forEach((v) => v.setValue(0));
+      return;
+    }
+
+    s1TitleOpacity.setValue(0);
+    s1TitleY.setValue(14);
+    s1CardOpacities.forEach((v) => v.setValue(0));
+    s1CardYs.forEach((v) => v.setValue(16));
+
+    const anim = Animated.stagger(MOTION.stagger, [
+      Animated.parallel([
+        Animated.timing(s1TitleOpacity, {
           toValue: 1,
-          duration: 1900,
-          easing: Easing.inOut(Easing.sin),
+          duration: MOTION.enter,
+          easing: Easing.out(Easing.cubic),
           useNativeDriver: true,
         }),
-      ])
-    );
-    floatLoop.start();
-    pulseLoop.start();
-    return () => {
-      floatLoop.stop();
-      pulseLoop.stop();
-    };
-  }, [floatAnim, pulseAnim]);
+        Animated.timing(s1TitleY, {
+          toValue: 0,
+          duration: MOTION.enter,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        }),
+      ]),
+      ...s1CardOpacities.map((op, i) =>
+        Animated.parallel([
+          Animated.timing(op, {
+            toValue: 1,
+            duration: 280,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: true,
+          }),
+          Animated.timing(s1CardYs[i], {
+            toValue: 0,
+            duration: 300,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: true,
+          }),
+        ])
+      ),
+    ]);
 
+    anim.start();
+    return () => anim.stop();
+  }, [reduceMotion, s1TitleOpacity, s1TitleY, s1CardOpacities, s1CardYs]);
+
+  // Smooth CTA color shift from blue (#3B82F6) to green (#10B981) on last screen
   useEffect(() => {
-    contentOpacity.setValue(0);
-    contentShift.setValue(18);
+    if (reduceMotion) {
+      ctaToneAnim.setValue(isLast ? 1 : 0);
+      return;
+    }
+    Animated.timing(ctaToneAnim, {
+      toValue: isLast ? 1 : 0,
+      duration: MOTION.enter,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: false,
+    }).start();
+  }, [isLast, reduceMotion, ctaToneAnim]);
+
+  // Light transition feedback when switching to steps 2–4
+  useEffect(() => {
+    if (step === 0) return;
+    if (reduceMotion) {
+      legacyOpacity.setValue(1);
+      legacyShift.setValue(0);
+      return;
+    }
+    legacyOpacity.setValue(0.6);
+    legacyShift.setValue(10);
     Animated.parallel([
-      Animated.timing(contentOpacity, {
+      Animated.timing(legacyOpacity, {
         toValue: 1,
-        duration: 320,
+        duration: 260,
         easing: Easing.out(Easing.cubic),
         useNativeDriver: true,
       }),
-      Animated.spring(contentShift, {
+      Animated.spring(legacyShift, {
         toValue: 0,
-        friction: 8,
-        tension: 70,
+        friction: 9,
+        tension: 80,
         useNativeDriver: true,
-      }),
-      Animated.timing(progressAnim, {
-        toValue: (step + 1) / TOTAL_STEPS,
-        duration: 280,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: false,
       }),
     ]).start();
-  }, [step, contentOpacity, contentShift, progressAnim]);
+  }, [step, reduceMotion, legacyOpacity, legacyShift]);
+
+  const goToStep = useCallback(
+    (nextIndex: number) => {
+      const clamped = Math.max(0, Math.min(TOTAL_STEPS - 1, nextIndex));
+      setStep(clamped);
+      pagerRef.current?.scrollTo({ x: clamped * screenWidth, animated: !reduceMotion });
+    },
+    [screenWidth, reduceMotion]
+  );
+
+  const handleMomentumScrollEnd = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const offsetX = e.nativeEvent.contentOffset.x;
+    const nextIndex = Math.round(offsetX / Math.max(screenWidth, 1));
+    if (nextIndex !== step && nextIndex >= 0 && nextIndex < TOTAL_STEPS) {
+      setStep(nextIndex);
+    }
+  };
+
+  // Subtle parallax for Screen 1 hero illustration during horizontal swipe
+  const heroParallaxX = scrollX.interpolate({
+    inputRange: [0, Math.max(screenWidth, 1)],
+    outputRange: [0, -34],
+    extrapolate: 'clamp',
+  });
+
+  const ctaBackgroundColor = ctaToneAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [palette.accent, palette.success],
+  });
+
+  const step0 = ms.welcome.steps[0];
 
   return (
-    <SafeAreaView style={[styles.root, { backgroundColor: palette.background }]}>
-      {/* Top Bar: Logo + Quick Language Switcher + Skip */}
+    <SafeAreaView
+      edges={['top', 'bottom', 'left', 'right']}
+      style={[styles.root, { backgroundColor: palette.background }]}
+    >
+      {/* Clean single-row top bar: Logo + EN/FR/ES/AR switcher + Skip */}
       <View style={[styles.topBar, { flexDirection: rowDir }]}>
         <Image
           source={
@@ -150,10 +249,12 @@ export function WelcomeScreen({ onFinish }: WelcomeScreenProps) {
           }
           style={styles.logo}
           resizeMode="contain"
+          accessibilityLabel="SKILLIQ"
         />
 
         <View style={[styles.topRight, { flexDirection: rowDir }]}>
           <View
+            accessibilityRole="tablist"
             style={[
               styles.langStrip,
               {
@@ -169,15 +270,19 @@ export function WelcomeScreen({ onFinish }: WelcomeScreenProps) {
                 <Pressable
                   key={opt.code}
                   onPress={() => void setLanguage(opt.code)}
+                  hitSlop={{ top: 10, bottom: 10, left: 2, right: 2 }}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: active }}
+                  accessibilityLabel={opt.label}
                   style={[
-                    styles.langPill,
+                    styles.langOption,
                     active && { backgroundColor: palette.accent },
                   ]}
                 >
                   <Text
                     style={[
-                      styles.langPillText,
-                      { color: active ? palette.accentText : palette.textMuted },
+                      styles.langOptionText,
+                      { color: active ? palette.accentText : palette.textSecondary },
                     ]}
                   >
                     {opt.label}
@@ -187,8 +292,15 @@ export function WelcomeScreen({ onFinish }: WelcomeScreenProps) {
             })}
           </View>
 
-          <Pressable onPress={onFinish} hitSlop={10}>
+          <Pressable
+            onPress={onFinish}
+            hitSlop={10}
+            accessibilityRole="button"
+            accessibilityLabel={ms.welcome.skip}
+            style={styles.skipBtn}
+          >
             <Text
+              numberOfLines={1}
               style={[
                 styles.skipText,
                 { color: palette.textSecondary },
@@ -201,265 +313,361 @@ export function WelcomeScreen({ onFinish }: WelcomeScreenProps) {
         </View>
       </View>
 
-      {/* Thin Animated Progress Bar */}
-      <View style={[styles.topProgressTrack, { backgroundColor: palette.border }]}>
-        <Animated.View
-          style={[
-            styles.topProgressFill,
-            {
-              backgroundColor: heroColor,
-              width: progressAnim.interpolate({
-                inputRange: [0, 1],
-                outputRange: ['0%', '100%'],
-              }),
-            },
-          ]}
-        />
-      </View>
-
-      {/* Step Content */}
-      <ScrollView
-        contentContainerStyle={styles.scroll}
-        showsVerticalScrollIndicator={false}
+      {/* Horizontal swipeable pager (Screen 1 redesigned; Screens 2-4 preserved until approved) */}
+      <Animated.ScrollView
+        ref={pagerRef}
+        horizontal
+        pagingEnabled
+        bounces={false}
+        showsHorizontalScrollIndicator={false}
+        scrollEventThrottle={16}
+        onMomentumScrollEnd={handleMomentumScrollEnd}
+        onScroll={Animated.event(
+          [{ nativeEvent: { contentOffset: { x: scrollX } } }],
+          { useNativeDriver: true }
+        )}
+        style={styles.pager}
       >
-        <Animated.View
-          style={[
-            styles.page,
-            {
-              opacity: contentOpacity,
-              transform: [{ translateY: contentShift }],
-            },
-          ]}
-        >
-          {/* Floating Hero Halo */}
-          <View style={styles.heroWrap}>
-            <Animated.View
-              style={[
-                styles.heroHalo,
-                {
-                  backgroundColor: heroSoft,
-                  transform: [{ scale: pulseAnim }],
-                },
-              ]}
+        {/* ============ SCREEN 1: REDESIGNED WELCOME ============ */}
+        <View style={{ width: screenWidth, flex: 1 }}>
+          <ScrollView
+            contentContainerStyle={[
+              styles.screen1Scroll,
+              compact && styles.screen1ScrollCompact,
+            ]}
+            showsVerticalScrollIndicator={false}
+          >
+            <WelcomeHeroIllustration
+              palette={palette}
+              isRtl={isRtl}
+              reduceMotion={reduceMotion}
+              parallaxX={reduceMotion ? undefined : heroParallaxX}
+              labels={{
+                courses: ms.tabs.courses,
+                projects: ms.tabs.projects,
+                certificates: ms.profile.tabCertificates,
+              }}
             />
+
             <Animated.View
               style={[
-                styles.heroBadge,
+                styles.screen1Copy,
                 {
-                  backgroundColor: palette.surface,
-                  borderColor: heroColor,
-                  transform: [{ translateY: floatAnim }],
+                  opacity: s1TitleOpacity,
+                  transform: [{ translateY: s1TitleY }],
                 },
               ]}
             >
-              <Ionicons name={meta.heroIcon} size={34} color={heroColor} />
+              <Text
+                style={[
+                  getTypographyStyle('title', isRtl, { align: 'center' }),
+                  { color: palette.textPrimary },
+                ]}
+              >
+                {step0.title}
+              </Text>
+              <Text
+                style={[
+                  getTypographyStyle('subtitle', isRtl, { align: 'center' }),
+                  styles.screen1Lead,
+                  { color: palette.textSecondary },
+                ]}
+              >
+                {step0.lead}
+              </Text>
             </Animated.View>
-          </View>
 
-          {/* Eyebrow + Title + Lead */}
-          <View style={[styles.eyebrowPill, { backgroundColor: heroSoft }]}>
-            <Text
-              style={[
-                styles.eyebrow,
-                { color: heroColor },
-                getMobileTextStyle(isRtl, { align: 'center' }),
-              ]}
-            >
-              {currentStep.eyebrow}
-            </Text>
-          </View>
-
-          <Text
-            style={[
-              styles.title,
-              { color: palette.textPrimary },
-              getMobileTextStyle(isRtl, { align: 'center', lineHeight: 31 }),
-            ]}
-          >
-            {currentStep.title}
-          </Text>
-
-          <Text
-            style={[
-              styles.lead,
-              { color: palette.textSecondary },
-              getMobileTextStyle(isRtl, { align: 'center', lineHeight: 20 }),
-            ]}
-          >
-            {currentStep.lead}
-          </Text>
-
-          {/* Step Cards */}
-          {step < 3 ? (
-            <View style={styles.cardStack}>
-              {currentStep.items.map((item, idx) => {
-                const iconName = meta.itemIcons[idx] ?? 'sparkles-outline';
+            {/* Concise highlights: Free, Creator-first, Focused */}
+            <View style={styles.highlightStack}>
+              {step0.items.map((item, idx) => {
+                const iconMeta = SCREEN1_HIGHLIGHT_ICONS[idx] ?? SCREEN1_HIGHLIGHT_ICONS[0];
                 return (
-                  <View
-                    key={`${step}-${idx}`}
+                  <Animated.View
+                    key={idx}
                     style={[
-                      styles.infoCard,
+                      styles.highlightCard,
                       {
                         backgroundColor: palette.surface,
                         borderColor: palette.border,
                         flexDirection: rowDir,
+                        opacity: s1CardOpacities[idx] ?? 1,
+                        transform: [{ translateY: s1CardYs[idx] ?? 0 }],
                       },
                     ]}
                   >
-                    {step === 1 ? (
-                      <View style={[styles.numBox, { backgroundColor: palette.accent }]}>
-                        <Text style={styles.numText}>{`0${idx + 1}`}</Text>
-                      </View>
-                    ) : (
-                      <View style={[styles.iconBox, { backgroundColor: palette.accentSoft }]}>
-                        <Ionicons name={iconName} size={20} color={palette.accent} />
-                      </View>
-                    )}
-
-                    <View style={styles.cardCopy}>
+                    <View
+                      style={[
+                        styles.highlightIconMark,
+                        { backgroundColor: `${iconMeta.tint}1F` },
+                      ]}
+                    >
+                      <Ionicons name={iconMeta.name} size={20} color={iconMeta.tint} />
+                    </View>
+                    <View style={[styles.highlightCopy, { alignItems: isRtl ? 'flex-end' : 'flex-start' }]}>
                       <Text
                         style={[
-                          styles.cardTitle,
+                          getTypographyStyle('cardTitle', isRtl),
                           { color: palette.textPrimary },
-                          getMobileTextStyle(isRtl, { lineHeight: 20 }),
                         ]}
                       >
                         {item.title}
                       </Text>
                       <Text
                         style={[
-                          styles.cardDesc,
+                          getTypographyStyle('body', isRtl),
                           { color: palette.textSecondary },
-                          getMobileTextStyle(isRtl, { lineHeight: 18 }),
                         ]}
                       >
                         {item.desc}
                       </Text>
                     </View>
-                  </View>
+                  </Animated.View>
                 );
               })}
             </View>
-          ) : (
-            <>
-              <View
-                style={[
-                  styles.thankCard,
-                  { backgroundColor: palette.surface, borderColor: palette.border },
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.cardTitle,
-                    { color: palette.textPrimary },
-                    getMobileTextStyle(isRtl, { lineHeight: 20 }),
-                  ]}
-                >
-                  {ms.welcome.readyNotesTitle}
-                </Text>
-                <View style={styles.bulletList}>
-                  {ms.welcome.readyNotes.map((line, idx) => (
-                    <View key={idx} style={[styles.bulletRow, { flexDirection: rowDir }]}>
-                      <Ionicons name="checkmark-circle" size={17} color={palette.success} />
-                      <Text
-                        style={[
-                          styles.bulletText,
-                          { color: palette.textSecondary },
-                          getMobileTextStyle(isRtl, { lineHeight: 18 }),
-                        ]}
-                      >
-                        {line}
-                      </Text>
-                    </View>
-                  ))}
-                </View>
-              </View>
-
-              <View style={[styles.creditRow, { flexDirection: rowDir }]}>
-                <Text
-                  style={[
-                    styles.creditText,
-                    { color: palette.textMuted },
-                    getMobileTextStyle(isRtl),
-                  ]}
-                >
-                  {ms.welcome.builtBy}{' '}
-                </Text>
-                <Pressable onPress={() => void openSafeExternalUrl('https://wolf1337.vercel.app/')}>
-                  <Text style={[styles.creditLink, { color: palette.accent }]}>ATLAS</Text>
-                </Pressable>
-              </View>
-            </>
-          )}
-        </Animated.View>
-      </ScrollView>
-
-      {/* Footer Controls */}
-      <View
-        style={[
-          styles.footer,
-          { backgroundColor: palette.surface, borderTopColor: palette.border },
-        ]}
-      >
-        <View style={[styles.dotsRow, { flexDirection: rowDir }]}>
-          {Array.from({ length: TOTAL_STEPS }).map((_, idx) => {
-            const active = idx === step;
-            return (
-              <Pressable
-                key={idx}
-                onPress={() => setStep(idx)}
-                hitSlop={8}
-                style={[
-                  styles.dot,
-                  {
-                    width: active ? 26 : 8,
-                    backgroundColor: active ? heroColor : palette.border,
-                  },
-                ]}
-              />
-            );
-          })}
+          </ScrollView>
         </View>
 
+        {/* ============ SCREENS 2–4: UNCHANGED UNTIL APPROVED ============ */}
+        {[1, 2, 3].map((pageIndex) => {
+          const currentStep = ms.welcome.steps[pageIndex] ?? ms.welcome.steps[0];
+          const meta = LEGACY_STEP_META[pageIndex] ?? LEGACY_STEP_META[0];
+          const heroColor = meta.accentKind === 'success' ? palette.success : palette.accent;
+          const heroSoft = meta.accentKind === 'success' ? palette.successSoft : palette.accentSoft;
+
+          return (
+            <View key={pageIndex} style={{ width: screenWidth, flex: 1 }}>
+              <ScrollView
+                contentContainerStyle={styles.legacyScroll}
+                showsVerticalScrollIndicator={false}
+              >
+                <Animated.View
+                  style={[
+                    styles.legacyPage,
+                    {
+                      opacity: legacyOpacity,
+                      transform: [{ translateY: legacyShift }],
+                    },
+                  ]}
+                >
+                  <View style={styles.legacyHeroWrap}>
+                    <View style={[styles.legacyHeroHalo, { backgroundColor: heroSoft }]} />
+                    <View
+                      style={[
+                        styles.legacyHeroBadge,
+                        { backgroundColor: palette.surface, borderColor: heroColor },
+                      ]}
+                    >
+                      <Ionicons name={meta.heroIcon} size={34} color={heroColor} />
+                    </View>
+                  </View>
+
+                  <View style={[styles.legacyEyebrowPill, { backgroundColor: heroSoft }]}>
+                    <Text
+                      style={[
+                        styles.legacyEyebrow,
+                        { color: heroColor },
+                        getMobileTextStyle(isRtl, { align: 'center' }),
+                      ]}
+                    >
+                      {currentStep.eyebrow}
+                    </Text>
+                  </View>
+
+                  <Text
+                    style={[
+                      styles.legacyTitle,
+                      { color: palette.textPrimary },
+                      getMobileTextStyle(isRtl, { align: 'center', lineHeight: 31 }),
+                    ]}
+                  >
+                    {currentStep.title}
+                  </Text>
+
+                  <Text
+                    style={[
+                      styles.legacyLead,
+                      { color: palette.textSecondary },
+                      getMobileTextStyle(isRtl, { align: 'center', lineHeight: 20 }),
+                    ]}
+                  >
+                    {currentStep.lead}
+                  </Text>
+
+                  {pageIndex < 3 ? (
+                    <View style={styles.legacyCardStack}>
+                      {currentStep.items.map((item, idx) => {
+                        const iconName = meta.itemIcons[idx] ?? 'ellipse-outline';
+                        return (
+                          <View
+                            key={`${pageIndex}-${idx}`}
+                            style={[
+                              styles.legacyInfoCard,
+                              {
+                                backgroundColor: palette.surface,
+                                borderColor: palette.border,
+                                flexDirection: rowDir,
+                              },
+                            ]}
+                          >
+                            {pageIndex === 1 ? (
+                              <View style={[styles.legacyNumBox, { backgroundColor: palette.accent }]}>
+                                <Text style={styles.legacyNumText}>{`0${idx + 1}`}</Text>
+                              </View>
+                            ) : (
+                              <View style={[styles.legacyIconBox, { backgroundColor: palette.accentSoft }]}>
+                                <Ionicons name={iconName} size={20} color={palette.accent} />
+                              </View>
+                            )}
+
+                            <View style={styles.legacyCardCopy}>
+                              <Text
+                                style={[
+                                  styles.legacyCardTitle,
+                                  { color: palette.textPrimary },
+                                  getMobileTextStyle(isRtl, { lineHeight: 20 }),
+                                ]}
+                              >
+                                {item.title}
+                              </Text>
+                              <Text
+                                style={[
+                                  styles.legacyCardDesc,
+                                  { color: palette.textSecondary },
+                                  getMobileTextStyle(isRtl, { lineHeight: 18 }),
+                                ]}
+                              >
+                                {item.desc}
+                              </Text>
+                            </View>
+                          </View>
+                        );
+                      })}
+                    </View>
+                  ) : (
+                    <>
+                      <View
+                        style={[
+                          styles.legacyThankCard,
+                          { backgroundColor: palette.surface, borderColor: palette.border },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.legacyCardTitle,
+                            { color: palette.textPrimary },
+                            getMobileTextStyle(isRtl, { lineHeight: 20 }),
+                          ]}
+                        >
+                          {ms.welcome.readyNotesTitle}
+                        </Text>
+                        <View style={styles.legacyBulletList}>
+                          {ms.welcome.readyNotes.map((line, idx) => (
+                            <View key={idx} style={[styles.legacyBulletRow, { flexDirection: rowDir }]}>
+                              <Ionicons name="checkmark-circle" size={17} color={palette.success} />
+                              <Text
+                                style={[
+                                  styles.legacyBulletText,
+                                  { color: palette.textSecondary },
+                                  getMobileTextStyle(isRtl, { lineHeight: 18 }),
+                                ]}
+                              >
+                                {line}
+                              </Text>
+                            </View>
+                          ))}
+                        </View>
+                      </View>
+
+                      <View style={[styles.legacyCreditRow, { flexDirection: rowDir }]}>
+                        <Text
+                          style={[
+                            styles.legacyCreditText,
+                            { color: palette.textMuted },
+                            getMobileTextStyle(isRtl),
+                          ]}
+                        >
+                          {ms.welcome.builtBy}{' '}
+                        </Text>
+                        <Pressable
+                          onPress={() => void openSafeExternalUrl('https://wolf1337.vercel.app/')}
+                          hitSlop={10}
+                        >
+                          <Text style={[styles.legacyCreditLink, { color: palette.accent }]}>
+                            ATLAS
+                          </Text>
+                        </Pressable>
+                      </View>
+                    </>
+                  )}
+                </Animated.View>
+              </ScrollView>
+            </View>
+          );
+        })}
+      </Animated.ScrollView>
+
+      {/* Footer: single progress indicator (animated dots) + Back / Next */}
+      <View style={[styles.footer, { backgroundColor: palette.background }]}>
+        <OnboardingProgressDots
+          total={TOTAL_STEPS}
+          activeIndex={step}
+          activeColor={dotColor}
+          inactiveColor={palette.borderStrong}
+          isRtl={isRtl}
+          reduceMotion={reduceMotion}
+          onSelect={goToStep}
+        />
+
         <View style={[styles.btnRow, { flexDirection: rowDir }]}>
-          {step > 0 ? (
-            <Pressable
-              onPress={() => setStep((s) => Math.max(0, s - 1))}
+          {step > 0 && (
+            <ScaleButton
+              onPress={() => goToStep(step - 1)}
+              reduceMotion={reduceMotion}
+              accessibilityLabel={ms.welcome.back}
               style={[
                 styles.secondaryBtn,
-                { backgroundColor: palette.surfaceElevated, borderColor: palette.border },
+                { backgroundColor: palette.surface, borderColor: palette.border },
               ]}
             >
-              <Text style={[styles.secondaryBtnText, { color: palette.textPrimary }]}>
+              <Text
+                numberOfLines={1}
+                style={[styles.secondaryBtnText, { color: palette.textPrimary }]}
+              >
                 {ms.welcome.back}
               </Text>
-            </Pressable>
-          ) : (
-            <View style={styles.spacer} />
+            </ScaleButton>
           )}
 
-          <Pressable
+          <ScaleButton
             onPress={() => {
               if (isLast) {
                 onFinish();
               } else {
-                setStep((s) => Math.min(TOTAL_STEPS - 1, s + 1));
+                goToStep(step + 1);
               }
             }}
-            style={[
-              styles.primaryBtn,
-              { backgroundColor: heroColor, flexDirection: rowDir },
-            ]}
+            reduceMotion={reduceMotion}
+            containerStyle={styles.primaryBtnWrap}
+            accessibilityLabel={isLast ? ms.welcome.getStarted : ms.welcome.next}
+            style={styles.primaryBtnPressable}
           >
-            <Text style={[styles.primaryBtnText, { color: '#FFFFFF' }]}>
-              {isLast ? ms.welcome.getStarted : ms.welcome.next}
-            </Text>
-            <Ionicons
-              name={isRtl ? 'arrow-back' : 'arrow-forward'}
-              size={18}
-              color="#FFFFFF"
-            />
-          </Pressable>
+            <Animated.View
+              style={[
+                styles.primaryBtnFill,
+                { backgroundColor: ctaBackgroundColor, flexDirection: rowDir },
+              ]}
+            >
+              <Text numberOfLines={1} style={styles.primaryBtnText}>
+                {isLast ? ms.welcome.getStarted : ms.welcome.next}
+              </Text>
+              <Ionicons
+                name={isRtl ? 'arrow-back' : 'arrow-forward'}
+                size={18}
+                color="#FFFFFF"
+              />
+            </Animated.View>
+          </ScaleButton>
         </View>
       </View>
     </SafeAreaView>
@@ -469,45 +677,160 @@ export function WelcomeScreen({ onFinish }: WelcomeScreenProps) {
 const styles = StyleSheet.create({
   root: { flex: 1 },
   topBar: {
-    paddingHorizontal: 16,
-    paddingVertical: 12,
+    paddingHorizontal: SPACE.md,
+    paddingTop: SPACE.xs,
+    paddingBottom: SPACE.xs,
+    minHeight: TOUCH.minTarget + SPACE.xs,
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 10,
+    gap: SPACE.xs,
   },
-  logo: { width: 108, height: 28 },
-  topRight: { alignItems: 'center', gap: 10 },
+  logo: { width: 92, height: 24 },
+  topRight: { alignItems: 'center', gap: SPACE.xs, flexShrink: 1 },
   langStrip: {
     borderWidth: 1,
-    borderRadius: 99,
-    padding: 2,
-    gap: 1,
+    borderRadius: RADIUS.pill,
+    padding: 3,
+    gap: 2,
   },
-  langPill: {
+  langOption: {
+    minWidth: 28,
+    minHeight: 28,
     paddingHorizontal: 7,
-    paddingVertical: 4,
-    borderRadius: 99,
+    borderRadius: RADIUS.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  langPillText: { fontSize: 10.5, fontWeight: '800' },
-  skipText: { fontSize: 13, fontWeight: '700' },
-  topProgressTrack: { height: 2.5, width: '100%' },
-  topProgressFill: { height: '100%' },
-  scroll: { flexGrow: 1, paddingHorizontal: 18, paddingBottom: 24, paddingTop: 14 },
-  page: { gap: 12, alignItems: 'center' },
-  heroWrap: {
+  langOptionText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  skipBtn: {
+    minHeight: TOUCH.minTarget,
+    minWidth: 44,
+    paddingHorizontal: 4,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  skipText: {
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  pager: {
+    flex: 1,
+  },
+
+  // ===== Redesigned Screen 1 =====
+  screen1Scroll: {
+    flexGrow: 1,
+    justifyContent: 'center',
+    paddingHorizontal: SPACE.md,
+    paddingTop: SPACE.sm,
+    paddingBottom: SPACE.md,
+    gap: SPACE.md,
+  },
+  screen1ScrollCompact: {
+    paddingTop: SPACE.xs,
+    paddingBottom: SPACE.sm,
+    gap: SPACE.sm,
+  },
+  screen1Copy: {
+    alignItems: 'center',
+    gap: SPACE.xs,
+    paddingHorizontal: SPACE.xs,
+  },
+  screen1Lead: {
+    maxWidth: 320,
+  },
+  highlightStack: {
+    width: '100%',
+    gap: SPACE.xs + 4,
+  },
+  highlightCard: {
+    width: '100%',
+    borderWidth: 1,
+    borderRadius: RADIUS.card,
+    padding: SPACE.sm,
+    alignItems: 'center',
+    gap: SPACE.sm,
+  },
+  highlightIconMark: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  highlightCopy: {
+    flex: 1,
+    gap: 2,
+  },
+
+  // ===== Footer =====
+  footer: {
+    paddingHorizontal: SPACE.md,
+    paddingTop: SPACE.xs,
+    paddingBottom: SPACE.sm,
+    gap: SPACE.sm,
+  },
+  btnRow: {
+    alignItems: 'center',
+    gap: SPACE.xs + 4,
+  },
+  secondaryBtn: {
+    height: TOUCH.buttonHeight,
+    minWidth: 88,
+    paddingHorizontal: SPACE.md - 4,
+    borderRadius: RADIUS.button,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  secondaryBtnText: {
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  primaryBtnWrap: {
+    flex: 1,
+  },
+  primaryBtnPressable: {
+    height: TOUCH.buttonHeight,
+    borderRadius: RADIUS.button,
+    overflow: 'hidden',
+  },
+  primaryBtnFill: {
+    width: '100%',
+    height: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: SPACE.xs,
+    paddingHorizontal: SPACE.md,
+    borderRadius: RADIUS.button,
+  },
+  primaryBtnText: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '700',
+  },
+
+  // ===== Legacy Screens 2–4 (preserved pending approval) =====
+  legacyScroll: { flexGrow: 1, paddingHorizontal: 18, paddingBottom: 24, paddingTop: 14 },
+  legacyPage: { gap: 12, alignItems: 'center' },
+  legacyHeroWrap: {
     width: 96,
     height: 96,
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 2,
   },
-  heroHalo: {
+  legacyHeroHalo: {
     position: 'absolute',
     width: 90,
     height: 90,
     borderRadius: 30,
   },
-  heroBadge: {
+  legacyHeroBadge: {
     width: 68,
     height: 68,
     borderRadius: 22,
@@ -520,97 +843,68 @@ const styles = StyleSheet.create({
     shadowRadius: 10,
     shadowOffset: { width: 0, height: 4 },
   },
-  eyebrowPill: {
+  legacyEyebrowPill: {
     paddingHorizontal: 12,
     paddingVertical: 4,
     borderRadius: 99,
   },
-  eyebrow: {
-    fontSize: 10.5,
+  legacyEyebrow: {
+    fontSize: 12,
     fontWeight: '800',
-    letterSpacing: 1.1,
+    letterSpacing: 1,
     textAlign: 'center',
   },
-  title: {
+  legacyTitle: {
     fontSize: 23,
     fontWeight: '800',
     textAlign: 'center',
     lineHeight: 30,
     paddingHorizontal: 8,
   },
-  lead: {
+  legacyLead: {
     fontSize: 13.5,
     lineHeight: 20,
     textAlign: 'center',
     maxWidth: 336,
   },
-  cardStack: { width: '100%', gap: 10, marginTop: 6 },
-  infoCard: {
+  legacyCardStack: { width: '100%', gap: 10, marginTop: 6 },
+  legacyInfoCard: {
     borderWidth: 1,
-    borderRadius: 16,
+    borderRadius: RADIUS.card,
     padding: 13,
     alignItems: 'flex-start',
     gap: 12,
   },
-  iconBox: {
+  legacyIconBox: {
     width: 40,
     height: 40,
     borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  numBox: {
+  legacyNumBox: {
     width: 36,
     height: 36,
     borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  numText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
-  cardCopy: { flex: 1, gap: 2 },
-  cardTitle: { fontSize: 14.5, fontWeight: '700' },
-  cardDesc: { fontSize: 12.5, lineHeight: 18 },
-  thankCard: {
+  legacyNumText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
+  legacyCardCopy: { flex: 1, gap: 2 },
+  legacyCardTitle: { fontSize: 14.5, fontWeight: '700' },
+  legacyCardDesc: { fontSize: 12.5, lineHeight: 18 },
+  legacyThankCard: {
     width: '100%',
     borderWidth: 1,
-    borderRadius: 18,
+    borderRadius: RADIUS.card,
     padding: 16,
     gap: 12,
     marginTop: 6,
   },
-  bulletList: { gap: 10 },
-  bulletRow: { alignItems: 'flex-start', gap: 9 },
-  bulletText: { flex: 1, fontSize: 13, lineHeight: 18 },
-  creditRow: { alignItems: 'center', marginTop: 8 },
-  creditText: { fontSize: 12 },
-  creditLink: { fontSize: 12, fontWeight: '800' },
-  footer: {
-    borderTopWidth: 1,
-    paddingHorizontal: 18,
-    paddingTop: 12,
-    paddingBottom: 16,
-    gap: 12,
-  },
-  dotsRow: { justifyContent: 'center', gap: 6 },
-  dot: { height: 6, borderRadius: 3 },
-  btnRow: { gap: 10, alignItems: 'center' },
-  spacer: { flex: 0.35 },
-  secondaryBtn: {
-    paddingHorizontal: 18,
-    paddingVertical: 13,
-    borderRadius: 12,
-    borderWidth: 1,
-    alignItems: 'center',
-  },
-  secondaryBtnText: { fontSize: 13.5, fontWeight: '700' },
-  primaryBtn: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    paddingVertical: 13,
-    paddingHorizontal: 18,
-    borderRadius: 12,
-  },
-  primaryBtnText: { fontSize: 14.5, fontWeight: '700' },
+  legacyBulletList: { gap: 10 },
+  legacyBulletRow: { alignItems: 'flex-start', gap: 9 },
+  legacyBulletText: { flex: 1, fontSize: 13, lineHeight: 18 },
+  legacyCreditRow: { alignItems: 'center', marginTop: 8 },
+  legacyCreditText: { fontSize: 12 },
+  legacyCreditLink: { fontSize: 12, fontWeight: '800' },
 });

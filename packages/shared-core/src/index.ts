@@ -12,3 +12,4 @@ export * from '../../../src/shared/certificateLocales.ts';
 export * from '../../../src/shared/telemetry.ts';
 export * from '../../../src/shared/versioning.ts';
 export * from '../../../src/shared/platforms.ts';
+export * from '../../../src/shared/sanitize.ts';

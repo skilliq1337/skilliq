@@ -423,7 +423,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   useEffect(() => {
-    void testFirestoreConnection().then((res) => setFirebaseConnected(res.ok));
+    let cancelled = false;
+    const runConnectionCheck = () => {
+      void testFirestoreConnection().then((res) => {
+        if (!cancelled) setFirebaseConnected(res.ok);
+      });
+    };
+    const handleOffline = () => {
+      if (!cancelled) setFirebaseConnected(false);
+    };
+
+    runConnectionCheck();
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', runConnectionCheck);
+      window.addEventListener('offline', handleOffline);
+    }
+
     if (!isElectronEnvironment()) {
       void getRedirectResult(auth).catch((err) => {
         console.warn('Google redirect sign-in result check failed:', err);
@@ -444,7 +459,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setIsAuthReady(true);
       }
     });
-    return () => unsubscribe();
+    return () => {
+      cancelled = true;
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('online', runConnectionCheck);
+        window.removeEventListener('offline', handleOffline);
+      }
+      unsubscribe();
+    };
   }, [resolveUserData]);
 
   const getIdToken = useCallback(async () => {

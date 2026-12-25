@@ -220,6 +220,12 @@ export const en: TranslationDictionary = {
     offlineVideoHint: 'YouTube video lessons require an active internet connection. Your saved progress, smart notes, and course catalog remain available.',
     retryConnection: 'Retry Connection',
     offlineCourseUnavailable: 'This course syllabus has not been cached for offline reading yet. Connect once to sync it to your desktop.',
+    certificateBadge: 'Certificate',
+    finalLessonCertHint: 'Finish all lessons and this final video to automatically receive your certificate in your profile.',
+    courseIncludesTitle: 'This course includes:',
+    projectIncludesTitle: 'This project includes:',
+    includesCrossPlatform: 'Access on mobile, web, and desktop',
+    includesCertificate: 'Certificate of completion',
   },
   projects: {
     title: 'Practice Projects',

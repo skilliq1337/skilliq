@@ -208,11 +208,6 @@ export function SearchCommandModal({
     }
   }, [open]);
 
-  const creatorById = useMemo(
-    () => new Map(creators.map((cr) => [cr.channelId, cr])),
-    [creators]
-  );
-
   const tokens = useMemo(() => tokenizeQuery(query), [query]);
   const fullQuery = query.trim().toLowerCase();
 

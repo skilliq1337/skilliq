@@ -11,11 +11,15 @@ import { getAuth, type DecodedIdToken } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
 import {
   calculateLevelFromXp,
+  calculateSmartWatchedPercentage,
   calculateWatchedPercentage,
   calculateWatchedSeconds,
   canCompleteLesson,
+  filterPlayableLessons,
   generateCertificateId,
   isEligibleForCourseCertificate,
+  isPlayableLesson,
+  isProjectCourse,
 } from './src/shared/learning.ts';
 import {
   extractYouTubePlaylistId,
@@ -708,31 +712,80 @@ async function fetchPlaylistItemsAllPages(
   return orderedItems;
 }
 
+interface YouTubeVideoMetaItem {
+  id: string;
+  snippet?: {
+    title?: string;
+    description?: string;
+    publishedAt?: string;
+    channelId?: string;
+    channelTitle?: string;
+    thumbnails?: {
+      maxres?: { url?: string };
+      high?: { url?: string };
+      medium?: { url?: string };
+      default?: { url?: string };
+    };
+  };
+  contentDetails?: {
+    duration?: string;
+    contentRating?: { ytRating?: string };
+  };
+  statistics?: { viewCount?: string; likeCount?: string; commentCount?: string };
+  status?: {
+    privacyStatus?: string;
+    embeddable?: boolean;
+    uploadStatus?: string;
+    rejectionReason?: string;
+  };
+}
+
+const YOUTUBE_UNAVAILABLE_TITLES = new Set([
+  'private video',
+  'deleted video',
+  'unavailable video',
+  'removed video',
+  'video unavailable',
+]);
+
+function isYouTubeVideoPlayable(
+  meta: YouTubeVideoMetaItem | undefined,
+  entryTitle?: string
+): boolean {
+  if (!meta) return false;
+  const titleNorm = (meta.snippet?.title || entryTitle || '').trim().toLowerCase();
+  const entryNorm = (entryTitle || '').trim().toLowerCase();
+  if (!titleNorm || YOUTUBE_UNAVAILABLE_TITLES.has(titleNorm) || YOUTUBE_UNAVAILABLE_TITLES.has(entryNorm)) {
+    return false;
+  }
+  const privacy = meta.status?.privacyStatus;
+  if (privacy === 'private' || (privacy && privacy !== 'public' && privacy !== 'unlisted')) {
+    return false;
+  }
+  if (meta.status?.embeddable === false) {
+    return false;
+  }
+  const uploadStatus = meta.status?.uploadStatus;
+  if (uploadStatus === 'deleted' || uploadStatus === 'failed' || uploadStatus === 'rejected') {
+    return false;
+  }
+  if (meta.contentDetails?.contentRating?.ytRating === 'ytAgeRestricted') {
+    return false;
+  }
+  const durationSeconds = parseIso8601Duration(meta.contentDetails?.duration);
+  if (durationSeconds <= 0) {
+    return false;
+  }
+  return true;
+}
+
 async function fetchVideosMetadata(videoIds: string[]) {
   interface VideosApiResponse {
-    items?: Array<{
-      id: string;
-      snippet?: {
-        title?: string;
-        description?: string;
-        publishedAt?: string;
-        channelId?: string;
-        channelTitle?: string;
-        thumbnails?: {
-          maxres?: { url?: string };
-          high?: { url?: string };
-          medium?: { url?: string };
-          default?: { url?: string };
-        };
-      };
-      contentDetails?: { duration?: string };
-      statistics?: { viewCount?: string; likeCount?: string; commentCount?: string };
-      status?: { privacyStatus?: string };
-    }>;
+    items?: YouTubeVideoMetaItem[];
   }
 
   const uniqueIds = Array.from(new Set(videoIds.filter(Boolean)));
-  const map = new Map<string, NonNullable<VideosApiResponse['items']>[number]>();
+  const map = new Map<string, YouTubeVideoMetaItem>();
   for (let i = 0; i < uniqueIds.length; i += 50) {
     const chunk = uniqueIds.slice(i, i + 50);
     const data = await fetchYouTubeJson<VideosApiResponse>('videos', {
@@ -897,10 +950,7 @@ async function syncCourseFromYouTube(
   }
 
   const activeVideoIds = new Set<string>();
-  const stats = aggregateVideoStats(
-    orderedItems.map((i) => i.videoId),
-    videoDetailsMap
-  );
+  const keptVideoIds: string[] = [];
   const nowIso = new Date().toISOString();
 
   let addedCount = 0;
@@ -915,17 +965,21 @@ async function syncCourseFromYouTube(
   for (let idx = 0; idx < orderedItems.length; idx += 1) {
     const entry = orderedItems[idx];
     if (activeVideoIds.has(entry.videoId)) continue;
-    activeVideoIds.add(entry.videoId);
 
     const meta = videoDetailsMap.get(entry.videoId);
-    const isAvailable =
-      Boolean(meta) &&
-      meta?.status?.privacyStatus !== 'private' &&
-      entry.title !== 'Deleted video' &&
-      entry.title !== 'Private video';
+    // Automatically skip private, deleted, age-restricted, zero-duration, or non-embeddable videos
+    // so they are permanently excluded/deleted from the SKILLIQ playlist.
+    if (!isYouTubeVideoPlayable(meta, entry.title)) {
+      continue;
+    }
+
+    activeVideoIds.add(entry.videoId);
+    const normalizedOrderIndex = keptVideoIds.length;
+    keptVideoIds.push(entry.videoId);
 
     const existing = existingByVideoId.get(entry.videoId);
-    const lessonId = existing?.docId || sanitizeDocId(`${safeCourseId}_v_${entry.videoId}_${idx}`);
+    const lessonId =
+      existing?.docId || sanitizeDocId(`${safeCourseId}_v_${entry.videoId}_${normalizedOrderIndex}`);
     const thumb =
       meta?.snippet?.thumbnails?.maxres?.url ||
       meta?.snippet?.thumbnails?.high?.url ||
@@ -937,8 +991,8 @@ async function syncCourseFromYouTube(
       courseId: safeCourseId,
       playlistId,
       videoId: entry.videoId,
-      orderIndex: idx,
-      title: (meta?.snippet?.title || entry.title || 'Unavailable video').slice(0, 220),
+      orderIndex: normalizedOrderIndex,
+      title: (meta?.snippet?.title || entry.title).slice(0, 220),
       description: (meta?.snippet?.description || '').slice(0, 5000),
       thumbnailUrl: thumb,
       durationSeconds: parseIso8601Duration(meta?.contentDetails?.duration),
@@ -950,7 +1004,7 @@ async function syncCourseFromYouTube(
       viewCount: parseStatCount(meta?.statistics?.viewCount),
       likeCount: parseStatCount(meta?.statistics?.likeCount),
       commentCount: parseStatCount(meta?.statistics?.commentCount),
-      isAvailable,
+      isAvailable: true,
     };
 
     if (!existing) {
@@ -978,6 +1032,8 @@ async function syncCourseFromYouTube(
     });
   }
 
+  const stats = aggregateVideoStats(keptVideoIds, videoDetailsMap);
+
   for (const [vid, existing] of existingByVideoId.entries()) {
     if (!activeVideoIds.has(vid)) {
       removedCount += 1;
@@ -995,7 +1051,7 @@ async function syncCourseFromYouTube(
     (typeof courseData.thumbnailUrl === 'string' ? courseData.thumbnailUrl : '');
 
   const courseUpdate: Record<string, unknown> = {
-    lessonCount: activeVideoIds.size,
+    lessonCount: keptVideoIds.length,
     totalDurationSeconds: stats.totalDurationSeconds || 0,
     viewCount: stats.viewCount,
     likeCount: stats.likeCount,
@@ -1480,6 +1536,9 @@ export async function createBackendApp(
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
     res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+    if (req.secure || req.headers['x-forwarded-proto'] === 'https') {
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
 
     // Lightweight zero-dependency gzip compression for text/JSON/asset responses
     const acceptEncoding = String(req.headers['accept-encoding'] || '');
@@ -2036,17 +2095,17 @@ export async function createBackendApp(
           fetchVideosMetadata(orderedItems.map((i) => i.videoId)),
         ]);
 
-        const videos: YouTubePlaylistImportResult['videos'] = orderedItems.map((entry, idx) => {
+        const videos: YouTubePlaylistImportResult['videos'] = [];
+        const seenImportIds = new Set<string>();
+        for (const entry of orderedItems) {
+          if (seenImportIds.has(entry.videoId)) continue;
           const meta = videoDetailsMap.get(entry.videoId);
-          const isAvailable =
-            Boolean(meta) &&
-            meta?.status?.privacyStatus !== 'private' &&
-            entry.title !== 'Deleted video' &&
-            entry.title !== 'Private video';
-
-          return {
+          // Skip private, deleted, age-restricted, zero-duration, or non-embeddable videos on import
+          if (!isYouTubeVideoPlayable(meta, entry.title)) continue;
+          seenImportIds.add(entry.videoId);
+          videos.push({
             videoId: entry.videoId,
-            orderIndex: idx,
+            orderIndex: videos.length,
             title: meta?.snippet?.title || entry.title,
             description: meta?.snippet?.description || '',
             thumbnailUrl:
@@ -2059,9 +2118,9 @@ export async function createBackendApp(
             viewCount: meta?.statistics?.viewCount ? Number(meta.statistics.viewCount) : null,
             likeCount: meta?.statistics?.likeCount ? Number(meta.statistics.likeCount) : null,
             commentCount: meta?.statistics?.commentCount ? Number(meta.statistics.commentCount) : null,
-            isAvailable,
-          };
-        });
+            isAvailable: true,
+          });
+        }
 
         const result: YouTubePlaylistImportResult = {
           playlist: {
@@ -2074,7 +2133,7 @@ export async function createBackendApp(
               playlistItem.snippet.thumbnails?.medium?.url ||
               videos.find((v) => v.thumbnailUrl)?.thumbnailUrl ||
               '',
-            itemCount: playlistItem.contentDetails?.itemCount ?? videos.length,
+            itemCount: videos.length,
           },
           channel,
           videos,
@@ -2950,16 +3009,23 @@ export async function createBackendApp(
           ) => { get: () => Promise<{ empty?: boolean; docs: Array<{ data: () => unknown }> }> };
         };
 
-        const [authCourseSnap, authLessonSnap, authSettingsSnap, authCourseProgSnap, authCourseVideosSnap] =
-          await Promise.all([
-            adminDb.collection('courses').doc(safeCourseId).get().catch(() => null),
-            adminDb.collection('videos').doc(safeLessonId).get().catch(() => null),
-            adminDb.collection('platformSettings').doc('global').get().catch(() => null),
-            adminDb.collection('courseProgress').doc(`${uid}_${safeCourseId}`).get().catch(() => null),
-            typeof videosColl.where === 'function'
-              ? videosColl.where('courseId', '==', safeCourseId).get().catch(() => null)
-              : Promise.resolve(null),
-          ]);
+        const [
+          authCourseSnap,
+          authLessonSnap,
+          authLessonProgSnap,
+          authSettingsSnap,
+          authCourseProgSnap,
+          authCourseVideosSnap,
+        ] = await Promise.all([
+          adminDb.collection('courses').doc(safeCourseId).get().catch(() => null),
+          adminDb.collection('videos').doc(safeLessonId).get().catch(() => null),
+          adminDb.collection('lessonProgress').doc(`${uid}_${safeLessonId}`).get().catch(() => null),
+          adminDb.collection('platformSettings').doc('global').get().catch(() => null),
+          adminDb.collection('courseProgress').doc(`${uid}_${safeCourseId}`).get().catch(() => null),
+          typeof videosColl.where === 'function'
+            ? videosColl.where('courseId', '==', safeCourseId).get().catch(() => null)
+            : Promise.resolve(null),
+        ]);
 
         if (!authCourseSnap?.exists) {
           res.status(404).json({ error: 'Course not found.' });
@@ -3002,12 +3068,21 @@ export async function createBackendApp(
           effectiveRequiredPercent = Math.max(10, Math.min(100, courseReqPct));
         }
 
+        const persistedWatchedSeconds =
+          authLessonProgSnap?.exists && Number.isFinite(Number(authLessonProgSnap.data()?.watchedSeconds))
+            ? Number(authLessonProgSnap.data()!.watchedSeconds)
+            : 0;
         const authDur = Number(authLessonData.durationSeconds || 0);
         if (Number.isFinite(authDur) && authDur > 0) {
           effectiveDurationSeconds = authDur;
-          watchedSeconds = calculateWatchedSeconds(watchedIntervals, effectiveDurationSeconds);
-          watchedPercent = calculateWatchedPercentage(watchedIntervals, effectiveDurationSeconds);
         }
+        const smartProgress = calculateSmartWatchedPercentage(
+          watchedIntervals,
+          effectiveDurationSeconds,
+          { persistedWatchedSeconds }
+        );
+        watchedSeconds = smartProgress.watchedSeconds;
+        watchedPercent = smartProgress.watchedPercent;
 
         if (!canCompleteLesson(watchedPercent, effectiveRequiredPercent)) {
           res.status(422).json({
@@ -3041,7 +3116,7 @@ export async function createBackendApp(
 
         const authPriorIncomplete = effectiveSorted
           .slice(0, authTargetIndex)
-          .find((l) => l.isAvailable !== false && !completedSet.has(l.id));
+          .find((l) => isPlayableLesson(l) && !completedSet.has(l.id));
         if (authPriorIncomplete) {
           res.status(409).json({
             error: `Sequential lock active: complete "${authPriorIncomplete.title}" first.`,
@@ -3146,10 +3221,13 @@ export async function createBackendApp(
             });
           }
 
-          const availableCount = effectiveSorted.filter((l) => l.isAvailable !== false).length || 1;
+          const playableLessons = filterPlayableLessons(effectiveSorted);
+          const playableIdSet = new Set(playableLessons.map((l) => l.id));
+          const completedPlayableCount = updatedCompletedIds.filter((id) => playableIdSet.has(id)).length;
+          const availableCount = playableLessons.length || 1;
           const courseProgressPct = Math.min(
             100,
-            Math.round((updatedCompletedIds.length / availableCount) * 100)
+            Math.round((completedPlayableCount / availableCount) * 100)
           );
           await adminDb.collection('courseProgress').doc(`${uid}_${safeCourseId}`).set(
             {
@@ -3477,6 +3555,553 @@ export async function createBackendApp(
       }
 
       res.json({ verified: true, persistedByServer, certificate });
+    }
+  );
+
+  // Authenticated Learner/Staff: Runtime auto-cleanup when YouTube reports a private, deleted, paid, or non-embeddable video
+  app.post(
+    '/api/learning/report-unavailable-video',
+    rateLimit(25, 60_000),
+    requireAuth,
+    async (req: AuthedRequest, res: Response) => {
+      const uid = req.user!.uid;
+      const isStaffUser =
+        req.user!.email?.toLowerCase() === INITIAL_ADMIN_EMAIL ||
+        req.user!.admin === true ||
+        req.user!.role === 'admin' ||
+        req.user!.role === 'partner';
+
+      const { courseId, lessonId, videoId, errorCode } = req.body as {
+        courseId?: unknown;
+        lessonId?: unknown;
+        videoId?: unknown;
+        errorCode?: unknown;
+      };
+
+      const validDocIdRe = /^[a-zA-Z0-9_-]{1,128}$/;
+      const safeCourseId = typeof courseId === 'string' ? courseId.trim() : '';
+      const safeLessonId = typeof lessonId === 'string' ? lessonId.trim() : '';
+      const safeVideoId = typeof videoId === 'string' ? videoId.trim() : '';
+      const numericCode = Number(errorCode);
+      const allowedErrorCodes = new Set([100, 101, 150, 152, 153]);
+
+      if (
+        !validDocIdRe.test(safeCourseId) ||
+        !validDocIdRe.test(safeLessonId) ||
+        !safeVideoId ||
+        !allowedErrorCodes.has(numericCode)
+      ) {
+        res.status(400).json({ removed: false, error: 'Invalid unavailable-video report payload.' });
+        return;
+      }
+
+      if (!adminDb) {
+        res.json({ removed: false, reason: 'firestore_unavailable' });
+        return;
+      }
+
+      const fsHealth = await probeFirestoreHealth();
+      if (fsHealth.state !== 'ready') {
+        res.json({ removed: false, reason: 'firestore_not_ready' });
+        return;
+      }
+
+      const lessonRef = adminDb.collection('videos').doc(safeLessonId);
+      const lessonSnap = await lessonRef.get().catch(() => null);
+      if (!lessonSnap?.exists) {
+        res.json({ removed: true, reason: 'already_removed' });
+        return;
+      }
+
+      const lessonData = (lessonSnap.data() || {}) as Record<string, unknown>;
+      if (lessonData.courseId !== safeCourseId || lessonData.videoId !== safeVideoId) {
+        res.status(400).json({ removed: false, error: 'Lesson metadata mismatch.' });
+        return;
+      }
+
+      let confirmedUnplayable = !isPlayableLesson(lessonData as unknown as VideoLesson);
+
+      // Verify against live YouTube Data API when available
+      if (!confirmedUnplayable && getYouTubeApiKey()) {
+        try {
+          const metaMap = await fetchVideosMetadata([safeVideoId]);
+          const meta = metaMap.get(safeVideoId);
+          if (!isYouTubeVideoPlayable(meta, String(lessonData.title || ''))) {
+            confirmedUnplayable = true;
+          }
+        } catch {
+          // If YouTube API is temporarily rate-limited, fall through to reporter check
+        }
+      }
+
+      const prevReporters = Array.isArray(lessonData.embedErrorReporters)
+        ? (lessonData.embedErrorReporters as unknown[]).filter(
+            (x): x is string => typeof x === 'string' && x.length > 0
+          )
+        : [];
+      const reporterSet = new Set(prevReporters);
+      reporterSet.add(uid);
+
+      // Auto-remove immediately if confirmed unplayable by YouTube/metadata,
+      // OR reported as embed-blocked (101/150/152/153) by staff or 2+ distinct learners.
+      const shouldRemove =
+        confirmedUnplayable ||
+        isStaffUser ||
+        reporterSet.size >= 2;
+
+      if (!shouldRemove) {
+        await lessonRef.set(
+          {
+            embedErrorReporters: Array.from(reporterSet).slice(-10),
+            lastEmbedErrorCode: numericCode,
+            lastEmbedErrorAt: new Date().toISOString(),
+          },
+          { merge: true }
+        );
+        res.json({
+          removed: false,
+          reason: 'recorded_pending_confirmation',
+          reporterCount: reporterSet.size,
+        });
+        return;
+      }
+
+      // Permanently delete the unplayable lesson and re-index remaining playable lessons
+      await lessonRef.delete();
+
+      const remainingSnap = await adminDb
+        .collection('videos')
+        .where('courseId', '==', safeCourseId)
+        .get();
+      const kept = remainingSnap.docs
+        .map((d) => ({ ref: d.ref, data: d.data() as Record<string, unknown> }))
+        .filter((item) => isPlayableLesson(item.data as unknown as VideoLesson))
+        .sort((a, b) => Number(a.data.orderIndex || 0) - Number(b.data.orderIndex || 0));
+
+      const toDelete = remainingSnap.docs.filter(
+        (d) => !isPlayableLesson(d.data() as unknown as VideoLesson)
+      );
+
+      let totalDurationSeconds = 0;
+      const nowIso = new Date().toISOString();
+      const batch = adminDb.batch();
+      for (const badDoc of toDelete) {
+        batch.delete(badDoc.ref);
+      }
+      kept.forEach((item, idx) => {
+        totalDurationSeconds += Math.max(0, Number(item.data.durationSeconds || 0));
+        if (Number(item.data.orderIndex || 0) !== idx || item.data.isAvailable !== true) {
+          batch.set(item.ref, { orderIndex: idx, isAvailable: true }, { merge: true });
+        }
+      });
+      batch.set(
+        adminDb.collection('courses').doc(safeCourseId),
+        {
+          lessonCount: kept.length,
+          totalDurationSeconds,
+          updatedAt: nowIso,
+        },
+        { merge: true }
+      );
+      await batch.commit();
+
+      res.json({
+        removed: true,
+        reason: confirmedUnplayable ? 'confirmed_unplayable' : 'embed_blocked_removed',
+        remainingLessonCount: kept.length,
+        removedCount: 1 + toDelete.length,
+      });
+    }
+  );
+
+  // Admin: One-click cleanup of private, deleted, 0:00, or non-embeddable videos across one or all courses
+  app.post(
+    '/api/admin/courses/:courseId/clean-unavailable',
+    rateLimit(15, 60_000),
+    requireAuth,
+    requireAdmin,
+    async (req: AuthedRequest, res: Response) => {
+      if (!adminDb) {
+        res.status(503).json({ error: 'Firestore Admin SDK is unavailable.' });
+        return;
+      }
+      const fsHealth = await probeFirestoreHealth();
+      if (fsHealth.state !== 'ready') {
+        res.status(503).json({ error: 'Firestore Admin is not ready.' });
+        return;
+      }
+      const rawId = String(req.params.courseId || '').trim();
+      const targetCourseIds: string[] = [];
+      if (rawId === 'all') {
+        const allCourses = await adminDb.collection('courses').get();
+        for (const docSnap of allCourses.docs) {
+          targetCourseIds.push(docSnap.id);
+        }
+      } else {
+        const safeId = sanitizeDocId(rawId);
+        if (!safeId) {
+          res.status(400).json({ error: 'Invalid courseId.' });
+          return;
+        }
+        targetCourseIds.push(safeId);
+      }
+
+      let totalRemoved = 0;
+      let coursesCleaned = 0;
+      const nowIso = new Date().toISOString();
+      const hasYtKey = Boolean(getYouTubeApiKey());
+
+      for (const cid of targetCourseIds) {
+        const videosSnap = await adminDb.collection('videos').where('courseId', '==', cid).get();
+        if (videosSnap.empty) continue;
+
+        const ytMetaMap = new Map<string, YouTubeVideoMetaItem>();
+        if (hasYtKey) {
+          const vids = videosSnap.docs
+            .map((d) => String(d.data().videoId || ''))
+            .filter(Boolean);
+          try {
+            const fetched = await fetchVideosMetadata(vids);
+            for (const [k, v] of fetched.entries()) ytMetaMap.set(k, v);
+          } catch {
+            // Fall back to local metadata check if YouTube API errors
+          }
+        }
+
+        const good: Array<{ ref: FirebaseFirestore.DocumentReference; data: Record<string, unknown> }> = [];
+        const bad: Array<FirebaseFirestore.DocumentReference> = [];
+
+        for (const d of videosSnap.docs) {
+          const data = d.data() as Record<string, unknown>;
+          const vid = String(data.videoId || '');
+          const locallyPlayable = isPlayableLesson(data as unknown as VideoLesson);
+          const ytOk = !hasYtKey || ytMetaMap.size === 0 || isYouTubeVideoPlayable(ytMetaMap.get(vid), String(data.title || ''));
+          if (locallyPlayable && ytOk) {
+            good.push({ ref: d.ref, data });
+          } else {
+            bad.push(d.ref);
+          }
+        }
+
+        if (bad.length === 0) continue;
+
+        good.sort((a, b) => Number(a.data.orderIndex || 0) - Number(b.data.orderIndex || 0));
+        let totalDurationSeconds = 0;
+        const ops: Array<
+          | { type: 'delete'; ref: FirebaseFirestore.DocumentReference }
+          | { type: 'set'; ref: FirebaseFirestore.DocumentReference; data: Record<string, unknown> }
+        > = [];
+        for (const ref of bad) {
+          ops.push({ type: 'delete', ref });
+        }
+        good.forEach((item, idx) => {
+          totalDurationSeconds += Math.max(0, Number(item.data.durationSeconds || 0));
+          ops.push({ type: 'set', ref: item.ref, data: { orderIndex: idx, isAvailable: true } });
+        });
+        ops.push({
+          type: 'set',
+          ref: adminDb.collection('courses').doc(cid),
+          data: { lessonCount: good.length, totalDurationSeconds, updatedAt: nowIso },
+        });
+
+        for (let i = 0; i < ops.length; i += 400) {
+          const batch = adminDb.batch();
+          for (const op of ops.slice(i, i + 400)) {
+            if (op.type === 'delete') batch.delete(op.ref);
+            else batch.set(op.ref, op.data, { merge: true });
+          }
+          await batch.commit();
+        }
+        totalRemoved += bad.length;
+        coursesCleaned += 1;
+      }
+
+      res.json({
+        success: true,
+        coursesScanned: targetCourseIds.length,
+        coursesCleaned,
+        totalRemoved,
+      });
+    }
+  );
+
+  // Admin: Live Certificate Health Diagnostics for BOTH Courses and Projects
+  app.get(
+    '/api/admin/certificates/health',
+    rateLimit(30, 60_000),
+    requireAuth,
+    requireAdmin,
+    async (_req: AuthedRequest, res: Response) => {
+      if (!adminDb) {
+        res.status(503).json({ error: 'Firestore Admin SDK is unavailable.' });
+        return;
+      }
+      const fsHealth = await probeFirestoreHealth();
+      if (fsHealth.state !== 'ready') {
+        res.status(503).json({ error: 'Firestore Admin is not ready.' });
+        return;
+      }
+
+      const [coursesSnap, videosSnap, certsSnap, settingsSnap] = await Promise.all([
+        adminDb.collection('courses').get(),
+        adminDb.collection('videos').get(),
+        adminDb.collection('certificates').get(),
+        adminDb.collection('platformSettings').doc('global').get().catch(() => null),
+      ]);
+
+      const settingsData = (settingsSnap?.exists ? settingsSnap.data() : {}) as Record<string, unknown>;
+      const projectsCertificatesEnabled = settingsData.enableProjectsCertificates !== false;
+      const requiredWatchPercent = Math.max(
+        10,
+        Math.min(100, Number(settingsData.requiredWatchPercent || 100))
+      );
+
+      const videosByCourse = new Map<string, VideoLesson[]>();
+      for (const v of videosSnap.docs) {
+        const data = v.data() as VideoLesson;
+        if (!data.courseId) continue;
+        const arr = videosByCourse.get(data.courseId) || [];
+        arr.push(data);
+        videosByCourse.set(data.courseId, arr);
+      }
+
+      const certsByCourse = new Map<string, number>();
+      let courseCertificatesIssued = 0;
+      let projectCertificatesIssued = 0;
+      let revokedCertificates = 0;
+      for (const c of certsSnap.docs) {
+        const data = c.data() as Record<string, unknown>;
+        if (data.revoked) {
+          revokedCertificates += 1;
+          continue;
+        }
+        const cid = String(data.courseId || '');
+        if (cid) certsByCourse.set(cid, (certsByCourse.get(cid) || 0) + 1);
+        if (data.certificateType === 'project' || cid.startsWith('proj_')) {
+          projectCertificatesIssued += 1;
+        } else {
+          courseCertificatesIssued += 1;
+        }
+      }
+
+      let totalCourses = 0;
+      let totalProjects = 0;
+      let coursesReady = 0;
+      let projectsReady = 0;
+      let coursesWithBlockedVideos = 0;
+      let projectsWithBlockedVideos = 0;
+
+      const tracks = coursesSnap.docs.map((docSnap) => {
+        const c: Record<string, unknown> & { id: string } = {
+          ...(docSnap.data() as Record<string, unknown>),
+          id: docSnap.id,
+        };
+        const isProj = isProjectCourse(c as { id: string; courseType?: 'course' | 'project' });
+        const trackLessons = videosByCourse.get(c.id) || [];
+        const playable = filterPlayableLessons(trackLessons);
+        const unavailable = trackLessons.filter((l) => !isPlayableLesson(l));
+        const issued = certsByCourse.get(c.id) || 0;
+        const enabledForTrack = isProj ? projectsCertificatesEnabled : true;
+        const readyForCertificates =
+          enabledForTrack && c.status === 'published' && playable.length > 0;
+
+        if (isProj) {
+          totalProjects += 1;
+          if (readyForCertificates) projectsReady += 1;
+          if (unavailable.length > 0) projectsWithBlockedVideos += 1;
+        } else {
+          totalCourses += 1;
+          if (readyForCertificates) coursesReady += 1;
+          if (unavailable.length > 0) coursesWithBlockedVideos += 1;
+        }
+
+        return {
+          id: c.id,
+          title: String(c.title || c.id),
+          trackType: isProj ? ('project' as const) : ('course' as const),
+          status: String(c.status || 'draft'),
+          totalLessons: trackLessons.length,
+          playableLessons: playable.length,
+          unavailableLessons: unavailable.length,
+          unavailableSampleTitles: unavailable.slice(0, 3).map((l) => String(l.title || 'Unavailable')),
+          certificatesIssued: issued,
+          readyForCertificates,
+          issues: [
+            ...(c.status !== 'published' ? ['not_published'] : []),
+            ...(playable.length === 0 ? ['no_playable_lessons'] : []),
+            ...(unavailable.length > 0 ? ['has_unavailable_videos'] : []),
+            ...(!enabledForTrack ? ['project_certificates_disabled'] : []),
+          ],
+        };
+      });
+
+      res.json({
+        checkedAt: new Date().toISOString(),
+        firestoreReady: true,
+        coursesCertificatesEnabled: true,
+        projectsCertificatesEnabled,
+        requiredWatchPercent,
+        summary: {
+          totalCourses,
+          totalProjects,
+          coursesReady,
+          projectsReady,
+          coursesWithBlockedVideos,
+          projectsWithBlockedVideos,
+          totalCertificatesIssued: courseCertificatesIssued + projectCertificatesIssued,
+          courseCertificatesIssued,
+          projectCertificatesIssued,
+          revokedCertificates,
+        },
+        tracks,
+      });
+    }
+  );
+
+  // Admin: End-to-end self-test verifying Course & Project certificate generation + Firestore round-trip
+  app.post(
+    '/api/admin/certificates/test',
+    rateLimit(10, 60_000),
+    requireAuth,
+    requireAdmin,
+    async (req: AuthedRequest, res: Response) => {
+      if (!adminDb) {
+        res.status(503).json({ ok: false, error: 'Firestore Admin SDK is unavailable.' });
+        return;
+      }
+      const fsHealth = await probeFirestoreHealth();
+      if (fsHealth.state !== 'ready') {
+        res.status(503).json({ ok: false, error: 'Firestore Admin is not ready.' });
+        return;
+      }
+
+      const [coursesSnap, videosSnap, settingsSnap] = await Promise.all([
+        adminDb.collection('courses').get(),
+        adminDb.collection('videos').get(),
+        adminDb.collection('platformSettings').doc('global').get().catch(() => null),
+      ]);
+      const settingsData = (settingsSnap?.exists ? settingsSnap.data() : {}) as Record<string, unknown>;
+      const projectsCertificatesEnabled = settingsData.enableProjectsCertificates !== false;
+
+      const videosByCourse = new Map<string, VideoLesson[]>();
+      for (const v of videosSnap.docs) {
+        const data = v.data() as VideoLesson;
+        if (!data.courseId) continue;
+        const arr = videosByCourse.get(data.courseId) || [];
+        arr.push(data);
+        videosByCourse.set(data.courseId, arr);
+      }
+
+      const published = coursesSnap.docs
+        .map(
+          (d): Record<string, unknown> & { id: string } => ({
+            ...(d.data() as Record<string, unknown>),
+            id: d.id,
+          })
+        )
+        .filter((c) => c.status === 'published');
+
+      const sampleCourse = published.find(
+        (c) => !isProjectCourse(c as { id: string; courseType?: 'course' | 'project' })
+      );
+      const sampleProject = published.find((c) =>
+        isProjectCourse(c as { id: string; courseType?: 'course' | 'project' })
+      );
+
+      const testEligibility = (
+        track: (Record<string, unknown> & { id: string }) | undefined,
+        trackType: 'course' | 'project'
+      ) => {
+        if (!track) {
+          return {
+            passed: false,
+            trackType,
+            reason: `No published ${trackType} found in catalog.`,
+          };
+        }
+        const trackLessons = videosByCourse.get(track.id) || [];
+        const playable = filterPlayableLessons(trackLessons);
+        const blocked = trackLessons.length - playable.length;
+        if (playable.length === 0) {
+          return {
+            passed: false,
+            trackType,
+            trackId: track.id,
+            title: String(track.title || track.id),
+            reason: `Published ${trackType} has 0 playable lessons.`,
+          };
+        }
+        if (trackType === 'project' && !projectsCertificatesEnabled) {
+          return {
+            passed: false,
+            trackType,
+            trackId: track.id,
+            title: String(track.title || track.id),
+            reason: 'Project certificates are disabled in Platform Settings.',
+          };
+        }
+        const eligible = isEligibleForCourseCertificate(
+          'course',
+          { status: 'published' },
+          trackLessons,
+          playable.map((l) => l.id)
+        );
+        const previewCertId = generateCertificateId(track.id, req.user!.uid);
+        return {
+          passed: eligible,
+          trackType,
+          trackId: track.id,
+          title: String(track.title || track.id),
+          playableLessons: playable.length,
+          blockedLessons: blocked,
+          previewCertificateId: previewCertId,
+          reason: eligible
+            ? blocked > 0
+              ? `Eligible (auto-ignoring ${blocked} unavailable video(s)).`
+              : 'Ready and verified.'
+            : 'Eligibility check returned false.',
+        };
+      };
+
+      const courseCheck = testEligibility(sampleCourse, 'course');
+      const projectCheck = testEligibility(sampleProject, 'project');
+
+      // Real Firestore write -> read -> delete round-trip check
+      const diagId = `SKQ-DIAG-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+      let roundTripPassed = false;
+      let roundTripError: string | null = null;
+      try {
+        const ref = adminDb.collection('certificates').doc(diagId);
+        await ref.set({
+          certificateId: diagId,
+          userId: req.user!.uid,
+          studentName: 'SKILLIQ Admin Diagnostic',
+          courseId: 'diagnostic_check',
+          courseTitle: 'Certificate System Self-Test',
+          creatorName: 'SKILLIQ',
+          certificateType: 'course',
+          issuedAt: new Date().toISOString(),
+          revoked: true,
+          diagnostic: true,
+        });
+        const snap = await ref.get();
+        roundTripPassed = snap.exists && snap.data()?.certificateId === diagId;
+        await ref.delete();
+      } catch (err) {
+        roundTripError = err instanceof Error ? err.message : 'Firestore write/read failed';
+      }
+
+      const ok = courseCheck.passed && projectCheck.passed && roundTripPassed;
+      res.json({
+        ok,
+        testedAt: new Date().toISOString(),
+        courseCheck,
+        projectCheck,
+        firestoreRoundTrip: {
+          passed: roundTripPassed,
+          error: roundTripError,
+        },
+      });
     }
   );
 

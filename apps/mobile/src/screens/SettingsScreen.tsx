@@ -10,13 +10,24 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { calculateLevelFromXp } from '../../../../packages/shared-core/src/index.ts';
+import {
+  calculateLevelFromXp,
+  isFirestoreAdminUnavailableError,
+} from '../../../../packages/shared-core/src/index.ts';
 import { MobileHeader } from '../components/MobileHeader.tsx';
 import { useMobileNotify } from '../components/MobileNotificationHost.tsx';
 import { getOptionalMobilePublicAppUrl } from '../config/firebaseMobileConfig.ts';
 import { getMobileTextStyle } from '../config/mobileStrings.ts';
 import type { MobileLanguageCode } from '../config/theme.ts';
 import { useMobileApp } from '../context/MobileAppContext.tsx';
+import {
+  cleanUnavailableVideosAdminViaApi,
+  runAdminCertificateSelfTestViaApi,
+} from '../services/mobileApi.ts';
+import {
+  cleanUnavailableVideosAdminDirect,
+  runAdminCertificateSelfTestDirect,
+} from '../services/mobileFirestore.ts';
 
 const LANGUAGE_OPTIONS: ReadonlyArray<{ code: MobileLanguageCode; label: string }> = [
   { code: 'en', label: 'English' },
@@ -33,6 +44,7 @@ interface SettingsScreenProps {
   onOpenProfile?: () => void;
   onOpenMyLearning?: () => void;
   onOpenCommunity?: () => void;
+  onOpenPlayer?: () => void;
 }
 
 export function SettingsScreen({
@@ -40,6 +52,7 @@ export function SettingsScreen({
   onOpenProfile,
   onOpenMyLearning,
   onOpenCommunity,
+  onOpenPlayer,
 }: SettingsScreenProps) {
   const { showToast, showConfirm } = useMobileNotify();
   const {
@@ -52,6 +65,8 @@ export function SettingsScreen({
     t,
     isOnline,
     user,
+    isAdmin,
+    getIdToken,
     profile,
     enrollments,
     certificates,
@@ -66,6 +81,7 @@ export function SettingsScreen({
   } = useMobileApp();
 
   const [savingPref, setSavingPref] = useState(false);
+  const [diagBusy, setDiagBusy] = useState(false);
 
   const rowDir = isRtl ? 'row-reverse' : 'row';
   const appVersion = Constants.expoConfig?.version || '1.0.4';
@@ -148,6 +164,84 @@ export function SettingsScreen({
     });
   };
 
+  const handleTestCertificates = async () => {
+    if (!isAdmin || diagBusy || !user) return;
+    setDiagBusy(true);
+    try {
+      const token = await getIdToken();
+      let res: {
+        ok: boolean;
+        courseCheck: { passed: boolean; reason: string };
+        projectCheck: { passed: boolean; reason: string };
+        firestoreRoundTrip: { passed: boolean; error: string | null };
+      };
+      try {
+        if (!token) throw new Error('Firestore Admin unavailable');
+        res = await runAdminCertificateSelfTestViaApi(token);
+      } catch (apiErr) {
+        if (isFirestoreAdminUnavailableError(apiErr)) {
+          res = await runAdminCertificateSelfTestDirect(user.uid);
+        } else {
+          throw apiErr;
+        }
+      }
+      showConfirm({
+        tone: res.ok ? 'success' : 'warning',
+        title: res.ok ? 'Certificates Working' : 'Certificate Check Alert',
+        message:
+          `Courses: ${res.courseCheck.passed ? 'OK' : 'ISSUE'} (${res.courseCheck.reason})\n` +
+          `Projects: ${res.projectCheck.passed ? 'OK' : 'ISSUE'} (${res.projectCheck.reason})\n` +
+          `Firestore Save/Read: ${res.firestoreRoundTrip.passed ? 'OK' : 'FAIL'}`,
+        confirmLabel: ms.common.ok,
+        hideCancel: true,
+      });
+    } catch (err) {
+      showToast({
+        tone: 'error',
+        title: 'Certificate Test Failed',
+        message: err instanceof Error ? err.message : 'Unable to reach server diagnostics.',
+      });
+    } finally {
+      setDiagBusy(false);
+    }
+  };
+
+  const handleCleanDeadVideos = async () => {
+    if (!isAdmin || diagBusy) return;
+    setDiagBusy(true);
+    try {
+      const token = await getIdToken();
+      let res: { coursesScanned: number; coursesCleaned: number; totalRemoved: number };
+      try {
+        if (!token) throw new Error('Firestore Admin unavailable');
+        res = await cleanUnavailableVideosAdminViaApi(token, 'all');
+      } catch (apiErr) {
+        if (isFirestoreAdminUnavailableError(apiErr)) {
+          res = await cleanUnavailableVideosAdminDirect();
+        } else {
+          throw apiErr;
+        }
+      }
+      showToast({
+        tone: 'success',
+        title: 'Playlist Cleanup Complete',
+        message:
+          res.totalRemoved > 0
+            ? `Removed ${res.totalRemoved} private/unavailable video(s) from ${res.coursesCleaned} playlist(s).`
+            : `Scanned ${res.coursesScanned} playlist(s) — all videos are playable.`,
+        durationMs: 3600,
+      });
+    } catch (err) {
+      showToast({
+        tone: 'error',
+        title: 'Cleanup Failed',
+        message: err instanceof Error ? err.message : 'Unable to clean unavailable videos.',
+      });
+    } finally {
+      setDiagBusy(false);
+    }
+  };
+
   // Deduplicated Learning Hub — Profile opens from tapping the Username card above,
   // and Bookmarks & Certificates live directly inside My Learning & Progress.
   const quickPages = [
@@ -182,6 +276,7 @@ export function SettingsScreen({
         onOpenMyLearning={onOpenMyLearning}
         onOpenCommunity={onOpenCommunity}
         onOpenProfile={onOpenProfile}
+        onOpenPlayer={onOpenPlayer}
         onOpenAuth={onOpenAuth}
       />
 
@@ -501,6 +596,57 @@ export function SettingsScreen({
             </Pressable>
           ))}
         </View>
+
+        {/* Admin Diagnostics: Verify Course/Project Certificates & Clean Dead Videos */}
+        {isAdmin && (
+          <View
+            style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]}
+          >
+            <Text
+              style={[styles.sectionTitle, { color: palette.textPrimary }, getMobileTextStyle(isRtl)]}
+            >
+              Admin Diagnostics
+            </Text>
+            <Pressable
+              disabled={diagBusy}
+              onPress={() => void handleTestCertificates()}
+              style={[styles.navRow, { flexDirection: rowDir, opacity: diagBusy ? 0.6 : 1 }]}
+            >
+              <View style={[styles.rowIconBox, { backgroundColor: palette.accentSoft }]}>
+                <Ionicons name="shield-checkmark-outline" size={18} color={palette.accent} />
+              </View>
+              <Text
+                style={[styles.linkRowLabel, { color: palette.textPrimary }, getMobileTextStyle(isRtl)]}
+              >
+                Test Course & Project Certificates
+              </Text>
+              <Ionicons name="chevron-forward" size={16} color={palette.textMuted} />
+            </Pressable>
+            <Pressable
+              disabled={diagBusy}
+              onPress={() => void handleCleanDeadVideos()}
+              style={[
+                styles.navRow,
+                {
+                  borderTopWidth: 1,
+                  borderTopColor: palette.border,
+                  flexDirection: rowDir,
+                  opacity: diagBusy ? 0.6 : 1,
+                },
+              ]}
+            >
+              <View style={[styles.rowIconBox, { backgroundColor: 'rgba(245, 158, 11, 0.16)' }]}>
+                <Ionicons name="trash-outline" size={18} color="#F59E0B" />
+              </View>
+              <Text
+                style={[styles.linkRowLabel, { color: palette.textPrimary }, getMobileTextStyle(isRtl)]}
+              >
+                Clean Private & Dead Videos
+              </Text>
+              <Ionicons name="chevron-forward" size={16} color={palette.textMuted} />
+            </Pressable>
+          </View>
+        )}
 
         {/* App Info */}
         <View

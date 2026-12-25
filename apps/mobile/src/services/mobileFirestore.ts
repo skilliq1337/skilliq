@@ -16,6 +16,17 @@ import {
 } from 'firebase/firestore';
 import {
   DEFAULT_USER_PRIVACY,
+  encodePlatformMetadata,
+  filterPlayableLessons,
+  generateCertificateId,
+  isEligibleForCourseCertificate,
+  isPlayableLesson,
+  isProjectCourse,
+  mergeUserPlatformSnapshot,
+  sanitizeId,
+  sanitizePlainText as sanitizeChatText,
+  stripUndefinedDeep,
+  type AppNotification,
   type Bookmark,
   type Category,
   type Certificate,
@@ -33,37 +44,11 @@ import {
   type UserAccount,
   type UserFeatureUnlocks,
   type UserProfile,
+  type UserTelemetry,
   type VideoIssueReport,
   type VideoLesson,
 } from '../../../../packages/shared-core/src/index.ts';
 import { MOBILE_INITIAL_ADMIN_EMAIL, mobileDb } from './mobileFirebase.ts';
-
-function sanitizeId(raw: string): string {
-  return raw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
-}
-
-function sanitizeChatText(raw: string, maxLength: number): string {
-  return raw
-    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u202A-\u202E\u2066-\u2069]/g, '')
-    .trim()
-    .slice(0, maxLength);
-}
-
-function stripUndefinedDeep<T>(value: T): T {
-  if (Array.isArray(value)) {
-    return value.map((v) => stripUndefinedDeep(v)) as unknown as T;
-  }
-  if (value && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype) {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      if (v !== undefined) {
-        out[k] = stripUndefinedDeep(v);
-      }
-    }
-    return out as T;
-  }
-  return value;
-}
 
 const DEFAULT_SETTINGS: PlatformSettings = {
   requiredWatchPercent: 85,
@@ -562,4 +547,204 @@ export async function expireMobileChatAttachment(roomId: string, messageId: stri
   } catch {
     // UI still hides expired attachments locally
   }
+}
+
+// -------------------------------------------------------------------------
+// Multi-Platform Telemetry & Real-Time Admin Push Notifications
+// -------------------------------------------------------------------------
+export async function upsertMobileTelemetry(uid: string, appVersion: string): Promise<void> {
+  if (!uid) return;
+  const now = new Date().toISOString();
+  const safeVersion = (appVersion || '1.0.4').trim().slice(0, 32);
+  let existing: UserTelemetry | null = null;
+  try {
+    const snap = await getDoc(doc(mobileDb, 'userTelemetry', uid));
+    if (snap.exists()) existing = snap.data() as UserTelemetry;
+  } catch {
+    // ignore read failure and upsert minimal doc
+  }
+
+  const nextPlatforms = mergeUserPlatformSnapshot(existing, 'android', safeVersion, now, 'android');
+  const payload: UserTelemetry = {
+    uid,
+    os: 'android',
+    clientType: 'web', // compatible with deployed firestore.rules clientType enum while android version is stored in platformVersions & platformRaw
+    appVersion: safeVersion,
+    platformRaw: encodePlatformMetadata('android-app', nextPlatforms),
+    platformVersions: nextPlatforms,
+    currentRoute: existing?.currentRoute || 'dashboard',
+    recentRoutes: existing?.recentRoutes || [],
+    totalStudySeconds: existing?.totalStudySeconds || 0,
+    projectStudySeconds: existing?.projectStudySeconds || {},
+    lastSeenAt: now,
+    updatedAt: now,
+  };
+
+  try {
+    await setDoc(doc(mobileDb, 'userTelemetry', uid), stripUndefinedDeep({ ...payload }), {
+      merge: true,
+    });
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    if (code === 'permission-denied') {
+      try {
+        const { platformVersions: _omitted, ...legacy } = payload;
+        void _omitted;
+        await setDoc(doc(mobileDb, 'userTelemetry', uid), stripUndefinedDeep({ ...legacy }), {
+          merge: true,
+        });
+      } catch {
+        // non-blocking telemetry
+      }
+    }
+  }
+}
+
+export function subscribeMobileNotifications(
+  uid: string,
+  onUpdate: (items: AppNotification[]) => void
+): Unsubscribe {
+  const q = query(collection(mobileDb, 'notifications'), where('userId', '==', uid), limit(30));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs
+        .map((d) => d.data() as AppNotification)
+        .sort((a, b) => (Date.parse(b.createdAt || '') || 0) - (Date.parse(a.createdAt || '') || 0));
+      onUpdate(items);
+    },
+    (err) => console.warn('Mobile notifications subscription skipped:', err)
+  );
+}
+
+export async function markMobileNotificationRead(notificationId: string): Promise<void> {
+  try {
+    await updateDoc(doc(mobileDb, 'notifications', notificationId), { read: true });
+  } catch {
+    // non-blocking
+  }
+}
+
+// -------------------------------------------------------------------------
+// Direct Admin Firestore SDK Diagnostics Fallback (when backend returns 503)
+// -------------------------------------------------------------------------
+export async function runAdminCertificateSelfTestDirect(adminUid: string): Promise<{
+  ok: boolean;
+  courseCheck: { passed: boolean; reason: string; previewCertificateId?: string };
+  projectCheck: { passed: boolean; reason: string; previewCertificateId?: string };
+  firestoreRoundTrip: { passed: boolean; error: string | null };
+}> {
+  const [coursesSnap, videosSnap] = await Promise.all([
+    getDocs(collection(mobileDb, 'courses')),
+    getDocs(collection(mobileDb, 'videos')),
+  ]);
+  const courses = coursesSnap.docs.map((d) => ({ ...(d.data() as Course), id: d.id }));
+  const videosByCourse = new Map<string, VideoLesson[]>();
+  for (const d of videosSnap.docs) {
+    const v = d.data() as VideoLesson;
+    if (!v.courseId) continue;
+    const list = videosByCourse.get(v.courseId) || [];
+    list.push({ ...v, id: v.id || d.id });
+    videosByCourse.set(v.courseId, list);
+  }
+
+  const checkTrack = (trackType: 'course' | 'project') => {
+    const candidates = courses.filter(
+      (c) =>
+        c.status === 'published' &&
+        (trackType === 'project' ? isProjectCourse(c) : !isProjectCourse(c))
+    );
+    const sample =
+      candidates.find((c) => filterPlayableLessons(videosByCourse.get(c.id) || []).length > 0) ||
+      candidates[0];
+    if (!sample) return { passed: false, reason: `No published ${trackType} found.` };
+    const lessons = videosByCourse.get(sample.id) || [];
+    const playable = filterPlayableLessons(lessons);
+    if (playable.length === 0) return { passed: false, reason: 'Zero playable lessons.' };
+    const eligible = isEligibleForCourseCertificate(
+      'course',
+      sample,
+      lessons,
+      playable.map((l) => l.id)
+    );
+    return {
+      passed: eligible,
+      previewCertificateId: generateCertificateId(sample.id, adminUid),
+      reason: eligible ? `Ready (${playable.length} playable lessons)` : 'Eligibility check failed.',
+    };
+  };
+
+  const courseCheck = checkTrack('course');
+  const projectCheck = checkTrack('project');
+  let firestoreRoundTrip: { passed: boolean; error: string | null } = {
+    passed: false,
+    error: null,
+  };
+  const testId = `SKQ-SELFTEST-${Date.now()}`;
+  const ref = doc(mobileDb, 'certificates', testId);
+  try {
+    await setDoc(ref, {
+      certificateId: testId,
+      userId: adminUid,
+      studentName: 'Admin Self-Test',
+      courseId: 'selftest_track',
+      courseTitle: 'Certificate Diagnostic',
+      creatorName: 'SKILLIQ',
+      certificateType: 'course',
+      issuedAt: new Date().toISOString(),
+      revoked: true,
+    });
+    const back = await getDoc(ref);
+    await deleteDoc(ref);
+    firestoreRoundTrip = { passed: back.exists(), error: back.exists() ? null : 'Read-back failed.' };
+  } catch (err) {
+    firestoreRoundTrip = {
+      passed: false,
+      error: err instanceof Error ? err.message : 'Write/read failed.',
+    };
+  }
+
+  return {
+    ok: courseCheck.passed && projectCheck.passed && firestoreRoundTrip.passed,
+    courseCheck,
+    projectCheck,
+    firestoreRoundTrip,
+  };
+}
+
+export async function cleanUnavailableVideosAdminDirect(): Promise<{
+  coursesScanned: number;
+  coursesCleaned: number;
+  totalRemoved: number;
+}> {
+  const coursesSnap = await getDocs(collection(mobileDb, 'courses'));
+  let coursesCleaned = 0;
+  let totalRemoved = 0;
+  for (const courseDoc of coursesSnap.docs) {
+    const videosSnap = await getDocs(
+      query(collection(mobileDb, 'videos'), where('courseId', '==', courseDoc.id))
+    );
+    if (videosSnap.empty) continue;
+    const allLessons = videosSnap.docs.map((d) => ({
+      ref: d.ref,
+      data: { ...(d.data() as VideoLesson), id: d.id },
+    }));
+    const dead = allLessons.filter((item) => !isPlayableLesson(item.data));
+    if (dead.length === 0) continue;
+    const batch = writeBatch(mobileDb);
+    for (const item of dead) batch.delete(item.ref);
+    await batch.commit();
+    const remaining = allLessons.filter((item) => isPlayableLesson(item.data));
+    await updateDoc(courseDoc.ref, {
+      lessonCount: remaining.length,
+      totalDurationSeconds: remaining.reduce(
+        (sum, item) => sum + Math.max(0, Number(item.data.durationSeconds || 0)),
+        0
+      ),
+      updatedAt: new Date().toISOString(),
+    }).catch(() => {});
+    coursesCleaned += 1;
+    totalRemoved += dead.length;
+  }
+  return { coursesScanned: coursesSnap.size, coursesCleaned, totalRemoved };
 }

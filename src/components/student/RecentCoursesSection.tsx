@@ -39,7 +39,7 @@ export function RecentCoursesSection({
   pageSize = 3,
 }: RecentCoursesSectionProps) {
   const { t, language } = useI18n();
-  const { firebaseUser, contentLanguages, setContentLanguages } = useAuth();
+  const { contentLanguages, setContentLanguages } = useAuth();
   const {
     courses,
     enrollments,

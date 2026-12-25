@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildCategoryTree,
+  buildSmartAnalytics,
   buildTaxonomyTree,
   canActorDirectPublish,
   canAssignUserRole,
   categorySupportsSection,
+  decodePlatformMetadata,
   detectClientEnvironment,
+  encodePlatformMetadata,
   filterCategoriesForSection,
   flattenTaxonomyTree,
   formatCategoryDisplayLabel,
@@ -14,6 +17,7 @@ import {
   getCategorySections,
   getCategoryWithDescendantIds,
   isPrimaryAdminEmail,
+  isVersionOutdated,
   resolveEffectiveSaveStatus,
   summarizePlatformTelemetry,
 } from '../src/shared/telemetry.ts';
@@ -307,5 +311,88 @@ describe('study formatting and lesson unlock setting', () => {
     const flexible = computeLessonStates(lessons, {}, false);
     expect(flexible.find((s) => s.lesson.id === 'l1')?.state).toBe('unlocked');
     expect(flexible.find((s) => s.lesson.id === 'l2')?.state).toBe('unlocked');
+  });
+});
+
+describe('multi-platform smart analytics', () => {
+  it('encodes/decodes platform metadata cleanly and flags outdated desktop & android versions', () => {
+    const encoded = encodePlatformMetadata('win32', {
+      web: { version: '1.0.6', lastSeenAt: '2026-12-25T10:00:00Z' },
+      desktop: { version: '1.0.5', lastSeenAt: '2026-12-25T09:00:00Z', os: 'windows' },
+      android: { version: '1.0.3', lastSeenAt: '2026-12-25T08:00:00Z', os: 'android' },
+    });
+    const decoded = decodePlatformMetadata(encoded);
+    expect(decoded.web?.version).toBe('1.0.6');
+    expect(decoded.desktop?.version).toBe('1.0.5');
+    expect(decoded.android?.version).toBe('1.0.3');
+
+    expect(isVersionOutdated('1.0.5', '1.0.6')).toBe(true);
+    expect(isVersionOutdated('1.0.6', '1.0.6')).toBe(false);
+    expect(isVersionOutdated('1.0.3', '1.0.4')).toBe(true);
+    expect(isVersionOutdated('1.0.4', '1.0.4')).toBe(false);
+
+    const report = buildSmartAnalytics({
+      nowMs: Date.parse('2026-12-25T12:00:00Z'),
+      latestDesktopVersion: '1.0.6',
+      latestAndroidVersion: '1.0.4',
+      students: [
+        { uid: 'u1', email: 'power@x.com', displayName: 'Power Learner', emailVerified: true, role: 'student', createdAt: '' },
+        { uid: 'u2', email: 'web@x.com', displayName: 'Web Only', emailVerified: true, role: 'student', createdAt: '' },
+      ],
+      certificates: [
+        {
+          certificateId: 'SKQ-2026-1',
+          userId: 'u1',
+          studentName: 'Power Learner',
+          courseId: 'proj_react',
+          courseTitle: 'React Build',
+          creatorName: 'SKILLIQ',
+          certificateType: 'project',
+          issuedAt: '2026-12-24T12:00:00Z',
+          revoked: false,
+        },
+      ],
+      telemetries: [
+        {
+          uid: 'u1',
+          os: 'android',
+          clientType: 'web',
+          appVersion: '1.0.3',
+          platformRaw: encoded,
+          currentRoute: 'dashboard',
+          recentRoutes: [],
+          totalStudySeconds: 7200,
+          projectStudySeconds: {
+            proj_react: { title: 'React Build', seconds: 7200, isProject: true, lastVisitedAt: '2026-12-25T08:00:00Z' },
+          },
+          lastSeenAt: '2026-12-25T10:00:00Z',
+          updatedAt: '2026-12-25T10:00:00Z',
+        },
+        {
+          uid: 'u2',
+          os: 'windows',
+          clientType: 'web',
+          appVersion: '1.0.6',
+          platformRaw: 'Win32',
+          currentRoute: 'explore',
+          recentRoutes: [],
+          totalStudySeconds: 600,
+          projectStudySeconds: {},
+          lastSeenAt: '2026-12-20T10:00:00Z',
+          updatedAt: '2026-12-20T10:00:00Z',
+        },
+      ],
+    });
+
+    expect(report.platformCounts.web).toBe(2);
+    expect(report.platformCounts.desktop).toBe(1);
+    expect(report.platformCounts.android).toBe(1);
+    expect(report.platformCounts.allThree).toBe(1);
+    expect(report.platformCounts.onePlatform).toBe(1);
+    expect(report.versionCompliance.desktopOutdated).toBe(1);
+    expect(report.versionCompliance.androidOutdated).toBe(1);
+    expect(report.versionCompliance.outdatedAnyCount).toBe(1);
+    expect(report.funnel.projectCertificates).toBe(1);
+    expect(report.topTracks[0]?.id).toBe('proj_react');
   });
 });

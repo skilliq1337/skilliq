@@ -129,6 +129,9 @@ describe('Phase 5 — Certificate Verification URLs, Config Validation & Storage
     expect(firebaseSrc).toContain('indexedDBLocalPersistence');
     expect(firebaseSrc).toContain('browserLocalPersistence');
     expect(firebaseSrc).toContain('persistentLocalCache');
+    expect(firebaseSrc).toContain('experimentalAutoDetectLongPolling: true');
+    expect(firebaseSrc).not.toContain('experimentalForceLongPolling: true');
+    expect(firebaseSrc).toContain('enableNetwork');
     expect(firebaseSrc).not.toContain('refreshToken');
 
     const envExample = fs.readFileSync(path.resolve(process.cwd(), '.env.example'), 'utf8');

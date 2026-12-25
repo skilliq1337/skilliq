@@ -15,6 +15,7 @@ export interface DisplayWorkArea {
 
 const PRIVATE_IP_PATTERNS = [
   /^localhost$/i,
+  /^0\.0\.0\.0$/,
   /^127\./,
   /^10\./,
   /^192\.168\./,
@@ -22,11 +23,13 @@ const PRIVATE_IP_PATTERNS = [
   /^172\.(1[6-9]|2\d|3[0-1])\./,
   /^\[::1\]$/,
   /^::1$/,
+  /\.local$/i,
+  /\.internal$/i,
 ];
 
 /**
  * Validates whether an external URL is safe to open in the user's system browser.
- * Blocks javascript:, data:, file:, vbscript:, and private/loopback addresses.
+ * Blocks javascript:, data:, file:, vbscript:, embedded credentials, and private/loopback addresses.
  */
 export function isAllowedExternalUrl(rawUrl: string): boolean {
   if (typeof rawUrl !== 'string' || rawUrl.length === 0 || rawUrl.length > 2048) {
@@ -35,6 +38,9 @@ export function isAllowedExternalUrl(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl);
     if (parsed.protocol !== 'https:') {
+      return false;
+    }
+    if (parsed.username || parsed.password) {
       return false;
     }
     const hostname = parsed.hostname.toLowerCase();

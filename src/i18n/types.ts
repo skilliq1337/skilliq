@@ -215,6 +215,12 @@ export interface TranslationDictionary {
     offlineVideoHint: string;
     retryConnection: string;
     offlineCourseUnavailable: string;
+    certificateBadge: string;
+    finalLessonCertHint: string;
+    courseIncludesTitle: string;
+    projectIncludesTitle: string;
+    includesCrossPlatform: string;
+    includesCertificate: string;
   };
   projects: {
     title: string;

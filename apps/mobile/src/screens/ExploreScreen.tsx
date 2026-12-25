@@ -374,6 +374,7 @@ export function ExploreScreen({
         onOpenMyLearning={onOpenMyLearning}
         onOpenCommunity={onOpenCommunity}
         onOpenProfile={onOpenProfile}
+        onOpenPlayer={onOpenPlayer}
         onOpenAuth={onOpenAuth}
       />
 

@@ -206,3 +206,50 @@ export function verifyCertificateViaApi(certificateId: string) {
     { method: 'GET' }
   );
 }
+
+export function reportUnavailableVideoViaApi(params: {
+  token: string;
+  courseId: string;
+  lessonId: string;
+  videoId: string;
+  errorCode: number;
+}) {
+  return mobileApiRequest<{ removed?: boolean; reason?: string; remainingLessonCount?: number }>(
+    '/api/learning/report-unavailable-video',
+    {
+      method: 'POST',
+      token: params.token,
+      body: {
+        courseId: params.courseId,
+        lessonId: params.lessonId,
+        videoId: params.videoId,
+        errorCode: params.errorCode,
+      },
+    }
+  );
+}
+
+export function runAdminCertificateSelfTestViaApi(token: string) {
+  return mobileApiRequest<{
+    ok: boolean;
+    testedAt: string;
+    courseCheck: { passed: boolean; title?: string; reason: string; previewCertificateId?: string };
+    projectCheck: { passed: boolean; title?: string; reason: string; previewCertificateId?: string };
+    firestoreRoundTrip: { passed: boolean; error: string | null };
+  }>('/api/admin/certificates/test', {
+    method: 'POST',
+    token,
+  });
+}
+
+export function cleanUnavailableVideosAdminViaApi(token: string, courseId = 'all') {
+  return mobileApiRequest<{
+    success: boolean;
+    coursesScanned: number;
+    coursesCleaned: number;
+    totalRemoved: number;
+  }>(`/api/admin/courses/${encodeURIComponent(courseId)}/clean-unavailable`, {
+    method: 'POST',
+    token,
+  });
+}

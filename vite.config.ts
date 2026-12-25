@@ -176,6 +176,7 @@ export default defineConfig(({ mode }) => {
       },
     ],
     build: {
+      target: 'es2022',
       chunkSizeWarningLimit: 900,
       rolldownOptions: {
         output: {
@@ -185,6 +186,7 @@ export default defineConfig(({ mode }) => {
               { name: 'vendor-firebase', test: /node_modules[\\/](firebase|@firebase)[\\/]/ },
               { name: 'vendor-motion', test: /node_modules[\\/](motion|framer-motion)[\\/]/ },
               { name: 'vendor-icons', test: /node_modules[\\/]lucide-react[\\/]/ },
+              { name: 'vendor-pdf', test: /node_modules[\\/]jspdf[\\/]/ },
             ],
           },
         },

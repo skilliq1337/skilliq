@@ -28,7 +28,6 @@ import {
   Minimize2,
   Minus,
   PlayCircle,
-  PlaySquare,
   Search,
   ShieldAlert,
   Square,
@@ -75,7 +74,6 @@ import { CertificateTemplateMockup } from '../student/CertificateTemplateMockup.
 import type {
   AppRoute,
   Certificate,
-  YouTubePublicStatsResponse,
 } from '../../shared/types.ts';
 
 const NETWORK_COMMUNITIES: Array<{ name: string; url: string; logoUrl: string }> = [

@@ -508,6 +508,9 @@ export interface AppNotification {
   body: string;
   read: boolean;
   createdAt: string;
+  kind?: 'info' | 'update' | 'announcement' | 'course';
+  targetPlatform?: 'all' | 'web' | 'desktop' | 'android';
+  sentByAdmin?: boolean;
 }
 
 export interface PlatformSettings {
@@ -526,9 +529,18 @@ export interface PlatformSettings {
   strictSequentialUnlock?: boolean;
   maxPlaybackSpeed?: number;
   minAppVersionDesktop?: string;
+  minAppVersionAndroid?: string;
   featuredAnnouncement?: string;
   updatedAt: string;
   updatedBy?: string;
+}
+
+export type PlatformKey = 'web' | 'desktop' | 'android';
+
+export interface PlatformUsageSnapshot {
+  version: string;
+  lastSeenAt: string;
+  os?: ClientOs;
 }
 
 export interface UserTelemetryRouteEntry {
@@ -552,6 +564,7 @@ export interface UserTelemetry {
   clientType: ClientType;
   appVersion: string;
   platformRaw: string;
+  platformVersions?: Partial<Record<PlatformKey, PlatformUsageSnapshot>>;
   currentRoute: AppRoute;
   activeCourseId?: string;
   activeCourseTitle?: string;

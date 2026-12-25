@@ -32,6 +32,7 @@ import {
   subscribeUserChatRooms,
   subscribeUserSupportTickets,
   subscribeUserUnlocks,
+  subscribeUserNotifications,
   syncPublicLearnerProfileDoc,
   toggleBookmarkDoc,
   updateEnrollmentAccess,
@@ -55,7 +56,12 @@ import {
 import { computeRecentCourseSummaries, computeSmartStudentMetrics } from '../shared/studyMetrics.ts';
 import { buildSanitizedPublicProfile } from '../shared/publicProfile.ts';
 import { computeUserUnlockStatus, type UserUnlockStatus } from '../shared/unlocks.ts';
-import { detectClientEnvironment, resolveEffectiveSaveStatus } from '../shared/telemetry.ts';
+import {
+  detectClientEnvironment,
+  encodePlatformMetadata,
+  mergeUserPlatformSnapshot,
+  resolveEffectiveSaveStatus,
+} from '../shared/telemetry.ts';
 import { APP_VERSION, getDesktopInfo, sendDesktopNotification } from '../lib/desktopBridge.ts';
 import { apiRequestJson } from '../lib/apiClient.ts';
 import { readRuntimeOfflineProgressQueue } from '../lib/offlineProgressQueue.ts';
@@ -853,12 +859,22 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
 
       const now = new Date().toISOString();
       const current = telemetryRef.current;
+      const platformKey = env.clientType === 'desktop' ? 'desktop' : 'web';
+      const baseExisting = existing || current || undefined;
+      const nextPlatformVersions = mergeUserPlatformSnapshot(
+        baseExisting,
+        platformKey,
+        env.appVersion,
+        now,
+        env.os
+      );
       const merged: UserTelemetry = {
         uid: firebaseUser.uid,
         os: env.os,
         clientType: env.clientType,
         appVersion: env.appVersion,
-        platformRaw: env.platformRaw,
+        platformRaw: encodePlatformMetadata(env.platformRaw, nextPlatformVersions),
+        platformVersions: nextPlatformVersions,
         currentRoute: current?.currentRoute || existing?.currentRoute || 'dashboard',
         ...(current?.activeCourseId || existing?.activeCourseId
           ? { activeCourseId: current?.activeCourseId || existing?.activeCourseId }
@@ -891,8 +907,30 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
       void upsertUserTelemetryDoc(merged);
     })();
 
+    const seenNotifIds = new Set<string>();
+    let initialNotifSnap = true;
+    const unsubNotifs = subscribeUserNotifications(firebaseUser.uid, (items) => {
+      if (!cancelled) {
+        setNotifications(items);
+      }
+      if (initialNotifSnap) {
+        for (const item of items) seenNotifIds.add(item.id);
+        initialNotifSnap = false;
+        return;
+      }
+      for (const item of items) {
+        if (!seenNotifIds.has(item.id)) {
+          seenNotifIds.add(item.id);
+          if (!item.read && item.sentByAdmin) {
+            void sendDesktopNotification(item.title, item.body);
+          }
+        }
+      }
+    });
+
     return () => {
       cancelled = true;
+      unsubNotifs();
     };
   }, [firebaseUser]);
 
@@ -1224,7 +1262,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
         const mergedCompleted = Array.from(
           new Set([...completedIds, ...(cp?.completedLessonIds || [])])
         );
-        if (!cp?.completed && mergedCompleted.length < Math.max(1, course.lessonCount)) {
+        if (!cp?.completed && mergedCompleted.length === 0) {
           continue;
         }
         const lessons = await ensureCourseLessons(course.id);
@@ -1423,9 +1461,6 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
         .filter((lp) => lp.courseId === course.id && lp.completed)
         .map((lp) => lp.lessonId);
 
-      const suppressProjectCert =
-        isProjectCourse(course) && platformSettings.enableProjectsCertificates === false;
-
       const data = await apiRequestJson<{
         error?: string;
         verified?: boolean;
@@ -1439,7 +1474,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
         method: 'POST',
         token,
         body: {
-          itemType: suppressProjectCert ? 'masterclass' : 'course',
+          itemType: 'course',
           certificateType: course.courseType === 'project' || course.id.startsWith('proj_') ? 'project' : 'course',
           courseId: course.id,
           courseTitle: course.title,

@@ -15,6 +15,7 @@ import {
   Maximize2,
   MessageSquare,
   Minimize2,
+  MonitorSmartphone,
   Play,
   PlayCircle,
   RotateCcw,
@@ -27,6 +28,7 @@ import { useAuth } from '../../contexts/AuthContext.tsx';
 import { usePlatform } from '../../contexts/PlatformContext.tsx';
 import {
   computeLessonStates,
+  filterPlayableLessons,
   isProjectCourse,
   matchesContentLanguages,
 } from '../../shared/learning.ts';
@@ -102,6 +104,7 @@ export function CourseDetailsView({
     enrollments,
     lessonProgress,
     bookmarks,
+    platformSettings,
     ensureCourseLessons,
     enrollInCourse,
     toggleBookmark,
@@ -170,7 +173,7 @@ export function CourseDetailsView({
   }, [courseId, lessonProgress]);
 
   const lessonStates = useMemo(
-    () => computeLessonStates(lessons, progressMap),
+    () => computeLessonStates(filterPlayableLessons(lessons), progressMap),
     [lessons, progressMap]
   );
 
@@ -207,6 +210,7 @@ export function CourseDetailsView({
   };
 
   const isProject = isProjectCourse(course);
+  const certificatesEnabled = !isProject || platformSettings?.enableProjectsCertificates !== false;
 
   return (
     <div className="space-y-8">
@@ -322,40 +326,73 @@ export function CourseDetailsView({
               </p>
             </div>
             <div className="divide-y divide-slate-100 dark:divide-slate-800">
-              {lessonStates.map(({ lesson, state }, idx) => (
-                <div
-                  key={lesson.id}
-                  className="px-3.5 sm:px-5 py-3.5 flex items-center justify-between gap-3 sm:gap-4 hover:bg-slate-50 dark:hover:bg-slate-800/40"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <span className="font-mono tabular-nums text-xs text-slate-400 w-6 shrink-0">
-                      {String(idx + 1).padStart(2, '0')}
+              {lessonStates.map(({ lesson, state }, idx) => {
+                const isLastLesson = certificatesEnabled && idx === lessonStates.length - 1;
+                return (
+                  <div
+                    key={lesson.id}
+                    className={`px-3.5 sm:px-5 py-3.5 flex items-center justify-between gap-3 sm:gap-4 transition-colors ${
+                      isLastLesson
+                        ? state === 'completed'
+                          ? 'bg-emerald-50/50 dark:bg-emerald-950/20 hover:bg-emerald-50/80 dark:hover:bg-emerald-950/30'
+                          : 'bg-amber-50/40 dark:bg-amber-950/15 hover:bg-amber-50/70 dark:hover:bg-amber-950/25'
+                        : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                    }`}
+                  >
+                    <div className="flex items-start gap-3 min-w-0 flex-1">
+                      <span className="font-mono tabular-nums text-xs text-slate-400 w-6 pt-0.5 shrink-0">
+                        {String(idx + 1).padStart(2, '0')}
+                      </span>
+                      <span className="pt-0.5 shrink-0">
+                        {!firebaseUser ? (
+                          <Lock className="w-4 h-4 text-slate-400" />
+                        ) : state === 'completed' ? (
+                          <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                        ) : state === 'unlocked' ? (
+                          <PlayCircle className="w-4 h-4 text-blue-600" />
+                        ) : state === 'unavailable' ? (
+                          <AlertCircle className="w-4 h-4 text-amber-500" />
+                        ) : (
+                          <Lock className="w-4 h-4 text-slate-400" />
+                        )}
+                      </span>
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={!firebaseUser || state === 'locked' || state === 'unavailable'}
+                            onClick={() => onStartLearning(course.id, lesson.id)}
+                            className="text-sm font-medium text-start truncate max-w-full disabled:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400"
+                          >
+                            {lesson.title}
+                          </button>
+                          {isLastLesson && (
+                            <span
+                              title={t.learning.finalLessonCertHint}
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border shrink-0 ${
+                                state === 'completed'
+                                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
+                                  : 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30'
+                              }`}
+                            >
+                              <Award className="w-3 h-3 shrink-0" />
+                              <span>{t.learning.certificateBadge}</span>
+                            </span>
+                          )}
+                        </div>
+                        {isLastLesson && (
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+                            {t.learning.finalLessonCertHint}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                    <span className="font-mono tabular-nums text-xs text-slate-500 shrink-0">
+                      {formatDuration(lesson.durationSeconds)}
                     </span>
-                    {!firebaseUser ? (
-                      <Lock className="w-4 h-4 text-slate-400 shrink-0" />
-                    ) : state === 'completed' ? (
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                    ) : state === 'unlocked' ? (
-                      <PlayCircle className="w-4 h-4 text-blue-600 shrink-0" />
-                    ) : state === 'unavailable' ? (
-                      <AlertCircle className="w-4 h-4 text-amber-500 shrink-0" />
-                    ) : (
-                      <Lock className="w-4 h-4 text-slate-400 shrink-0" />
-                    )}
-                    <button
-                      type="button"
-                      disabled={!firebaseUser || state === 'locked' || state === 'unavailable'}
-                      onClick={() => onStartLearning(course.id, lesson.id)}
-                      className="text-sm font-medium text-start truncate disabled:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400"
-                    >
-                      {lesson.title}
-                    </button>
                   </div>
-                  <span className="font-mono tabular-nums text-xs text-slate-500 shrink-0">
-                    {formatDuration(lesson.durationSeconds)}
-                  </span>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         </div>
@@ -399,6 +436,24 @@ export function CourseDetailsView({
             >
               {t.common.viewProfile}
             </button>
+          </div>
+
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3">
+            <h3 className="font-display font-bold text-sm text-slate-900 dark:text-slate-100">
+              {isProject ? t.learning.projectIncludesTitle : t.learning.courseIncludesTitle}
+            </h3>
+            <ul className="space-y-2.5 text-xs text-slate-600 dark:text-slate-300">
+              <li className="flex items-center gap-2.5">
+                <MonitorSmartphone className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                <span>{t.learning.includesCrossPlatform}</span>
+              </li>
+              {certificatesEnabled && (
+                <li className="flex items-center gap-2.5">
+                  <Award className="w-4 h-4 text-amber-500 dark:text-amber-400 shrink-0" />
+                  <span>{t.learning.includesCertificate}</span>
+                </li>
+              )}
+            </ul>
           </div>
         </aside>
       </div>
@@ -580,7 +635,7 @@ export function LearningPlayerView({
   const lessonStates = useMemo(
     () =>
       computeLessonStates(
-        lessons,
+        filterPlayableLessons(lessons),
         progressMap,
         platformSettings.strictSequentialUnlock !== false
       ),
@@ -711,6 +766,7 @@ export function LearningPlayerView({
   };
 
   const isProject = isProjectCourse(course);
+  const certificatesEnabled = !isProject || platformSettings?.enableProjectsCertificates !== false;
 
   return (
     <div
@@ -870,6 +926,38 @@ export function LearningPlayerView({
               isFocusMode={focusMode}
               onToggleFocusMode={toggleCourseFocusMode}
               onReportIssue={() => setReportOpen(true)}
+              onVideoUnplayable={(code) => {
+                const deadLessonId = activeEntry.lesson.id;
+                const deadVideoId = activeEntry.lesson.videoId;
+                const fallbackNext = nextEntry?.lesson.id || prevEntry?.lesson.id || '';
+                void (async () => {
+                  try {
+                    const token = await firebaseUser?.getIdToken().catch(() => null);
+                    if (!token) return;
+                    const res = await apiRequestJson<{ removed?: boolean }>(
+                      '/api/learning/report-unavailable-video',
+                      {
+                        method: 'POST',
+                        token,
+                        body: {
+                          courseId: course.id,
+                          lessonId: deadLessonId,
+                          videoId: deadVideoId,
+                          errorCode: code,
+                        },
+                      }
+                    );
+                    if (res?.removed) {
+                      setLessons((prev) => prev.filter((l) => l.id !== deadLessonId));
+                      if (fallbackNext) {
+                        setSelectedLessonId(fallbackNext);
+                      }
+                    }
+                  } catch {
+                    // Non-blocking fallback: player shows Report Issue button
+                  }
+                })();
+              }}
               onTimeUpdate={(sec) => setCurrentVideoTime(sec)}
               onProgressTick={(pos, sec, pct) => {
                 void recordPlaybackPosition(course.id, activeEntry.lesson.id, pos, sec, pct);
@@ -880,6 +968,11 @@ export function LearningPlayerView({
                   awardedXp: res.awardedXp,
                   courseCompleted: res.courseCompleted,
                 });
+                if (!res.courseCompleted && nextEntry?.lesson.id) {
+                  window.setTimeout(() => {
+                    setSelectedLessonId(nextEntry.lesson.id);
+                  }, 850);
+                }
               }}
             />
           )}
@@ -993,6 +1086,25 @@ export function LearningPlayerView({
                       <YouTubePlayIcon className="w-4 h-4 shrink-0" />
                       <span>{t.learning.subscribeOnYouTube}</span>
                     </button>
+                  </div>
+                </div>
+
+                {/* This Course / Project Includes */}
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+                  <span className="font-display font-bold text-xs text-slate-900 dark:text-slate-100">
+                    {isProject ? t.learning.projectIncludesTitle : t.learning.courseIncludesTitle}
+                  </span>
+                  <div className="flex flex-wrap items-center gap-4 text-xs text-slate-600 dark:text-slate-300">
+                    <span className="inline-flex items-center gap-2">
+                      <MonitorSmartphone className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                      <span>{t.learning.includesCrossPlatform}</span>
+                    </span>
+                    {certificatesEnabled && (
+                      <span className="inline-flex items-center gap-2">
+                        <Award className="w-4 h-4 text-amber-500 dark:text-amber-400 shrink-0" />
+                        <span>{t.learning.includesCertificate}</span>
+                      </span>
+                    )}
                   </div>
                 </div>
 
@@ -1210,15 +1322,21 @@ export function LearningPlayerView({
               <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-[620px] overflow-y-auto">
                 {lessonStates.map(({ lesson, state }, idx) => {
                   const isSelected = lesson.id === activeEntry.lesson.id;
+                  const isLastLesson = certificatesEnabled && idx === lessonStates.length - 1;
                   return (
                     <button
                       key={lesson.id}
                       type="button"
                       disabled={state === 'locked'}
+                      title={isLastLesson ? t.learning.finalLessonCertHint : undefined}
                       onClick={() => setSelectedLessonId(lesson.id)}
                       className={`w-full px-4 py-3 text-start flex items-start gap-3 transition-colors ${
                         isSelected
                           ? 'bg-blue-50 dark:bg-blue-950/50'
+                          : isLastLesson
+                          ? state === 'completed'
+                            ? 'bg-emerald-50/45 dark:bg-emerald-950/20 hover:bg-emerald-50/75 dark:hover:bg-emerald-950/30'
+                            : 'bg-amber-50/40 dark:bg-amber-950/15 hover:bg-amber-50/70 dark:hover:bg-amber-950/25'
                           : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
                       } disabled:opacity-50 disabled:cursor-not-allowed`}
                     >
@@ -1229,7 +1347,7 @@ export function LearningPlayerView({
                         <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 line-clamp-2">
                           {lesson.title}
                         </p>
-                        <div className="flex items-center gap-2 text-[11px] text-slate-500 font-mono tabular-nums">
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500 font-mono tabular-nums">
                           <span>{formatDuration(lesson.durationSeconds)}</span>
                           <span aria-hidden="true">·</span>
                           <span>
@@ -1241,7 +1359,24 @@ export function LearningPlayerView({
                               ? t.learning.unavailableLesson
                               : t.learning.unlockedLesson}
                           </span>
+                          {isLastLesson && (
+                            <span
+                              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-sans font-semibold border shrink-0 ${
+                                state === 'completed'
+                                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
+                                  : 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30'
+                              }`}
+                            >
+                              <Award className="w-2.5 h-2.5 shrink-0" />
+                              <span>{t.learning.certificateBadge}</span>
+                            </span>
+                          )}
                         </div>
+                        {isLastLesson && (
+                          <p className="text-[11px] font-sans text-slate-500 dark:text-slate-400 leading-snug">
+                            {t.learning.finalLessonCertHint}
+                          </p>
+                        )}
                       </div>
                       <span className="pt-0.5 shrink-0">
                         {state === 'completed' ? (

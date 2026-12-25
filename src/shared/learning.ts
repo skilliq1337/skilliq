@@ -90,15 +90,70 @@ export interface ComputedLessonState {
   progress: LessonProgress | null;
 }
 
+const UNAVAILABLE_LESSON_TITLES = new Set([
+  'private video',
+  'deleted video',
+  'unavailable video',
+  'removed video',
+  'video unavailable',
+]);
+
 /**
- * Merges overlapping watched intervals [start, end] so seeking forward cannot inflate watch percentage.
+ * Returns true only when a lesson is genuinely playable inside SKILLIQ.
+ * Excludes videos marked unavailable, private/deleted placeholders, or zero-duration entries.
  */
-export function calculateWatchedSeconds(intervals: WatchedInterval[], durationSeconds: number): number {
+export function isPlayableLesson(
+  lesson:
+    | Partial<Pick<VideoLesson, 'isAvailable' | 'title' | 'durationSeconds' | 'videoId'>>
+    | null
+    | undefined
+): boolean {
+  if (!lesson) return false;
+  if (lesson.isAvailable === false) return false;
+  if (
+    lesson.durationSeconds !== undefined &&
+    (typeof lesson.durationSeconds !== 'number' ||
+      !Number.isFinite(lesson.durationSeconds) ||
+      lesson.durationSeconds <= 0)
+  ) {
+    return false;
+  }
+  const normalizedTitle = typeof lesson.title === 'string' ? lesson.title.trim().toLowerCase() : '';
+  if (!normalizedTitle || UNAVAILABLE_LESSON_TITLES.has(normalizedTitle)) {
+    return false;
+  }
+  if (lesson.videoId !== undefined && (typeof lesson.videoId !== 'string' || !lesson.videoId.trim())) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Filters a lesson list down to sorted, genuinely playable lessons.
+ */
+export function filterPlayableLessons<
+  T extends Pick<VideoLesson, 'isAvailable' | 'title' | 'durationSeconds' | 'videoId' | 'orderIndex'>
+>(lessons: T[]): T[] {
+  return [...lessons]
+    .filter((lesson) => isPlayableLesson(lesson))
+    .sort((a, b) => Number(a.orderIndex || 0) - Number(b.orderIndex || 0));
+}
+
+/**
+ * Normalizes and merges overlapping watched intervals [start, end] so seeking forward
+ * cannot inflate watch percentage while brief buffering/throttle ticks (<= 2.5s) stay contiguous.
+ */
+export function mergeWatchedIntervals(
+  intervals: WatchedInterval[],
+  durationSeconds: number,
+  maxGapSeconds = 2.5
+): WatchedInterval[] {
   if (!Array.isArray(intervals) || intervals.length === 0 || durationSeconds <= 0) {
-    return 0;
+    return [];
   }
 
   const clamped = intervals
+    .filter((item) => item && Number.isFinite(item.start) && Number.isFinite(item.end))
     .map((item) => ({
       start: Math.max(0, Math.min(durationSeconds, item.start)),
       end: Math.max(0, Math.min(durationSeconds, item.end)),
@@ -106,31 +161,79 @@ export function calculateWatchedSeconds(intervals: WatchedInterval[], durationSe
     .filter((item) => item.end > item.start)
     .sort((a, b) => a.start - b.start);
 
-  if (clamped.length === 0) return 0;
+  if (clamped.length === 0) return [];
 
-  let mergedSeconds = 0;
+  const merged: WatchedInterval[] = [];
   let currentStart = clamped[0].start;
   let currentEnd = clamped[0].end;
 
   for (let i = 1; i < clamped.length; i++) {
     const next = clamped[i];
-    if (next.start <= currentEnd + 1) {
+    if (next.start <= currentEnd + maxGapSeconds) {
       currentEnd = Math.max(currentEnd, next.end);
     } else {
-      mergedSeconds += currentEnd - currentStart;
+      merged.push({ start: currentStart, end: currentEnd });
       currentStart = next.start;
       currentEnd = next.end;
     }
   }
-  mergedSeconds += currentEnd - currentStart;
+  merged.push({ start: currentStart, end: currentEnd });
 
-  return Math.min(durationSeconds, Math.round(mergedSeconds));
+  return merged;
+}
+
+/**
+ * Merges overlapping watched intervals [start, end] so seeking forward cannot inflate watch percentage.
+ */
+export function calculateWatchedSeconds(intervals: WatchedInterval[], durationSeconds: number): number {
+  const merged = mergeWatchedIntervals(intervals, durationSeconds);
+  if (merged.length === 0) return 0;
+  const total = merged.reduce((sum, item) => sum + (item.end - item.start), 0);
+  return Math.min(durationSeconds, Math.round(total));
 }
 
 export function calculateWatchedPercentage(intervals: WatchedInterval[], durationSeconds: number): number {
   if (durationSeconds <= 0) return 0;
   const watched = calculateWatchedSeconds(intervals, durationSeconds);
-  return Math.min(100, Math.round((watched / durationSeconds) * 100));
+  const rawPct = Math.min(100, Math.round((watched / durationSeconds) * 100));
+  // Smart end-of-video rounding tolerance: YouTube Data API vs IFrame player duration
+  // often differ by 1-3 seconds, so never strand a learner at 97-99% after finishing.
+  const remaining = durationSeconds - watched;
+  const toleranceSec = Math.min(4, Math.max(2, Math.round(durationSeconds * 0.03)));
+  if (rawPct >= 95 && remaining <= toleranceSec) {
+    return 100;
+  }
+  return rawPct;
+}
+
+/**
+ * Smart verification helper for lesson completion: combines merged watch intervals,
+ * optional previously persisted watched seconds, and trailing rounding tolerance.
+ */
+export function calculateSmartWatchedPercentage(
+  intervals: WatchedInterval[],
+  durationSeconds: number,
+  options?: { persistedWatchedSeconds?: number }
+): { watchedSeconds: number; watchedPercent: number; mergedIntervals: WatchedInterval[] } {
+  if (durationSeconds <= 0) {
+    return { watchedSeconds: 0, watchedPercent: 0, mergedIntervals: [] };
+  }
+  const combined: WatchedInterval[] = Array.isArray(intervals) ? [...intervals] : [];
+  const persisted = Math.max(0, Math.min(durationSeconds, Math.floor(options?.persistedWatchedSeconds || 0)));
+  if (persisted > 0) {
+    combined.push({ start: 0, end: persisted });
+  }
+  const mergedIntervals = mergeWatchedIntervals(combined, durationSeconds);
+  const total = mergedIntervals.reduce((sum, item) => sum + (item.end - item.start), 0);
+  let watchedSeconds = Math.min(durationSeconds, Math.round(total));
+  let watchedPercent = Math.min(100, Math.round((watchedSeconds / durationSeconds) * 100));
+  const remaining = durationSeconds - watchedSeconds;
+  const toleranceSec = Math.min(4, Math.max(2, Math.round(durationSeconds * 0.03)));
+  if (watchedPercent >= 95 && remaining <= toleranceSec) {
+    watchedSeconds = durationSeconds;
+    watchedPercent = 100;
+  }
+  return { watchedSeconds, watchedPercent, mergedIntervals };
 }
 
 /**
@@ -190,7 +293,7 @@ export function canCompleteLesson(watchedPercent: number, requiredWatchPercent: 
 
 /**
  * Masterclasses NEVER issue certificates.
- * Regular Courses issue certificates only when every available lesson is completed.
+ * Regular Courses and Practice Projects issue certificates only when every playable lesson is completed.
  */
 export function isEligibleForCourseCertificate(
   itemType: 'course' | 'masterclass',
@@ -201,7 +304,7 @@ export function isEligibleForCourseCertificate(
   if (itemType !== 'course' || !course || course.status !== 'published') {
     return false;
   }
-  const availableLessons = lessons.filter((l) => l.isAvailable);
+  const availableLessons = filterPlayableLessons(lessons);
   if (availableLessons.length === 0) {
     return false;
   }

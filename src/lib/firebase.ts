@@ -8,6 +8,7 @@ import {
   type Auth,
 } from 'firebase/auth';
 import {
+  enableNetwork,
   getFirestore,
   initializeFirestore,
   persistentLocalCache,
@@ -53,7 +54,10 @@ function createFirestoreInstance() {
     return initializeFirestore(
       app,
       {
-        experimentalForceLongPolling: true,
+        experimentalAutoDetectLongPolling: true,
+        experimentalLongPollingOptions: {
+          timeoutSeconds: 15,
+        },
         localCache: persistentLocalCache({
           tabManager: persistentMultipleTabManager(),
         }),
@@ -119,19 +123,58 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
+function isTransientOfflineError(error: unknown): boolean {
+  const code =
+    error && typeof error === 'object' && 'code' in error
+      ? String((error as { code?: unknown }).code || '').toLowerCase()
+      : '';
+  const message = (error instanceof Error ? error.message : String(error)).toLowerCase();
+  return (
+    code === 'unavailable' ||
+    message.includes('the client is offline') ||
+    message.includes('unavailable') ||
+    message.includes('network')
+  );
+}
+
+let connectionCheckInFlight: Promise<{ ok: boolean; error?: string }> | null = null;
+
 export async function testFirestoreConnection(): Promise<{ ok: boolean; error?: string }> {
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
     return { ok: false, error: 'offline' };
   }
-  try {
-    await getDocFromServer(doc(db, 'categories', '_healthcheck_'));
-    return { ok: true };
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (message.includes('the client is offline') || message.includes('unavailable')) {
-      console.warn('Firestore connection check deferred (offline or unavailable):', message);
-      return { ok: false, error: message };
-    }
-    return { ok: true };
+  if (connectionCheckInFlight) {
+    return connectionCheckInFlight;
   }
+
+  connectionCheckInFlight = (async () => {
+    const healthRef = doc(db, 'categories', '_healthcheck_');
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        await getDocFromServer(healthRef);
+        return { ok: true };
+      } catch (error) {
+        if (!isTransientOfflineError(error)) {
+          // A server-side response (e.g. not-found / permission-denied) confirms connectivity.
+          return { ok: true };
+        }
+        if (attempt === 0) {
+          if (typeof navigator !== 'undefined' && !navigator.onLine) {
+            return { ok: false, error: 'offline' };
+          }
+          await enableNetwork(db).catch(() => undefined);
+          await new Promise((resolve) => setTimeout(resolve, 2000));
+          continue;
+        }
+        const message = error instanceof Error ? error.message : String(error);
+        console.warn('Firestore connection check deferred (offline or unavailable):', message);
+        return { ok: false, error: message };
+      }
+    }
+    return { ok: false, error: 'offline' };
+  })().finally(() => {
+    connectionCheckInFlight = null;
+  });
+
+  return connectionCheckInFlight;
 }

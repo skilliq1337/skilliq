@@ -2,14 +2,17 @@ import { describe, expect, it } from 'vitest';
 import {
   buildCreatorDirectoryEntries,
   calculateLevelFromXp,
+  calculateSmartWatchedPercentage,
   calculateWatchedPercentage,
   canCompleteLesson,
   computeLessonStates,
   countPublishedActiveCreators,
+  filterPlayableLessons,
   findOrphanCreatorIds,
   generateCertificateId,
   getCourseTrackType,
   isEligibleForCourseCertificate,
+  isPlayableLesson,
   isProjectCourse,
   matchesContentLanguages,
   normalizeContentLanguages,
@@ -347,6 +350,78 @@ describe('Sequential Learning Engine & Gamification', () => {
     // Deleting a creator removes it cleanly
     const afterDelete = buildCreatorDirectoryEntries([creatorsList[1]], coursesList, masterclassesList);
     expect(afterDelete.map((e) => e.creator.channelId)).toEqual(['UC_ACTIVE']);
+  });
+
+  it('filters out private, deleted, unavailable, and zero-duration videos automatically', () => {
+    const mixed: VideoLesson[] = [
+      ...sampleLessons,
+      {
+        id: 'l_private',
+        courseId: 'c1',
+        playlistId: 'PL1234567890',
+        videoId: 'ddddddddddd',
+        orderIndex: 3,
+        title: 'Private video',
+        description: '',
+        thumbnailUrl: '',
+        durationSeconds: 120,
+        channelId: 'UC1',
+        channelName: 'Creator',
+        viewCount: null,
+        likeCount: null,
+        isAvailable: true,
+      },
+      {
+        id: 'l_zero',
+        courseId: 'c1',
+        playlistId: 'PL1234567890',
+        videoId: 'eeeeeeeeeee',
+        orderIndex: 4,
+        title: 'Deleted video',
+        description: '',
+        thumbnailUrl: '',
+        durationSeconds: 0,
+        channelId: 'UC1',
+        channelName: 'Creator',
+        viewCount: null,
+        likeCount: null,
+        isAvailable: true,
+      },
+    ];
+    expect(isPlayableLesson(mixed[3])).toBe(false);
+    expect(isPlayableLesson(mixed[4])).toBe(false);
+    expect(filterPlayableLessons(mixed).map((l) => l.id)).toEqual(['l1', 'l3']);
+    // Certificates still unlock once all playable lessons are done even if private/deleted placeholders exist
+    expect(
+      isEligibleForCourseCertificate('course', { status: 'published' }, mixed, ['l1', 'l3'])
+    ).toBe(true);
+  });
+
+  it('handles smart watch verification with buffering ticks, resumed progress, and trailing rounding', () => {
+    // 1) Small 2-second buffering gap inside continuous playback still counts cleanly
+    const withBufferGap = calculateSmartWatchedPercentage(
+      [
+        { start: 0, end: 40 },
+        { start: 42, end: 100 },
+      ],
+      100
+    );
+    expect(withBufferGap.watchedPercent).toBe(100);
+
+    // 2) Trailing rounding gap (60s watched of 61s duration) completes at 100%
+    const trailing = calculateSmartWatchedPercentage([{ start: 0, end: 60 }], 61);
+    expect(trailing.watchedPercent).toBe(100);
+
+    // 3) Combines previously persisted progress with current session intervals
+    const resumed = calculateSmartWatchedPercentage([{ start: 45, end: 100 }], 100, {
+      persistedWatchedSeconds: 48,
+    });
+    expect(resumed.watchedPercent).toBe(100);
+
+    // 4) Skipping ahead still cannot cheat verification
+    const skipped = calculateSmartWatchedPercentage([{ start: 90, end: 100 }], 100);
+    expect(skipped.watchedPercent).toBe(10);
+    expect(canCompleteLesson(skipped.watchedPercent, 100)).toBe(false);
   });
 });
 

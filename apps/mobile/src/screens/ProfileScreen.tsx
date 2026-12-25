@@ -404,6 +404,7 @@ export function ProfileScreen({
       <MobileHeader
         onOpenMyLearning={onOpenMyLearning}
         onOpenCommunity={onOpenCommunity}
+        onOpenPlayer={onOpenPlayer}
         onOpenAuth={onOpenAuth}
       />
       <ScrollView contentContainerStyle={styles.content}>

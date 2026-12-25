@@ -101,6 +101,7 @@ interface YouTubeLearningPlayerProps {
   isFocusMode?: boolean;
   onToggleFocusMode?: () => void;
   onReportIssue?: () => void;
+  onVideoUnplayable?: (errorCode: number) => void;
   onTimeUpdate?: (currentSeconds: number) => void;
   onProgressTick?: (position: number, watchedSeconds: number, watchedPercent: number) => void;
   onCompleteLesson?: (watchedIntervals: WatchedInterval[]) => Promise<void>;
@@ -207,6 +208,7 @@ export function YouTubeLearningPlayer({
   isFocusMode = false,
   onToggleFocusMode,
   onReportIssue,
+  onVideoUnplayable,
   onTimeUpdate,
   onProgressTick,
   onCompleteLesson,
@@ -287,6 +289,9 @@ export function YouTubeLearningPlayer({
   onProgressTickRef.current = onProgressTick;
   const onCompleteLessonRef = useRef(onCompleteLesson);
   onCompleteLessonRef.current = onCompleteLesson;
+  const onVideoUnplayableRef = useRef(onVideoUnplayable);
+  onVideoUnplayableRef.current = onVideoUnplayable;
+  const unplayableReportedRef = useRef<string | null>(null);
   const initialPosRef = useRef(initialPositionSeconds);
   initialPosRef.current = initialPositionSeconds;
   const initialWatchedRef = useRef(initialWatchedSeconds);
@@ -419,8 +424,8 @@ export function YouTubeLearningPlayer({
       ? 0
       : Math.max(0, Math.min(dur > 5 ? dur - 3 : 0, Math.floor(initialPosRef.current)));
     const resumedWatchedSec =
-      !isCompletedRef.current && startSec > 0 && initialWatchedRef.current > 0
-        ? Math.min(startSec, Math.floor(initialWatchedRef.current))
+      !isCompletedRef.current && initialWatchedRef.current > 0
+        ? Math.min(dur, Math.floor(initialWatchedRef.current))
         : 0;
 
     intervalsRef.current = isCompletedRef.current
@@ -626,7 +631,15 @@ export function YouTubeLearningPlayer({
           onError: (ev) => {
             if (!active) return;
             setIsPlaying(false);
-            setVideoErrorCode(ev.data || 100);
+            const code = ev.data || 100;
+            setVideoErrorCode(code);
+            if (
+              (code === 100 || code === 101 || code === 150 || code === 152 || code === 153) &&
+              unplayableReportedRef.current !== videoId
+            ) {
+              unplayableReportedRef.current = videoId;
+              onVideoUnplayableRef.current?.(code);
+            }
           },
         },
       });
@@ -667,7 +680,7 @@ export function YouTubeLearningPlayer({
           onTimeUpdateRef.current?.(current);
 
           const prev = lastSampleTimeRef.current;
-          if (prev !== null && current > prev && current - prev <= 2.5) {
+          if (prev !== null && current > prev && current - prev <= 4.5) {
             intervalsRef.current.push({ start: prev, end: current });
             const sec = calculateWatchedSeconds(intervalsRef.current, trackingDur);
             const pct = calculateWatchedPercentage(intervalsRef.current, trackingDur);
@@ -678,6 +691,16 @@ export function YouTubeLearningPlayer({
             if (nowMs - lastProgressSentAtRef.current >= 4000) {
               lastProgressSentAtRef.current = nowMs;
               onProgressTickRef.current?.(current, sec, pct);
+            }
+            if (
+              allowCompletionRef.current &&
+              !isCompletedRef.current &&
+              !autoCompleteAttemptedRef.current &&
+              pct >= 100 &&
+              current >= Math.max(0, trackingDur - 3)
+            ) {
+              autoCompleteAttemptedRef.current = true;
+              void submitLessonCompletion();
             }
           }
           lastSampleTimeRef.current = current;

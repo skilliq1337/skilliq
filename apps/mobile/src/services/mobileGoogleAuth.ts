@@ -117,6 +117,17 @@ export async function startMobileGoogleSignIn(): Promise<void> {
   const payload: StoredOAuthState = { state, createdAt: Date.now() };
   await SecureStore.setItemAsync(OAUTH_STATE_STORE_KEY, JSON.stringify(payload));
   const authUrl = buildMobileGoogleAuthUrl(state);
+  const parsedAuth = new URL(authUrl);
+  if (
+    parsedAuth.protocol !== 'https:' ||
+    (parsedAuth.hostname !== 'accounts.google.com' &&
+      !parsedAuth.hostname.endsWith('.skilliq1337.online') &&
+      parsedAuth.hostname !== 'skilliq1337.online' &&
+      parsedAuth.hostname !== 'skilliq-1337.vercel.app')
+  ) {
+    await SecureStore.deleteItemAsync(OAUTH_STATE_STORE_KEY).catch(() => {});
+    throw new Error('Blocked unexpected sign-in redirect URL.');
+  }
   try {
     await Linking.openURL(authUrl);
   } catch {

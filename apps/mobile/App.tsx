@@ -7,12 +7,18 @@ import {
   NavigationContainer,
 } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import Constants from 'expo-constants';
 import { StatusBar } from 'expo-status-bar';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import React from 'react';
 import { ActivityIndicator, View } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { fetchMobileCourseLessons } from './src/services/mobileFirestore.ts';
+import {
+  fetchMobileCourseLessons,
+  markMobileNotificationRead,
+  subscribeMobileNotifications,
+  upsertMobileTelemetry,
+} from './src/services/mobileFirestore.ts';
 import { MobileNotificationHost, useMobileNotify } from './src/components/MobileNotificationHost.tsx';
 import { StartupErrorBoundary } from './src/components/StartupErrorBoundary.tsx';
 import { MobileAppProvider, useMobileApp } from './src/context/MobileAppContext.tsx';
@@ -144,6 +150,7 @@ function MainTabs({
             onOpenProfile={() => navigation.navigate('Profile')}
             onOpenMyLearning={onOpenMyLearning}
             onOpenCommunity={onOpenCommunity}
+            onOpenPlayer={onOpenPlayer}
           />
         )}
       </Tab.Screen>
@@ -413,6 +420,65 @@ function DailyStudyReminderCheck() {
   return null;
 }
 
+function MobileTelemetryAndPushBridge() {
+  const { user, isOnline } = useMobileApp();
+  const { showToast } = useMobileNotify();
+  const seenIdsRef = React.useRef<Set<string>>(new Set());
+  const telemetrySentUidRef = React.useRef<string | null>(null);
+
+  React.useEffect(() => {
+    if (!user || !isOnline) return;
+    if (telemetrySentUidRef.current === user.uid) return;
+    telemetrySentUidRef.current = user.uid;
+    const version = Constants.expoConfig?.version || '1.0.4';
+    void upsertMobileTelemetry(user.uid, version);
+  }, [user, isOnline]);
+
+  React.useEffect(() => {
+    if (!user) {
+      seenIdsRef.current.clear();
+      telemetrySentUidRef.current = null;
+      return;
+    }
+    let initialLoad = true;
+    const unsub = subscribeMobileNotifications(user.uid, (items) => {
+      if (initialLoad) {
+        const unreadAdmin = items.filter((n) => !n.read && n.sentByAdmin);
+        for (const n of items) seenIdsRef.current.add(n.id);
+        initialLoad = false;
+        if (unreadAdmin.length > 0) {
+          const latest = unreadAdmin[0];
+          showToast({
+            tone: latest.kind === 'update' ? 'warning' : 'info',
+            title: latest.title,
+            message: latest.body,
+            durationMs: 7000,
+          });
+          void markMobileNotificationRead(latest.id);
+        }
+        return;
+      }
+      for (const n of items) {
+        if (!seenIdsRef.current.has(n.id)) {
+          seenIdsRef.current.add(n.id);
+          if (!n.read) {
+            showToast({
+              tone: n.kind === 'update' ? 'warning' : 'info',
+              title: n.title,
+              message: n.body,
+              durationMs: 7000,
+            });
+            void markMobileNotificationRead(n.id);
+          }
+        }
+      }
+    });
+    return () => unsub();
+  }, [user, showToast]);
+
+  return null;
+}
+
 function ReadyMarker({ children }: { children: React.ReactNode }) {
   React.useEffect(() => {
     setStartupPhase('ready');
@@ -428,6 +494,7 @@ export default function App() {
         <MobileAppProvider>
           <MobileNotificationHost>
             <DailyStudyReminderCheck />
+            <MobileTelemetryAndPushBridge />
             <ReadyMarker>
               <MobileNavigator />
             </ReadyMarker>

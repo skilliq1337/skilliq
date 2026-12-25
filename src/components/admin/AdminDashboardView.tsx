@@ -26,6 +26,7 @@ import { triggerDesktopWelcomePreview } from '../desktop/DesktopWelcomeOnboardin
 import { AdminAnalyticsOverview } from './AdminAnalyticsOverview.tsx';
 import { AdminAuditLogPanel } from './AdminAuditLogPanel.tsx';
 import { AdminCategoriesPanel } from './AdminCategoriesPanel.tsx';
+import { AdminCertificateHealthPanel } from './AdminCertificateHealthPanel.tsx';
 import { AdminContactMessagesPanel } from './AdminContactMessagesPanel.tsx';
 import { AdminContentTab } from './AdminContentTab.tsx';
 import { AdminCreatorsPanel } from './AdminCreatorsPanel.tsx';
@@ -65,6 +66,7 @@ type AdminTab =
   | 'tickets'
   | 'messages'
   | 'students'
+  | 'certificates'
   | 'settings'
   | 'audit';
 
@@ -400,6 +402,7 @@ export function AdminDashboardView() {
         { id: 'tickets', label: t.admin.tabTickets, count: openTicketsCount },
         { id: 'messages', label: t.admin.tabContactMessages, count: newContactMessagesCount },
         { id: 'students', label: t.admin.tabStudentsRoles },
+        { id: 'certificates', label: 'Certificates' },
         { id: 'settings', label: t.admin.tabSettings },
         { id: 'audit', label: t.admin.tabAudit },
       ]
@@ -426,10 +429,6 @@ export function AdminDashboardView() {
               </span>
             )}
           </div>
-          <p className="text-xs font-mono text-slate-500">
-            {isAdmin ? t.admin.roleAdmin : t.admin.rolePartner}: {firebaseUser?.email} · YouTube API:{' '}
-            {youtubeConfigured ? 'Configured' : 'Not Configured'}
-          </p>
         </div>
 
         {isAdmin && isGoogleAiStudioEnvironment() && (
@@ -500,11 +499,14 @@ export function AdminDashboardView() {
           categories={categories}
           creators={creators}
           students={adminData.students}
+          profiles={adminData.profiles}
           certificates={adminData.certificates}
+          enrollments={adminData.enrollments}
           telemetries={adminData.telemetries}
           reports={adminData.reports}
           tickets={tickets}
           contactMessages={contactMessages}
+          platformSettings={platformSettings}
           busy={busy}
           onNavigateTab={(next) => setTab(next)}
           onLoadFixtures={async () => {
@@ -690,6 +692,11 @@ export function AdminDashboardView() {
           onUpdateUserUnlocks={handleUpdateUserUnlocks}
           onRefreshRecords={loadAdminRecords}
         />
+      )}
+
+      {/* TAB: CERTIFICATES HEALTH & SELF-TEST */}
+      {isAdmin && tab === 'certificates' && (
+        <AdminCertificateHealthPanel onCleanedVideos={loadAdminRecords} />
       )}
 
       {/* TAB: PLATFORM SETTINGS */}

@@ -905,7 +905,11 @@ describe('Android Mobile App Readiness & Release Isolation', () => {
     expect(playerSource).not.toContain('ms.player.forward10');
     expect(playerSource).toContain('handleToggleMute');
     expect(playerSource).not.toContain('name="logo-youtube"');
-    expect(playerSource).toContain('SPEED_OPTIONS');
+    expect(playerSource).not.toContain('SPEED_OPTIONS');
+    expect(playerSource).not.toContain('showSpeedMenu');
+    expect(playerSource).toContain("sendPlayerCommand('setPlaybackRate', [1])");
+    expect(playerSource).toContain('intervalsRef');
+    expect(playerSource).toContain('autoAdvanceTimerRef');
     expect(playerSource).toContain('QUALITY_IDS');
     expect(playerSource).toContain('setPlaybackQuality');
     expect(playerSource).toContain('setPlaybackQualityRange');
@@ -919,6 +923,14 @@ describe('Android Mobile App Readiness & Release Isolation', () => {
     expect(playerSource).toContain("name={saved ? 'heart' : 'heart-outline'}");
     expect(playerSource).toContain('res.certificate?.certificateId');
     expect(playerSource).toContain('ms.player.verifyComplete');
+
+    const headerSource = fs.readFileSync(
+      path.join(process.cwd(), 'apps/mobile/src/components/MobileHeader.tsx'),
+      'utf8'
+    );
+    expect(headerSource).toContain('favBadge');
+    expect(headerSource).toContain('favoritesOpen');
+    expect(headerSource).toContain('onOpenPlayer');
 
     const celebrationSource = fs.readFileSync(
       path.join(process.cwd(), 'apps/mobile/src/components/CourseCelebrationModal.tsx'),

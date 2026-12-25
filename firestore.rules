@@ -416,7 +416,7 @@ service cloud.firestore {
     function isValidUserTelemetry(data) {
       return data.keys().hasAll(['uid', 'os', 'clientType', 'appVersion', 'currentRoute', 'lastSeenAt', 'updatedAt']) &&
         data.keys().hasOnly([
-          'uid', 'os', 'clientType', 'appVersion', 'platformRaw',
+          'uid', 'os', 'clientType', 'appVersion', 'platformRaw', 'platformVersions',
           'currentRoute', 'activeCourseId', 'activeCourseTitle',
           'activeProjectId', 'activeProjectTitle',
           'recentRoutes', 'totalStudySeconds', 'projectStudySeconds',
@@ -426,6 +426,7 @@ service cloud.firestore {
         data.os in ['windows', 'linux', 'macos', 'android', 'ios', 'other'] &&
         data.clientType in ['desktop', 'web'] &&
         data.appVersion is string && data.appVersion.size() >= 1 && data.appVersion.size() <= 32 &&
+        (!('platformVersions' in data) || data.platformVersions is map) &&
         data.currentRoute is string && data.currentRoute.size() >= 1 && data.currentRoute.size() <= 64 &&
         (!('recentRoutes' in data) || (data.recentRoutes is list && data.recentRoutes.size() <= 20)) &&
         (!('totalStudySeconds' in data) || (data.totalStudySeconds is number && data.totalStudySeconds >= 0)) &&

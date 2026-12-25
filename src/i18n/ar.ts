@@ -220,6 +220,12 @@ export const ar: TranslationDictionary = {
     offlineVideoHint: 'تتطلب دروس فيديو يوتيوب اتصالاً نشطاً بالإنترنت. يظل تقدمك المحفوظ وملاحظاتك الذكية وفهرس الدورات متاحاً.',
     retryConnection: 'إعادة المحاولة',
     offlineCourseUnavailable: 'لم يتم تخزين منهج هذه الدورة محلياً بعد. اتصل بالإنترنت مرة واحدة لمزامنتها على جهازك.',
+    certificateBadge: 'شهادة',
+    finalLessonCertHint: 'أكمل جميع الدروس وهذا الدرس الأخير للحصول تلقائياً على شهادتك في ملفك الشخصي.',
+    courseIncludesTitle: 'تشمل هذه الدورة:',
+    projectIncludesTitle: 'يشمل هذا المشروع:',
+    includesCrossPlatform: 'إمكانية الوصول عبر الهاتف والويب وسطح المكتب',
+    includesCertificate: 'شهادة إتمام',
   },
   projects: {
     title: 'المشاريع التطبيقية',
