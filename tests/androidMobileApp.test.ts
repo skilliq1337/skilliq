@@ -13,13 +13,16 @@ import {
   computeCrc32,
   computeExpectedVersionCode,
   evaluateVersionReleaseUpdate,
+  getUnpinnedWorkflowActions,
   hasInterpolatedGitRefInRunBlocks,
+  hasWorkflowJobEnvironment,
   parseAndroidTag,
   planAliasPromotion,
   runGenerateAndroidManifest,
   runVerifyAndroidArtifacts,
   runVerifyAndroidVersion,
   runVerifyAndroidWorkflow,
+  validateExpectedSignerSha256,
   validatePublishRef,
   verifyAndroidBundleFirebaseConfig,
   verifyProductionSigningIdentity,
@@ -482,14 +485,25 @@ describe('Android Mobile App Readiness & Release Isolation', () => {
       }).refType
     ).toBe('main');
 
-    expect(
+    const pushValidation = validatePublishRef({
+      eventName: 'push',
+      ref: 'refs/tags/android-v1.0.4',
+      refName: 'android-v1.0.4',
+      expectedTag: 'android-v1.0.4',
+    });
+    expect(pushValidation.refType).toBe('tag');
+    expect(pushValidation.isPublishing).toBe(false);
+
+    // Tag pushes must reject automatic publish flags
+    expect(() =>
       validatePublishRef({
         eventName: 'push',
         ref: 'refs/tags/android-v1.0.4',
         refName: 'android-v1.0.4',
         expectedTag: 'android-v1.0.4',
-      }).refType
-    ).toBe('tag');
+        publishRelease: true,
+      })
+    ).toThrow(/Tag pushes cannot publish releases automatically/i);
 
     // Reject feature branches
     expect(() =>
@@ -1092,5 +1106,177 @@ describe('Android Mobile App Readiness & Release Isolation', () => {
       'skilliq://oauth/callback#state=abcdefghijklmnop1234567890abcdef&error=access_denied'
     );
     expect(bad && !bad.ok && bad.cancelled).toBe(true);
+  });
+
+  it('enforces protected android-production environment on signing job, explicit opt-in publish/alias gates, and full-SHA action pinning', () => {
+    const workflowPath = path.join(process.cwd(), '.github/workflows/android-release.yml');
+    const raw = fs.readFileSync(workflowPath, 'utf8');
+
+    // Both the signing job (build-android) and publish job must declare environment: android-production
+    expect(hasWorkflowJobEnvironment(raw, 'build-android', 'android-production')).toBe(true);
+    expect(hasWorkflowJobEnvironment(raw, 'publish-android-release', 'android-production')).toBe(
+      true
+    );
+    expect(hasWorkflowJobEnvironment(raw, 'verify', 'android-production')).toBe(false);
+
+    // Removing environment from build-android while leaving it on publish job MUST fail verification
+    const withoutSigningEnv = raw.replace(
+      /(\n  build-android:[\s\S]*?runs-on: ubuntu-latest\n)    environment:\n      name: android-production\n/,
+      '$1'
+    );
+    expect(withoutSigningEnv).not.toBe(raw);
+    expect(hasWorkflowJobEnvironment(withoutSigningEnv, 'build-android', 'android-production')).toBe(
+      false
+    );
+    expect(() => runVerifyAndroidWorkflow({ workflowContent: withoutSigningEnv })).toThrow(
+      /build-android.*android-production/i
+    );
+
+    // Re-introducing automatic tag-push publish MUST fail verification
+    const withAutoPushPublish = raw.replace(
+      "if: github.event_name == 'workflow_dispatch' && inputs.publish_release == true",
+      "if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)"
+    );
+    expect(withAutoPushPublish).not.toBe(raw);
+    expect(() => runVerifyAndroidWorkflow({ workflowContent: withAutoPushPublish })).toThrow(
+      /publish-android-release.*workflow_dispatch/i
+    );
+
+    // Defaulting update_alias to true MUST fail verification
+    const withAliasDefaultTrue = raw.replace(
+      /(update_alias:\s*\n(?:\s+[^\n]+\n){0,5}\s+default:\s*)false/,
+      '$1true'
+    );
+    expect(withAliasDefaultTrue).not.toBe(raw);
+    expect(() => runVerifyAndroidWorkflow({ workflowContent: withAliasDefaultTrue })).toThrow(
+      /update_alias input must default to false/i
+    );
+
+    // Using != false for alias promotion MUST fail verification
+    const withWeakAliasCondition = raw.replace(
+      "if: github.event_name == 'workflow_dispatch' && inputs.publish_release == true && inputs.update_alias == true",
+      "if: github.event_name == 'push' || inputs.update_alias != false"
+    );
+    expect(withWeakAliasCondition).not.toBe(raw);
+    expect(() => runVerifyAndroidWorkflow({ workflowContent: withWeakAliasCondition })).toThrow(
+      /alias promotion step must require manual workflow_dispatch/i
+    );
+
+    // All third-party actions must be pinned to 40-char commit SHAs
+    expect(getUnpinnedWorkflowActions(raw)).toEqual([]);
+    const withUnpinnedAction = raw.replace(
+      /uses:\s*actions\/checkout@[0-9a-f]{40}/,
+      'uses: actions/checkout@v4'
+    );
+    expect(getUnpinnedWorkflowActions(withUnpinnedAction)).toContain('actions/checkout@v4');
+    expect(() => runVerifyAndroidWorkflow({ workflowContent: withUnpinnedAction })).toThrow(
+      /pin all third-party actions/i
+    );
+
+    // No self-trust SIGNER_SHA256 fallback anywhere
+    expect(raw).not.toContain('CHECK_SHA="$SIGNER_SHA256"');
+    expect(raw).not.toContain('elif [ -n "$SIGNER_SHA256" ]');
+  });
+
+  it('requires valid ANDROID_SIGNING_CERT_SHA256 for every production signing/publishing mode including APK-only and AAB-only', () => {
+    // Missing and malformed fingerprints fail safely
+    expect(() => validateExpectedSignerSha256('')).toThrow(/Missing required expected signing/i);
+    expect(() => validateExpectedSignerSha256('   ')).toThrow(/Missing required expected signing/i);
+    expect(() => validateExpectedSignerSha256('not-a-sha256')).toThrow(/Invalid expected signing/i);
+    expect(() => validateExpectedSignerSha256('abcd1234')).toThrow(/Invalid expected signing/i);
+    expect(validateExpectedSignerSha256(`SHA256:${PROD_SHA256_COLON}`)).toBe(PROD_SHA256);
+
+    const apkOut = `Signer #1 certificate DN: CN=SKILLIQ Release, O=SKILLIQ\nSigner #1 certificate SHA-256 digest: ${PROD_SHA256}`;
+    const keytoolOut = `Owner: CN=SKILLIQ Release, O=SKILLIQ\nSHA256: ${PROD_SHA256_COLON}`;
+
+    // Missing expected fingerprint rejected for both, apk-only, and aab-only
+    for (const buildType of ['both', 'apk', 'aab'] as const) {
+      expect(() =>
+        verifyProductionSigningIdentity({
+          buildType,
+          apkOutput: apkOut,
+          jarsignerExitCode: 0,
+          jarsignerOutput: 'jar verified.',
+          keytoolOutput: keytoolOut,
+          expectedSha256: '',
+          requireExpectedSha256: true,
+        })
+      ).toThrow(/Missing required expected signing/i);
+
+      expect(() =>
+        verifyProductionSigningIdentity({
+          buildType,
+          apkOutput: apkOut,
+          jarsignerExitCode: 0,
+          jarsignerOutput: 'jar verified.',
+          keytoolOutput: keytoolOut,
+          expectedSha256: 'zz-invalid-fingerprint',
+          requireExpectedSha256: true,
+        })
+      ).toThrow(/Invalid expected signing/i);
+
+      expect(() =>
+        verifyProductionSigningIdentity({
+          buildType,
+          apkOutput: apkOut,
+          jarsignerExitCode: 0,
+          jarsignerOutput: 'jar verified.',
+          keytoolOutput: keytoolOut,
+          expectedSha256: OTHER_SHA256,
+          requireExpectedSha256: true,
+        })
+      ).toThrow(/signing certificate mismatch/i);
+
+      expect(
+        verifyProductionSigningIdentity({
+          buildType,
+          apkOutput: apkOut,
+          jarsignerExitCode: 0,
+          jarsignerOutput: 'jar verified.',
+          keytoolOutput: keytoolOut,
+          expectedSha256: PROD_SHA256_COLON,
+          requireExpectedSha256: true,
+        }).signerSha256
+      ).toBe(PROD_SHA256);
+    }
+
+    // runVerifyAndroidArtifacts with requireSigned=true rejects missing/malformed/mismatched fingerprint
+    const { tmpDir } = makeTempReleaseFixture();
+    try {
+      expect(() =>
+        runVerifyAndroidArtifacts({
+          dir: tmpDir,
+          buildType: 'both',
+          version: '1.0.4',
+          versionCode: 10004,
+          requireSigned: true,
+          expectedSignerSha256: '',
+        })
+      ).toThrow(/Missing required expected signing/i);
+
+      expect(() =>
+        runVerifyAndroidArtifacts({
+          dir: tmpDir,
+          buildType: 'both',
+          version: '1.0.4',
+          versionCode: 10004,
+          requireSigned: true,
+          expectedSignerSha256: 'bad-fingerprint',
+        })
+      ).toThrow(/Invalid expected signing/i);
+
+      expect(() =>
+        runVerifyAndroidArtifacts({
+          dir: tmpDir,
+          buildType: 'both',
+          version: '1.0.4',
+          versionCode: 10004,
+          requireSigned: true,
+          expectedSignerSha256: OTHER_SHA256,
+        })
+      ).toThrow(/Manifest signerSha256 mismatch/i);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

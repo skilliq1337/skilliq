@@ -55,6 +55,22 @@ export function normalizeSha256Fingerprint(value) {
   return SHA256_RE.test(cleaned) ? cleaned : null;
 }
 
+export function validateExpectedSignerSha256(value) {
+  const raw = String(value ?? '').trim();
+  if (!raw) {
+    throw new Error(
+      'Missing required expected signing certificate SHA-256 fingerprint (ANDROID_SIGNING_CERT_SHA256).'
+    );
+  }
+  const normalized = normalizeSha256Fingerprint(raw);
+  if (!normalized) {
+    throw new Error(
+      'Invalid expected signing certificate SHA-256 fingerprint configuration (expected 64 hexadecimal characters).'
+    );
+  }
+  return normalized;
+}
+
 export function isAndroidDebugCertificateDn(dn) {
   return DEBUG_CERT_DN_RE.test(String(dn || ''));
 }
@@ -317,16 +333,16 @@ export function verifyProductionSigningIdentity({
   jarsignerStderr = '',
   keytoolOutput = '',
   expectedSha256 = '',
+  requireExpectedSha256 = false,
 }) {
   if (buildType !== 'both' && buildType !== 'apk' && buildType !== 'aab') {
     throw new Error(`Invalid buildType "${buildType}". Expected both, apk, or aab.`);
   }
-  const normalizedExpected = expectedSha256
-    ? normalizeSha256Fingerprint(expectedSha256)
-    : null;
-  if (expectedSha256 && !normalizedExpected) {
-    throw new Error('Invalid expected signing certificate SHA-256 fingerprint configuration.');
-  }
+  const normalizedExpected = requireExpectedSha256
+    ? validateExpectedSignerSha256(expectedSha256)
+    : expectedSha256
+      ? validateExpectedSignerSha256(expectedSha256)
+      : null;
 
   let apkSigner = null;
   let aabSigner = null;
@@ -385,9 +401,15 @@ export function validatePublishRef({
   const normalizedRef = String(ref || '').trim();
   const normalizedRefName = String(refName || '').trim();
   const normalizedExpected = String(expectedTag || '').trim();
-  const isPublishing = eventName === 'push' || publishRelease === true || publishRelease === 'true';
+  const isPublishing =
+    eventName !== 'push' && (publishRelease === true || publishRelease === 'true');
 
   if (eventName === 'push') {
+    if (publishRelease === true || publishRelease === 'true') {
+      throw new Error(
+        'Tag pushes cannot publish releases automatically. Use manual workflow_dispatch with publish_release=true.'
+      );
+    }
     const parsed = parseAndroidTag(normalizedRefName);
     if (!parsed || normalizedRef !== `refs/tags/${parsed.tag}`) {
       throw new Error(
@@ -399,7 +421,7 @@ export function validatePublishRef({
         `Tag mismatch: pushed tag "${parsed.tag}" does not match expected version tag "${normalizedExpected}".`
       );
     }
-    return { ok: true, isPublishing: true, refType: 'tag', ref: normalizedRef };
+    return { ok: true, isPublishing: false, refType: 'tag', ref: normalizedRef };
   }
 
   if (!isPublishing) {
@@ -952,14 +974,12 @@ export function runVerifyAndroidArtifacts({
     if (manifest.signed !== true) {
       throw new Error('Manifest indicates artifacts are not signed with a production release keystore.');
     }
-    if (expectedSignerSha256) {
-      const normalizedExpected = normalizeSha256Fingerprint(expectedSignerSha256);
-      const manifestSigner = normalizeSha256Fingerprint(manifest.signerSha256);
-      if (!normalizedExpected || !manifestSigner || manifestSigner !== normalizedExpected) {
-        throw new Error(
-          `Manifest signerSha256 mismatch: got "${manifest.signerSha256}", expected "${normalizedExpected}".`
-        );
-      }
+    const normalizedExpected = validateExpectedSignerSha256(expectedSignerSha256);
+    const manifestSigner = normalizeSha256Fingerprint(manifest.signerSha256);
+    if (!manifestSigner || manifestSigner !== normalizedExpected) {
+      throw new Error(
+        `Manifest signerSha256 mismatch: got "${manifest.signerSha256}", expected "${normalizedExpected}".`
+      );
     }
   }
 
@@ -1090,12 +1110,86 @@ export function verifyAndroidBundleFirebaseConfig({
   };
 }
 
-export function runVerifyAndroidWorkflow({ rootDir = process.cwd() } = {}) {
-  const workflowPath = path.join(rootDir, '.github/workflows/android-release.yml');
-  if (!fs.existsSync(workflowPath)) {
-    throw new Error('Missing .github/workflows/android-release.yml');
+export function extractWorkflowJobBlock(raw, jobName) {
+  const lines = String(raw || '').split(/\r?\n/);
+  let inJobs = false;
+  let inTarget = false;
+  const collected = [];
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!inJobs) {
+      if (/^jobs:\s*$/.test(line)) inJobs = true;
+      continue;
+    }
+    if (trimmed && !trimmed.startsWith('#') && !line.startsWith(' ')) {
+      break;
+    }
+    if (/^  [A-Za-z0-9_-]+:\s*$/.test(line)) {
+      if (inTarget) break;
+      if (line.trim() === `${jobName}:`) {
+        inTarget = true;
+        collected.push(line);
+      }
+      continue;
+    }
+    if (inTarget) {
+      collected.push(line);
+    }
   }
-  const raw = fs.readFileSync(workflowPath, 'utf8');
+  return collected.join('\n');
+}
+
+export function hasWorkflowJobEnvironment(raw, jobName, envName) {
+  const block = extractWorkflowJobBlock(raw, jobName);
+  if (!block) return false;
+  const escaped = envName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const inlineRe = new RegExp(`^    environment:\\s*['"]?${escaped}['"]?\\s*$`, 'm');
+  if (inlineRe.test(block)) return true;
+  const nestedRe = new RegExp(
+    `^    environment:\\s*\\r?\\n(?:      [^\\n]*\\r?\\n)*?      name:\\s*['"]?${escaped}['"]?\\s*$`,
+    'm'
+  );
+  return nestedRe.test(block);
+}
+
+export function getUnpinnedWorkflowActions(raw) {
+  const unpinned = [];
+  const lines = String(raw || '').split(/\r?\n/);
+  for (const line of lines) {
+    const match = /^\s*-?\s*uses:\s*([^\s#]+)/.exec(line);
+    if (!match) continue;
+    const ref = match[1].replace(/^['"]|['"]$/g, '');
+    if (ref.startsWith('./') || ref.startsWith('docker://')) continue;
+    const atIdx = ref.lastIndexOf('@');
+    if (atIdx < 0 || !/^[0-9a-f]{40}$/i.test(ref.slice(atIdx + 1))) {
+      unpinned.push(ref);
+    }
+  }
+  return unpinned;
+}
+
+/**
+ * Validates .github/workflows/android-release.yml security and isolation invariants.
+ * @param {{ rootDir?: string; workflowContent?: string }} [options]
+ */
+export function runVerifyAndroidWorkflow({ rootDir = process.cwd(), workflowContent } = {}) {
+  let raw = workflowContent;
+  if (typeof raw !== 'string') {
+    const workflowPath = path.join(rootDir, '.github/workflows/android-release.yml');
+    if (!fs.existsSync(workflowPath)) {
+      throw new Error('Missing .github/workflows/android-release.yml');
+    }
+    raw = fs.readFileSync(workflowPath, 'utf8');
+  }
+  const publishJobBlock = extractWorkflowJobBlock(raw, 'publish-android-release');
+  const updateAliasInputMatch = /update_alias:\s*\n(?:\s+[^\n]+\n){0,6}/.exec(raw);
+  const updateAliasInputBlock = updateAliasInputMatch ? updateAliasInputMatch[0] : '';
+  const publishInputMatch = /publish_release:\s*\n(?:\s+[^\n]+\n){0,6}/.exec(raw);
+  const publishInputBlock = publishInputMatch ? publishInputMatch[0] : '';
+  const aliasStepMatch = /Stage, verify, and promote rolling Android alias release[\s\S]*?(?=\n      - name:|\n  [A-Za-z0-9_-]+:|\s*$)/.exec(publishJobBlock);
+  const aliasStepBlock = aliasStepMatch ? aliasStepMatch[0] : '';
+  const unpinnedActions = getUnpinnedWorkflowActions(raw);
+
   const checks = [
     [raw.includes('android-v*.*.*'), 'android-release.yml must trigger on android-v*.*.* tags'],
     [raw.includes('group: android-release'), 'android-release.yml must use independent concurrency group'],
@@ -1110,9 +1204,37 @@ export function runVerifyAndroidWorkflow({ rootDir = process.cwd() } = {}) {
     [raw.includes('apksigner'), 'android-release.yml must verify APK signatures'],
     [raw.includes('jarsigner -verify'), 'android-release.yml must verify AAB signatures'],
     [raw.includes('verify-signatures'), 'android-release.yml must cross-verify APK/AAB signing identity and reject debug certs'],
+    [raw.includes('--require-expected-sha256 true'), 'android-release.yml must require expected signing certificate SHA-256 fingerprint during signature verification'],
+    [raw.includes('validate-cert-fingerprint'), 'android-release.yml must validate ANDROID_SIGNING_CERT_SHA256 before signing/publishing'],
+    [raw.includes('vars.ANDROID_SIGNING_CERT_SHA256'), 'android-release.yml must support GitHub Environment Variable ANDROID_SIGNING_CERT_SHA256'],
+    [!raw.includes('CHECK_SHA="$SIGNER_SHA256"'), 'android-release.yml must not fall back to self-trusting SIGNER_SHA256'],
+    [!raw.includes('elif [ -n "$SIGNER_SHA256" ]'), 'android-release.yml must not fall back to self-trusting SIGNER_SHA256 when verifying artifacts'],
     [raw.includes('validate-publish-ref'), 'android-release.yml must restrict production publishing to main or matching android-v* tag'],
     [raw.includes('check-release-update'), 'android-release.yml must protect existing versioned releases from unsafe clobber/partial overwrites'],
-    [raw.includes('android-production'), 'android-release.yml must use protected android-production GitHub Environment'],
+    [
+      hasWorkflowJobEnvironment(raw, 'build-android', 'android-production'),
+      'android-release.yml signing job (build-android) must use protected android-production GitHub Environment',
+    ],
+    [
+      hasWorkflowJobEnvironment(raw, 'publish-android-release', 'android-production'),
+      'android-release.yml publish job (publish-android-release) must use protected android-production GitHub Environment',
+    ],
+    [
+      /default:\s*false\b/.test(publishInputBlock),
+      'android-release.yml publish_release input must default to false',
+    ],
+    [
+      /default:\s*false\b/.test(updateAliasInputBlock) && !/default:\s*true\b/.test(updateAliasInputBlock),
+      'android-release.yml update_alias input must default to false',
+    ],
+    [
+      /^\s{4}if:\s*github\.event_name == 'workflow_dispatch' && inputs\.publish_release == true\s*$/m.test(publishJobBlock),
+      'android-release.yml publish-android-release job must require manual workflow_dispatch with inputs.publish_release == true (no auto push publish)',
+    ],
+    [
+      /^\s{8}if:\s*github\.event_name == 'workflow_dispatch' && inputs\.publish_release == true && inputs\.update_alias == true\s*$/m.test(aliasStepBlock),
+      'android-release.yml alias promotion step must require manual workflow_dispatch with inputs.publish_release == true && inputs.update_alias == true',
+    ],
     [raw.includes('vars.EXPO_PUBLIC_FIREBASE_API_KEY'), 'android-release.yml must prefer GitHub Actions Variable EXPO_PUBLIC_FIREBASE_API_KEY'],
     [raw.includes('vars.EXPO_PUBLIC_FIREBASE_APP_ID'), 'android-release.yml must prefer GitHub Actions Variable EXPO_PUBLIC_FIREBASE_APP_ID'],
     [raw.includes('verify-android-bundle-firebase'), 'android-release.yml must verify Firebase client env vars are inlined into the Android bundle'],
@@ -1121,6 +1243,10 @@ export function runVerifyAndroidWorkflow({ rootDir = process.cwd() } = {}) {
     [!/^\s*if:[^\n]*\bsecrets\./m.test(raw), 'android-release.yml must never reference secrets.* inside if: expressions'],
     [!/gh\s+release\s+(?:create|edit)[^\n]*--latest(?!=false)\b/.test(raw), 'android-release.yml must never mark an Android release as repository --latest'],
     [!hasInterpolatedGitRefInRunBlocks(raw), 'android-release.yml must pass github.ref/ref_name via env vars rather than interpolating into shell'],
+    [
+      unpinnedActions.length === 0,
+      `android-release.yml must pin all third-party actions to full 40-char commit SHAs (unpinned: ${unpinnedActions.join(', ')})`,
+    ],
   ];
   for (const [ok, msg] of checks) {
     if (!ok) throw new Error(msg);
@@ -1176,6 +1302,11 @@ if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
           2
         )
       );
+    } else if (command === 'validate-cert-fingerprint') {
+      const normalized = validateExpectedSignerSha256(
+        args.sha256 ?? process.env.EXPECTED_SIGNER_SHA256 ?? ''
+      );
+      console.log(JSON.stringify({ ok: true, signerSha256: normalized }, null, 2));
     } else if (command === 'verify-signatures') {
       const readOpt = (p) => (p && fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : '');
       console.log(
@@ -1186,7 +1317,8 @@ if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
             jarsignerExitCode: Number(args['jarsigner-exit'] ?? 0),
             jarsignerOutput: readOpt(args['jarsigner-file']),
             keytoolOutput: readOpt(args['keytool-file']),
-            expectedSha256: args['expected-sha256'] || '',
+            expectedSha256: args['expected-sha256'] ?? process.env.EXPECTED_SIGNER_SHA256 ?? '',
+            requireExpectedSha256: args['require-expected-sha256'] === 'true',
           }),
           null,
           2
@@ -1305,7 +1437,8 @@ if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
             channel: args.channel || '',
             commit: args.commit || '',
             requireSigned: args['require-signed'] === 'true',
-            expectedSignerSha256: args['expected-signer-sha256'] || '',
+            expectedSignerSha256:
+              args['expected-signer-sha256'] ?? process.env.EXPECTED_SIGNER_SHA256 ?? '',
             requireAndroidEntries: args['require-android-entries'] === 'true',
           }),
           null,
@@ -1327,7 +1460,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
       );
     } else {
       console.error(
-        'Usage: android-release-tools.mjs <verify-android-version|verify-android-workflow|validate-publish-ref|verify-signatures|check-release-update|verify-uploaded-assets|plan-alias-promotion|generate-android-manifest|verify-android-artifacts|verify-android-bundle-firebase> [options]'
+        'Usage: android-release-tools.mjs <verify-android-version|verify-android-workflow|validate-publish-ref|validate-cert-fingerprint|verify-signatures|check-release-update|verify-uploaded-assets|plan-alias-promotion|generate-android-manifest|verify-android-artifacts|verify-android-bundle-firebase> [options]'
       );
       process.exit(1);
     }

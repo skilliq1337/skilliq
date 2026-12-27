@@ -1,8 +1,7 @@
 name: Release — Android (APK & Play Store AAB)
 
-# Note on Action SHA pinning: Official commit SHAs for third-party actions cannot be
-# queried/verified in this offline build environment, so major tags (@v4/@v3/@v2) are kept
-# rather than guessing unverified SHAs. Pin to verified SHAs during GitHub repository setup.
+# All third-party GitHub Actions in this workflow are pinned to verified full 40-char commit SHAs.
+# Re-verify upstream SHAs via GitHub API / release tags whenever bumping action versions.
 
 on:
   push:
@@ -20,15 +19,15 @@ on:
           - apk
           - aab
       publish_release:
-        description: 'Publish signed GitHub Release android-vX.Y.Z (main or matching android-v* tag only)'
+        description: 'Explicitly publish signed GitHub Release android-vX.Y.Z (main or matching android-v* tag only)'
         required: true
         type: boolean
         default: false
       update_alias:
-        description: 'Promote permanent android-latest (or android-beta/alpha) download links after staging'
+        description: 'Explicitly promote permanent android-latest (or android-beta/alpha) download links after staging (requires publish_release=true)'
         required: true
         type: boolean
-        default: true
+        default: false
 
 concurrency:
   group: android-release
@@ -50,15 +49,15 @@ jobs:
       is_prerelease: ${{ steps.version.outputs.is_prerelease }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
 
       - name: Install dependencies cleanly from lockfile
         run: bun install --frozen-lockfile
@@ -149,36 +148,38 @@ jobs:
     needs: verify
     timeout-minutes: 45
     runs-on: ubuntu-latest
+    environment:
+      name: android-production
     outputs:
       signed: ${{ steps.signing.outputs.signed }}
       signer_sha256: ${{ steps.gradle_build.outputs.signer_sha256 }}
       artifact_name: skilliq-android-${{ needs.verify.outputs.version }}-${{ needs.verify.outputs.version_code }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
 
       - name: Setup Java 17 (Temurin)
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
           distribution: temurin
           java-version: '17'
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3.2.2
         with:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
           accept-android-sdk-licenses: true
 
       - name: Cache Gradle packages
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             ~/.gradle/caches
@@ -230,6 +231,7 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          EXPECTED_SIGNER_SHA256: ${{ vars.ANDROID_SIGNING_CERT_SHA256 || secrets.ANDROID_SIGNING_CERT_SHA256 || '' }}
         run: |
           REQUIRE_SIGNING="false"
           if [ "$EVENT_NAME" = "push" ] || [ "$PUBLISH_RELEASE" = "true" ]; then
@@ -237,10 +239,11 @@ jobs:
           fi
           SIGNED="false"
           if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            node scripts/android-release-tools.mjs validate-cert-fingerprint >/dev/null
             node -e 'require("node:fs").writeFileSync("apps/mobile/android/app/skilliq-release.jks", Buffer.from(process.env.ANDROID_KEYSTORE_BASE64.trim(), "base64"))'
             chmod 600 apps/mobile/android/app/skilliq-release.jks
             SIGNED="true"
-            echo "Release keystore decoded for Gradle signing (credentials passed via env vars only)."
+            echo "Release keystore decoded and expected certificate fingerprint validated (credentials passed via env vars only)."
           elif [ "$REQUIRE_SIGNING" = "true" ]; then
             echo "::error::Missing Android release signing secrets (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD). Refusing to publish a debug-signed release."
             exit 1
@@ -450,11 +453,10 @@ jobs:
             if [ -f "${SIG_DIR}/jarsigner-exit.txt" ]; then
               JARSIGNER_EXIT_VAL="$(cat "${SIG_DIR}/jarsigner-exit.txt")"
             fi
-            SIG_ARGS=(--build-type "$BUILD_TYPE")
+            SIG_ARGS=(--build-type "$BUILD_TYPE" --require-expected-sha256 true)
             [ -f "${SIG_DIR}/apk-certs.txt" ] && SIG_ARGS+=(--apk-certs-file "${SIG_DIR}/apk-certs.txt")
             [ -f "${SIG_DIR}/jarsigner.txt" ] && SIG_ARGS+=(--jarsigner-file "${SIG_DIR}/jarsigner.txt" --jarsigner-exit "$JARSIGNER_EXIT_VAL")
             [ -f "${SIG_DIR}/keytool-certs.txt" ] && SIG_ARGS+=(--keytool-file "${SIG_DIR}/keytool-certs.txt")
-            [ -n "$EXPECTED_SIGNER_SHA256" ] && SIG_ARGS+=(--expected-sha256 "$EXPECTED_SIGNER_SHA256")
             SIG_OUT="$(node scripts/android-release-tools.mjs verify-signatures "${SIG_ARGS[@]}")"
             echo "$SIG_OUT"
             SIGNER_SHA256="$(node -e 'console.log(JSON.parse(process.argv[1]).signerSha256)' "$SIG_OUT")"
@@ -499,12 +501,9 @@ jobs:
             --require-android-entries true
           )
           if [ "$SIGNED" = "true" ]; then
-            VERIFY_ARGS+=(--require-signed true)
-            if [ -n "$EXPECTED_SIGNER_SHA256" ]; then
-              VERIFY_ARGS+=(--expected-signer-sha256 "$EXPECTED_SIGNER_SHA256")
-            elif [ -n "$SIGNER_SHA256" ]; then
-              VERIFY_ARGS+=(--expected-signer-sha256 "$SIGNER_SHA256")
-            fi
+            FINGERPRINT_JSON="$(node scripts/android-release-tools.mjs validate-cert-fingerprint)"
+            CHECK_SHA="$(node -e 'console.log(JSON.parse(process.argv[1]).signerSha256)' "$FINGERPRINT_JSON")"
+            VERIFY_ARGS+=(--require-signed true --expected-signer-sha256 "$CHECK_SHA")
           fi
           node scripts/android-release-tools.mjs verify-android-artifacts "${VERIFY_ARGS[@]}"
 
@@ -515,7 +514,7 @@ jobs:
 
       - name: Upload Android build artifacts
         id: upload
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: skilliq-android-${{ needs.verify.outputs.version }}-${{ needs.verify.outputs.version_code }}
           if-no-files-found: error
@@ -554,7 +553,7 @@ jobs:
   publish-android-release:
     name: Publish Independent Android Release & Stable Aliases
     needs: [verify, build-android]
-    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_release == true
     runs-on: ubuntu-latest
     environment:
       name: android-production
@@ -562,13 +561,13 @@ jobs:
       contents: write
     steps:
       - name: Checkout repository at triggering commit
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
 
@@ -581,6 +580,10 @@ jobs:
           EXPECTED_TAG: ${{ needs.verify.outputs.git_tag }}
           PUBLISH_RELEASE: ${{ inputs.publish_release || false }}
         run: |
+          if [ "$EVENT_NAME" != "workflow_dispatch" ] || [ "$PUBLISH_RELEASE" != "true" ]; then
+            echo "::error::Production publishing requires manual workflow_dispatch with publish_release=true."
+            exit 1
+          fi
           node scripts/android-release-tools.mjs validate-publish-ref \
             --event-name "$EVENT_NAME" \
             --ref "$GITHUB_REF_FULL" \
@@ -589,7 +592,7 @@ jobs:
             --publish-release "$PUBLISH_RELEASE"
 
       - name: Download verified Android artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: ${{ needs.build-android.outputs.artifact_name }}
           path: android-artifacts
@@ -612,12 +615,10 @@ jobs:
             exit 1
           fi
           TARGET_COMMIT_FULL="$(git rev-parse "${TARGET_COMMIT}^{commit}")"
-          CHECK_SHA="$SIGNER_SHA256"
-          if [ -n "$EXPECTED_SIGNER_SHA256" ]; then
-            CHECK_SHA="$EXPECTED_SIGNER_SHA256"
-          fi
-          if [ -z "$CHECK_SHA" ]; then
-            echo "::error::Missing verified signing certificate SHA-256 fingerprint."
+          FINGERPRINT_JSON="$(node scripts/android-release-tools.mjs validate-cert-fingerprint)"
+          CHECK_SHA="$(node -e 'console.log(JSON.parse(process.argv[1]).signerSha256)' "$FINGERPRINT_JSON")"
+          if [ -z "$SIGNER_SHA256" ] || [ "$(printf '%s' "$SIGNER_SHA256" | tr '[:upper:]' '[:lower:]')" != "$CHECK_SHA" ]; then
+            echo "::error::Built signer certificate SHA-256 does not match required ANDROID_SIGNING_CERT_SHA256."
             exit 1
           fi
           node scripts/android-release-tools.mjs verify-android-artifacts \
@@ -721,10 +722,13 @@ jobs:
           fi
 
       - name: Stage, verify, and promote rolling Android alias release (android-latest / beta / alpha)
-        if: github.event_name == 'push' || inputs.update_alias != false
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_release == true && inputs.update_alias == true
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          PUBLISH_RELEASE: ${{ inputs.publish_release || false }}
+          UPDATE_ALIAS: ${{ inputs.update_alias || false }}
           TAG_NAME: ${{ needs.verify.outputs.git_tag }}
           ALIAS_TAG: ${{ needs.verify.outputs.alias_tag }}
           CHANNEL: ${{ needs.verify.outputs.channel }}
@@ -737,6 +741,10 @@ jobs:
           RUN_ID: ${{ github.run_id }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
+          if [ "$EVENT_NAME" != "workflow_dispatch" ] || [ "$PUBLISH_RELEASE" != "true" ] || [ "$UPDATE_ALIAS" != "true" ]; then
+            echo "::error::Rolling alias promotion requires manual workflow_dispatch with publish_release=true and update_alias=true."
+            exit 1
+          fi
           # GitHub Releases API limitation: replacing multiple assets on an existing tag
           # (e.g. android-latest) is NOT truly atomic across files. This step mitigates risk by:
           #   1. Uploading & verifying all assets in an isolated temporary draft staging release first.
@@ -762,9 +770,11 @@ jobs:
                 exit 0
               fi
             done
-            CHECK_SHA="$SIGNER_SHA256"
-            if [ -n "$EXPECTED_SIGNER_SHA256" ]; then
-              CHECK_SHA="$EXPECTED_SIGNER_SHA256"
+            FINGERPRINT_JSON="$(node scripts/android-release-tools.mjs validate-cert-fingerprint)"
+            CHECK_SHA="$(node -e 'console.log(JSON.parse(process.argv[1]).signerSha256)' "$FINGERPRINT_JSON")"
+            if [ -z "$SIGNER_SHA256" ] || [ "$(printf '%s' "$SIGNER_SHA256" | tr '[:upper:]' '[:lower:]')" != "$CHECK_SHA" ]; then
+              echo "::error::Built signer certificate SHA-256 does not match required ANDROID_SIGNING_CERT_SHA256."
+              exit 1
             fi
             node scripts/android-release-tools.mjs verify-android-artifacts \
               --dir android-artifacts \
