@@ -17,6 +17,7 @@ import {
   hasInterpolatedGitRefInRunBlocks,
   hasWorkflowJobEnvironment,
   parseAndroidTag,
+  parseApkSignerOutput,
   planAliasPromotion,
   runGenerateAndroidManifest,
   runVerifyAndroidArtifacts,
@@ -1278,5 +1279,149 @@ describe('Android Mobile App Readiness & Release Isolation', () => {
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+
+  it('parses real apksigner verify --print-certs output formats strictly and rejects invalid, spoofed, or mismatched records', () => {
+    // 1. Standard build-tools 35/36 output with warnings, public key digest, CRLF, and Source Stamp
+    const standardOutput = [
+      '\uFEFFVerifies',
+      'Verified using v1 scheme (JAR signing): false',
+      'Verified using v2 scheme (APK Signature Scheme v2): true',
+      'Verified using v3 scheme (APK Signature Scheme v3): true',
+      'WARNING: META-INF/services/example not protected by signature.',
+      'Number of signers: 1',
+      'Signer #1 certificate DN: CN=SKILLIQ Release, O=SKILLIQ, C=US',
+      `Signer #1 certificate SHA-256 digest: ${PROD_SHA256}`,
+      'Signer #1 certificate SHA-1 digest: 0123456789abcdef0123456789abcdef01234567',
+      'Signer #1 key algorithm: RSA',
+      `Signer #1 public key SHA-256 digest: ${OTHER_SHA256}`,
+      'Source Stamp Signer certificate DN: CN=Android Debug, O=Android, C=US',
+      `Source Stamp Signer certificate SHA-256 digest: ${OTHER_SHA256}`,
+    ].join('\r\n');
+    const parsedStd = parseApkSignerOutput(standardOutput);
+    expect(parsedStd.dn).toBe('CN=SKILLIQ Release, O=SKILLIQ, C=US');
+    expect(parsedStd.sha256).toBe(PROD_SHA256);
+    expect(parsedStd.signers).toHaveLength(1);
+
+    // 2. Colon-separated uppercase SHA-256 + Signer (minSdkVersion=...) format
+    const sdkTargetedOutput = [
+      `Signer (minSdkVersion=24, maxSdkVersion=2147483647) certificate DN: CN=SKILLIQ Release, O=SKILLIQ`,
+      `Signer (minSdkVersion=24, maxSdkVersion=2147483647) certificate SHA-256 digest: ${PROD_SHA256_COLON}`,
+    ].join('\n');
+    expect(parseApkSignerOutput(sdkTargetedOutput)).toMatchObject({
+      dn: 'CN=SKILLIQ Release, O=SKILLIQ',
+      sha256: PROD_SHA256,
+    });
+
+    // 3. V3.0 / V3.1 with nested (dev release=true) parens & V3.2 Hybrid Classical Signer
+    const v3Output = [
+      'V3.0 Signer: (minSdkVersion=24, maxSdkVersion=32) certificate DN: CN=SKILLIQ Release, O=SKILLIQ',
+      `V3.0 Signer: (minSdkVersion=24, maxSdkVersion=32) certificate SHA-256 digest: ${PROD_SHA256}`,
+      'V3.1 Signer: (minSdkVersion=33 (dev release=true), maxSdkVersion=2147483647) certificate DN: CN=SKILLIQ Release, O=SKILLIQ',
+      `V3.1 Signer: (minSdkVersion=33 (dev release=true), maxSdkVersion=2147483647) certificate SHA-256 digest: ${PROD_SHA256}`,
+      'V3.2 Hybrid Classical Signer: (minSdkVersion=36 (dev release=true), maxSdkVersion=2147483647) certificate DN: CN=SKILLIQ Release, O=SKILLIQ',
+      `V3.2 Hybrid Classical Signer: (minSdkVersion=36 (dev release=true), maxSdkVersion=2147483647) certificate SHA-256 digest: ${PROD_SHA256}`,
+    ].join('\n');
+    const parsedV3 = parseApkSignerOutput(v3Output);
+    expect(parsedV3.sha256).toBe(PROD_SHA256);
+    expect(parsedV3.signers).toHaveLength(3);
+
+    // 4. Reject DOES NOT VERIFY even when cert lines appear
+    expect(() =>
+      parseApkSignerOutput(`DOES NOT VERIFY\n${sdkTargetedOutput}`)
+    ).toThrow(/DOES NOT VERIFY/i);
+
+    // 5. Reject Source Stamp only (no real app signer)
+    expect(() =>
+      parseApkSignerOutput(
+        [
+          'Source Stamp Signer certificate DN: CN=Google Inc., O=Google Inc.',
+          `Source Stamp Signer certificate SHA-256 digest: ${PROD_SHA256}`,
+        ].join('\n')
+      )
+    ).toThrow(/could not parse signer DN and SHA-256 digest/i);
+
+    // 6. Reject public key digest without certificate digest
+    expect(() =>
+      parseApkSignerOutput(
+        [
+          'Signer #1 certificate DN: CN=SKILLIQ Release, O=SKILLIQ',
+          `Signer #1 public key SHA-256 digest: ${PROD_SHA256}`,
+        ].join('\n')
+      )
+    ).toThrow(/incomplete signer record.*SHA-256/i);
+
+    // 7. Reject missing DN, empty DN, malformed SHA-256, empty output, conflicting entries
+    expect(() => parseApkSignerOutput('')).toThrow(/could not parse signer DN/i);
+    expect(() =>
+      parseApkSignerOutput(`Signer #1 certificate SHA-256 digest: ${PROD_SHA256}`)
+    ).toThrow(/incomplete signer record.*DN/i);
+    expect(() =>
+      parseApkSignerOutput(
+        `Signer #1 certificate DN:   \nSigner #1 certificate SHA-256 digest: ${PROD_SHA256}`
+      )
+    ).toThrow(/empty certificate DN/i);
+    expect(() =>
+      parseApkSignerOutput(
+        'Signer #1 certificate DN: CN=SKILLIQ Release\nSigner #1 certificate SHA-256 digest: not-hex'
+      )
+    ).toThrow(/invalid signer SHA-256/i);
+    expect(() =>
+      parseApkSignerOutput(
+        [
+          'Signer #1 certificate DN: CN=SKILLIQ Release',
+          `Signer #1 certificate SHA-256 digest: ${PROD_SHA256}`,
+          `Signer #1 certificate SHA-256 digest: ${OTHER_SHA256}`,
+        ].join('\n')
+      )
+    ).toThrow(/conflicting SHA-256/i);
+
+    // 8. Reject debug second signer and differing multi-signer certificates
+    expect(() =>
+      parseApkSignerOutput(
+        [
+          'Signer #1 certificate DN: CN=SKILLIQ Release',
+          `Signer #1 certificate SHA-256 digest: ${PROD_SHA256}`,
+          'Signer #2 certificate DN: CN=Android Debug, O=Android, C=US',
+          `Signer #2 certificate SHA-256 digest: ${PROD_SHA256}`,
+        ].join('\n')
+      )
+    ).toThrow(/debug certificate/i);
+    expect(() =>
+      parseApkSignerOutput(
+        [
+          'Signer #1 certificate DN: CN=SKILLIQ Release',
+          `Signer #1 certificate SHA-256 digest: ${PROD_SHA256}`,
+          'Signer #2 certificate DN: CN=Other Release',
+          `Signer #2 certificate SHA-256 digest: ${OTHER_SHA256}`,
+        ].join('\n')
+      )
+    ).toThrow(/multiple signers with differing SHA-256/i);
+
+    // 9. Strict comparison via verifyProductionSigningIdentity (never bypasses APK cert read)
+    expect(() =>
+      verifyProductionSigningIdentity({
+        buildType: 'apk',
+        apkOutput: '',
+        expectedSha256: PROD_SHA256,
+        requireExpectedSha256: true,
+      })
+    ).toThrow(/could not parse signer DN/i);
+    expect(() =>
+      verifyProductionSigningIdentity({
+        buildType: 'apk',
+        apkOutput: v3Output,
+        expectedSha256: OTHER_SHA256,
+        requireExpectedSha256: true,
+      })
+    ).toThrow(/APK signing certificate mismatch/i);
+    expect(
+      verifyProductionSigningIdentity({
+        buildType: 'apk',
+        apkOutput: v3Output,
+        expectedSha256: PROD_SHA256_COLON,
+        requireExpectedSha256: true,
+      }).signerSha256
+    ).toBe(PROD_SHA256);
   });
 });

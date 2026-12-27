@@ -272,22 +272,98 @@ export function verifyZipArchiveIntegrity(filePath, { requiredEntries = [] } = {
   return { ok: true, entryCount: parsedEntries, entries: [...entryNames] };
 }
 
+const APKSIGNER_CERT_LINE_RE =
+  /^((?:V\d+(?:\.\d+)?\s+(?:[A-Za-z][A-Za-z0-9-]*\s+)*)?Signer(?:\s+#\d+|\s*:?\s*\((?:[^()]|\([^()]*\))*\))?:?)\s+certificate\s+(DN|SHA-256\s+digest):\s*(.*)$/i;
+
 export function parseApkSignerOutput(output) {
-  const text = String(output || '');
-  const dnMatch = /Signer\s+#1\s+certificate\s+DN:\s*(.+)/i.exec(text);
-  const shaMatch = /Signer\s+#1\s+certificate\s+SHA-256\s+digest:\s*([0-9a-f:\s-]+)/i.exec(text);
-  if (!dnMatch || !shaMatch) {
-    throw new Error('APK signature verification failed: could not parse signer DN and SHA-256 digest from apksigner output.');
+  const raw = String(output || '').replace(/^\uFEFF/, '');
+  const lines = raw.split(/\r?\n/);
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (/^DOES\s+NOT\s+VERIFY\b/i.test(trimmed)) {
+      throw new Error('APK signature rejected: apksigner reported verification failure (DOES NOT VERIFY).');
+    }
   }
-  const dn = dnMatch[1].trim();
-  const sha256 = normalizeSha256Fingerprint(shaMatch[1]);
-  if (!sha256) {
-    throw new Error('APK signature verification failed: invalid signer SHA-256 digest.');
+
+  /** @type {Map<string, { label: string; dn?: string; sha256?: string }>} */
+  const signerMap = new Map();
+  /** @type {string[]} */
+  const signerOrder = [];
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    // Never treat Source Stamp metadata certificates as the app signing identity.
+    if (/^Source\s+Stamp\b/i.test(line)) continue;
+
+    const match = APKSIGNER_CERT_LINE_RE.exec(line);
+    if (!match) continue;
+
+    const label = match[1].replace(/\s+/g, ' ').replace(/:$/, '').trim();
+    const key = label.toLowerCase();
+    const field = match[2].toLowerCase().replace(/\s+/g, ' ');
+    const value = match[3].trim();
+
+    if (!signerMap.has(key)) {
+      signerMap.set(key, { label });
+      signerOrder.push(key);
+    }
+    const entry = signerMap.get(key);
+    if (!entry) continue;
+
+    if (field === 'dn') {
+      if (!value) {
+        throw new Error(`APK signature verification failed: empty certificate DN for "${label}".`);
+      }
+      if (entry.dn !== undefined && entry.dn !== value) {
+        throw new Error(`APK signature verification failed: conflicting certificate DN entries for "${label}".`);
+      }
+      entry.dn = value;
+    } else if (field === 'sha-256 digest') {
+      const normalized = normalizeSha256Fingerprint(value);
+      if (!normalized) {
+        throw new Error(`APK signature verification failed: invalid signer SHA-256 digest for "${label}".`);
+      }
+      if (entry.sha256 !== undefined && entry.sha256 !== normalized) {
+        throw new Error(`APK signature verification failed: conflicting SHA-256 digest entries for "${label}".`);
+      }
+      entry.sha256 = normalized;
+    }
   }
-  if (isAndroidDebugCertificateDn(dn)) {
-    throw new Error(`APK signature rejected: signed with Android debug certificate (${dn}).`);
+
+  if (signerOrder.length === 0) {
+    const nonEmptyCount = lines.filter((l) => l.trim().length > 0).length;
+    throw new Error(
+      `APK signature verification failed: could not parse signer DN and SHA-256 digest from apksigner output (${nonEmptyCount} non-empty line(s)).`
+    );
   }
-  return { dn, sha256 };
+
+  /** @type {Array<{ label: string; dn: string; sha256: string }>} */
+  const signers = [];
+  for (const key of signerOrder) {
+    const entry = signerMap.get(key);
+    if (!entry || !entry.dn || !entry.sha256) {
+      throw new Error(
+        `APK signature verification failed: incomplete signer record for "${entry?.label || key}" (missing ${!entry?.dn ? 'DN' : 'SHA-256 digest'}).`
+      );
+    }
+    if (isAndroidDebugCertificateDn(entry.dn)) {
+      throw new Error(`APK signature rejected: signed with Android debug certificate (${entry.dn}).`);
+    }
+    signers.push({ label: entry.label, dn: entry.dn, sha256: entry.sha256 });
+  }
+
+  const primary = signers[0];
+  for (let i = 1; i < signers.length; i += 1) {
+    if (signers[i].sha256 !== primary.sha256) {
+      throw new Error(
+        `APK signature rejected: multiple signers with differing SHA-256 certificates (${primary.label}=${primary.sha256}, ${signers[i].label}=${signers[i].sha256}).`
+      );
+    }
+  }
+
+  return { dn: primary.dn, sha256: primary.sha256, signers };
 }
 
 export function verifyJarsignerOutput({ exitCode = 0, stdout = '', stderr = '' }) {
@@ -349,10 +425,14 @@ export function verifyProductionSigningIdentity({
 
   if (buildType === 'both' || buildType === 'apk') {
     apkSigner = parseApkSignerOutput(apkOutput);
-    if (normalizedExpected && apkSigner.sha256 !== normalizedExpected) {
-      throw new Error(
-        `APK signing certificate mismatch: got ${apkSigner.sha256}, expected ${normalizedExpected}.`
-      );
+    if (normalizedExpected) {
+      for (const s of apkSigner.signers || [apkSigner]) {
+        if (s.sha256 !== normalizedExpected) {
+          throw new Error(
+            `APK signing certificate mismatch: got ${s.sha256}, expected ${normalizedExpected}.`
+          );
+        }
+      }
     }
   }
 
