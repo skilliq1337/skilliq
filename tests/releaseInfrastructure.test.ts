@@ -5,18 +5,24 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   compareSemver,
+  formatDisplayVersion,
   isValidSemver,
+  MARKETING_RELEASE_NAME,
+  MARKETING_RELEASE_STAGE,
+  MARKETING_RELEASE_VERSION,
   parseSemver,
   resolveReleaseChannel,
   validateReleaseTagMatchesPackageVersion,
 } from '../src/shared/versioning.ts';
 import {
+  evaluateDesktopVersionReleaseUpdate,
   runAuditSecrets,
   runBuildReleaseNotes,
   runGenerateManifest,
   runVerifyChecksums,
   runVerifyVersion,
   runVerifyWorkflows,
+  validateDesktopPublishRef,
 } from '../scripts/release-tools.mjs';
 
 describe('Release Infrastructure, Versioning & Integrity', () => {
@@ -122,6 +128,11 @@ describe('Release Infrastructure, Versioning & Integrity', () => {
         gitCommit: 'abc1234',
       });
       expect(manifest.artifactCount).toBe(6);
+      expect(manifest.displayVersion).toBe(MARKETING_RELEASE_VERSION);
+      expect(manifest.releaseLabel).toBe(MARKETING_RELEASE_NAME);
+      expect(manifest.stage).toBe(MARKETING_RELEASE_STAGE);
+      expect(formatDisplayVersion('1.0.6')).toBe('SKILLIQ 1.0.0 GA (build 1.0.6)');
+      expect(formatDisplayVersion('0.0.0-unknown')).toBe('SKILLIQ 1.0.0 GA');
       expect(fs.existsSync(path.join(tmpDir, 'SHA256SUMS.txt'))).toBe(true);
       expect(fs.existsSync(path.join(tmpDir, 'release-manifest.json'))).toBe(true);
 
@@ -196,5 +207,343 @@ describe('Release Infrastructure, Versioning & Integrity', () => {
     } finally {
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
+  });
+
+  it('enforces immutable Desktop release refs, prohibits overwriting published releases, and verifies hardened workflows', () => {
+    expect(
+      validateDesktopPublishRef({
+        eventName: 'workflow_dispatch',
+        ref: 'refs/heads/main',
+        refName: 'main',
+        expectedTag: 'v1.0.6',
+        publishRelease: true,
+      }).isPublishing
+    ).toBe(true);
+
+    // Push events cannot auto-publish
+    expect(() =>
+      validateDesktopPublishRef({
+        eventName: 'push',
+        ref: 'refs/tags/v1.0.6',
+        refName: 'v1.0.6',
+        expectedTag: 'v1.0.6',
+        publishRelease: true,
+      })
+    ).toThrow(/cannot publish Desktop releases automatically/i);
+
+    // Push tag builds are build/verify only
+    expect(
+      validateDesktopPublishRef({
+        eventName: 'push',
+        ref: 'refs/tags/v1.0.6',
+        refName: 'v1.0.6',
+        expectedTag: 'v1.0.6',
+        publishRelease: false,
+      }).isPublishing
+    ).toBe(false);
+
+    // Android tags rejected on Desktop pipeline
+    expect(() =>
+      validateDesktopPublishRef({
+        eventName: 'workflow_dispatch',
+        ref: 'refs/tags/android-v1.0.4',
+        refName: 'android-v1.0.4',
+        expectedTag: 'v1.0.6',
+        publishRelease: true,
+      })
+    ).toThrow(/Android tag/i);
+
+    // Feature branch publish rejected
+    expect(() =>
+      validateDesktopPublishRef({
+        eventName: 'workflow_dispatch',
+        ref: 'refs/heads/feature/test',
+        refName: 'feature/test',
+        expectedTag: 'v1.0.6',
+        publishRelease: true,
+      })
+    ).toThrow(/non-production ref/i);
+
+    // Immutability & draft recovery checks
+    expect(evaluateDesktopVersionReleaseUpdate({ existingRelease: null, version: '1.0.6' })).toEqual({
+      action: 'create-and-upload',
+      allowClobber: false,
+    });
+    expect(
+      evaluateDesktopVersionReleaseUpdate({
+        existingRelease: { isDraft: true },
+        version: '1.0.6',
+      })
+    ).toEqual({
+      action: 'update-draft',
+      allowClobber: true,
+    });
+
+    const hashExe = 'a'.repeat(64);
+    const hashAppImage = 'b'.repeat(64);
+    const hashYml = 'c'.repeat(64);
+    const hashOther = 'd'.repeat(64);
+    const publishedManifest = {
+      version: '1.0.6',
+      gitCommit: 'abc123def456',
+      artifacts: [
+        { file: 'SKILLIQ-Desktop-Setup-1.0.6.exe', sha256: hashExe },
+        { file: 'SKILLIQ-Desktop-1.0.6-x86_64.AppImage', sha256: hashAppImage },
+        { file: 'latest.yml', sha256: hashYml },
+      ],
+    };
+
+    // 1. Exact matching multiple assets (including case-insensitive hex SHA-256) -> noop-identical
+    const exactMatch = evaluateDesktopVersionReleaseUpdate({
+      existingRelease: { isDraft: false },
+      version: '1.0.6',
+      incomingAssetChecksums: {
+        'SKILLIQ-Desktop-Setup-1.0.6.exe': hashExe.toUpperCase(),
+        'SKILLIQ-Desktop-1.0.6-x86_64.AppImage': hashAppImage,
+        'latest.yml': hashYml.toUpperCase(),
+      },
+      existingManifest: publishedManifest,
+      expectedCommit: 'abc123def456',
+    });
+    expect(exactMatch).toEqual({ action: 'noop-identical', allowClobber: false });
+
+    // Published release must NEVER permit update-draft or allowClobber: true
+    expect(exactMatch.allowClobber).toBe(false);
+    expect(exactMatch.action).not.toBe('update-draft');
+
+    // 2. Missing incoming asset (subset of published artifacts) -> reject
+    expect(() =>
+      evaluateDesktopVersionReleaseUpdate({
+        existingRelease: { isDraft: false },
+        version: '1.0.6',
+        incomingAssetChecksums: {
+          'SKILLIQ-Desktop-Setup-1.0.6.exe': hashExe,
+          'latest.yml': hashYml,
+        },
+        existingManifest: publishedManifest,
+        expectedCommit: 'abc123def456',
+      })
+    ).toThrow(/immutable/i);
+
+    // 3. Extra incoming asset -> reject
+    expect(() =>
+      evaluateDesktopVersionReleaseUpdate({
+        existingRelease: { isDraft: false },
+        version: '1.0.6',
+        incomingAssetChecksums: {
+          'SKILLIQ-Desktop-Setup-1.0.6.exe': hashExe,
+          'SKILLIQ-Desktop-1.0.6-x86_64.AppImage': hashAppImage,
+          'latest.yml': hashYml,
+          'extra-installer.deb': hashOther,
+        },
+        existingManifest: publishedManifest,
+        expectedCommit: 'abc123def456',
+      })
+    ).toThrow(/immutable/i);
+
+    // 4. Missing existing manifest asset (or missing/empty manifest) -> reject
+    expect(() =>
+      evaluateDesktopVersionReleaseUpdate({
+        existingRelease: { isDraft: false },
+        version: '1.0.6',
+        incomingAssetChecksums: {
+          'SKILLIQ-Desktop-Setup-1.0.6.exe': hashExe,
+          'SKILLIQ-Desktop-1.0.6-x86_64.AppImage': hashAppImage,
+          'latest.yml': hashYml,
+        },
+        existingManifest: {
+          version: '1.0.6',
+          gitCommit: 'abc123def456',
+          artifacts: [
+            { file: 'SKILLIQ-Desktop-Setup-1.0.6.exe', sha256: hashExe },
+            { file: 'latest.yml', sha256: hashYml },
+          ],
+        },
+        expectedCommit: 'abc123def456',
+      })
+    ).toThrow(/immutable/i);
+    expect(() =>
+      evaluateDesktopVersionReleaseUpdate({
+        existingRelease: { isDraft: false },
+        version: '1.0.6',
+        incomingAssetChecksums: { 'SKILLIQ-Desktop-Setup-1.0.6.exe': hashExe },
+        existingManifest: null,
+        expectedCommit: 'abc123def456',
+      })
+    ).toThrow(/immutable/i);
+
+    // 5. Different checksum -> reject
+    expect(() =>
+      evaluateDesktopVersionReleaseUpdate({
+        existingRelease: { isDraft: false },
+        version: '1.0.6',
+        incomingAssetChecksums: {
+          'SKILLIQ-Desktop-Setup-1.0.6.exe': hashExe,
+          'SKILLIQ-Desktop-1.0.6-x86_64.AppImage': hashOther,
+          'latest.yml': hashYml,
+        },
+        existingManifest: publishedManifest,
+        expectedCommit: 'abc123def456',
+      })
+    ).toThrow(/immutable/i);
+
+    // 6. Duplicate artifact filenames (in existing manifest or incoming list) -> reject
+    expect(() =>
+      evaluateDesktopVersionReleaseUpdate({
+        existingRelease: { isDraft: false },
+        version: '1.0.6',
+        incomingAssetChecksums: {
+          'SKILLIQ-Desktop-Setup-1.0.6.exe': hashExe,
+          'latest.yml': hashYml,
+        },
+        existingManifest: {
+          version: '1.0.6',
+          gitCommit: 'abc123def456',
+          artifacts: [
+            { file: 'SKILLIQ-Desktop-Setup-1.0.6.exe', sha256: hashExe },
+            { file: 'SKILLIQ-Desktop-Setup-1.0.6.exe', sha256: hashExe },
+            { file: 'latest.yml', sha256: hashYml },
+          ],
+        },
+        expectedCommit: 'abc123def456',
+      })
+    ).toThrow(/immutable/i);
+    expect(() =>
+      evaluateDesktopVersionReleaseUpdate({
+        existingRelease: { isDraft: false },
+        version: '1.0.6',
+        incomingAssetChecksums: [
+          { file: 'SKILLIQ-Desktop-Setup-1.0.6.exe', sha256: hashExe },
+          { file: 'SKILLIQ-Desktop-Setup-1.0.6.exe', sha256: hashExe },
+        ],
+        existingManifest: {
+          version: '1.0.6',
+          gitCommit: 'abc123def456',
+          artifacts: [{ file: 'SKILLIQ-Desktop-Setup-1.0.6.exe', sha256: hashExe }],
+        },
+        expectedCommit: 'abc123def456',
+      })
+    ).toThrow(/immutable/i);
+
+    // 7. Invalid, empty, prefixed, or malformed checksums and empty filenames -> reject
+    for (const badHash of ['', 'abc', 'g'.repeat(64), 'a'.repeat(63), 'a'.repeat(65), `sha256:${hashExe}`, ` ${hashExe}`]) {
+      expect(() =>
+        evaluateDesktopVersionReleaseUpdate({
+          existingRelease: { isDraft: false },
+          version: '1.0.6',
+          incomingAssetChecksums: {
+            'SKILLIQ-Desktop-Setup-1.0.6.exe': badHash,
+          },
+          existingManifest: {
+            version: '1.0.6',
+            gitCommit: 'abc123def456',
+            artifacts: [{ file: 'SKILLIQ-Desktop-Setup-1.0.6.exe', sha256: badHash }],
+          },
+          expectedCommit: 'abc123def456',
+        })
+      ).toThrow(/immutable/i);
+    }
+    expect(() =>
+      evaluateDesktopVersionReleaseUpdate({
+        existingRelease: { isDraft: false },
+        version: '1.0.6',
+        incomingAssetChecksums: { '': hashExe },
+        existingManifest: {
+          version: '1.0.6',
+          gitCommit: 'abc123def456',
+          artifacts: [{ file: '', sha256: hashExe }],
+        },
+        expectedCommit: 'abc123def456',
+      })
+    ).toThrow(/immutable/i);
+
+    // 8. Different or missing commit -> reject
+    expect(() =>
+      evaluateDesktopVersionReleaseUpdate({
+        existingRelease: { isDraft: false },
+        version: '1.0.6',
+        incomingAssetChecksums: {
+          'SKILLIQ-Desktop-Setup-1.0.6.exe': hashExe,
+          'SKILLIQ-Desktop-1.0.6-x86_64.AppImage': hashAppImage,
+          'latest.yml': hashYml,
+        },
+        existingManifest: publishedManifest,
+        expectedCommit: '999999999999',
+      })
+    ).toThrow(/immutable/i);
+    expect(() =>
+      evaluateDesktopVersionReleaseUpdate({
+        existingRelease: { isDraft: false },
+        version: '1.0.6',
+        incomingAssetChecksums: {
+          'SKILLIQ-Desktop-Setup-1.0.6.exe': hashExe,
+          'SKILLIQ-Desktop-1.0.6-x86_64.AppImage': hashAppImage,
+          'latest.yml': hashYml,
+        },
+        existingManifest: publishedManifest,
+        expectedCommit: '',
+      })
+    ).toThrow(/immutable/i);
+
+    // 9. Different version -> reject
+    expect(() =>
+      evaluateDesktopVersionReleaseUpdate({
+        existingRelease: { isDraft: false },
+        version: '1.0.7',
+        incomingAssetChecksums: {
+          'SKILLIQ-Desktop-Setup-1.0.6.exe': hashExe,
+          'SKILLIQ-Desktop-1.0.6-x86_64.AppImage': hashAppImage,
+          'latest.yml': hashYml,
+        },
+        existingManifest: publishedManifest,
+        expectedCommit: 'abc123def456',
+      })
+    ).toThrow(/immutable/i);
+    expect(() =>
+      evaluateDesktopVersionReleaseUpdate({
+        existingRelease: { isDraft: undefined },
+        version: '1.0.6',
+        incomingAssetChecksums: {
+          'SKILLIQ-Desktop-Setup-1.0.6.exe': hashExe,
+          'SKILLIQ-Desktop-1.0.6-x86_64.AppImage': hashAppImage,
+          'latest.yml': hashYml,
+        },
+        existingManifest: publishedManifest,
+        expectedCommit: 'abc123def456',
+      })
+    ).toThrow(/immutable/i);
+
+    // Workflow tamper detection
+    const releaseRaw = fs.readFileSync(
+      path.join(process.cwd(), '.github/workflows/release.yml'),
+      'utf8'
+    );
+    expect(() =>
+      runVerifyWorkflows({
+        rootDir: process.cwd(),
+        releaseContent: releaseRaw.replace('environment:\n      name: desktop-production', ''),
+      })
+    ).toThrow(/desktop-production/i);
+    expect(() =>
+      runVerifyWorkflows({
+        rootDir: process.cwd(),
+        releaseContent: `${releaseRaw}\n        git tag -f "$TAG_NAME"\n`,
+      })
+    ).toThrow(/git tag -f/i);
+    expect(() =>
+      runVerifyWorkflows({
+        rootDir: process.cwd(),
+        releaseContent: `${releaseRaw}\n        git push --force origin "refs/tags/\${TAG_NAME}"\n`,
+      })
+    ).toThrow(/force-push/i);
+    expect(() =>
+      runVerifyWorkflows({
+        rootDir: process.cwd(),
+        releaseContent: releaseRaw.replace(
+          'actions/checkout@11d5960a326750d5838078e36cf38b85af677262',
+          'actions/checkout@v4'
+        ),
+      })
+    ).toThrow(/unpinned/i);
   });
 });

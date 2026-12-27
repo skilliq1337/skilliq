@@ -1,0 +1,31 @@
+name: Release Please — Automated Version PRs
+
+# Opens/updates reviewable Release PRs for Desktop and Android independently
+# using Conventional Commits. Never builds binaries, never accesses signing
+# secrets, and never publishes GitHub Releases automatically.
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: release-please
+  cancel-in-progress: false
+
+jobs:
+  release-please:
+    name: Open or Update Independent Release PRs
+    runs-on: ubuntu-latest
+    steps:
+      - name: Run Release Please (PR-only, no auto GitHub Release)
+        uses: googleapis/release-please-action@c2a5a2bd6a758a0937f1ddb1e8950609867ed15c # v4.3.0
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+          skip-github-release: true

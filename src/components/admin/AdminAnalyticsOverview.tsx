@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -28,6 +28,7 @@ import { useI18n } from '../../i18n/index.tsx';
 import { APP_VERSION } from '../../lib/desktopBridge.ts';
 import { sendAdminPushNotification } from '../../lib/firestoreService.ts';
 import { isProjectCourse } from '../../shared/learning.ts';
+import { STABLE_ANDROID_MANIFEST_URL } from '../../shared/platforms.ts';
 import {
   buildSmartAnalytics,
   formatStudySecondsCompact,
@@ -48,8 +49,6 @@ import type {
   UserTelemetry,
   VideoIssueReport,
 } from '../../shared/types.ts';
-
-const DEFAULT_LATEST_ANDROID_VERSION = '1.0.4';
 
 type UserFilter = 'all' | 'web' | 'desktop' | 'android' | 'all3' | 'outdated' | 'active7d';
 type PushAudience =
@@ -121,8 +120,34 @@ export function AdminAnalyticsOverview({
     platformSettings?.minAppVersionDesktop?.trim() || APP_VERSION
   );
   const [latestAndroidTarget, setLatestAndroidTarget] = useState(
-    platformSettings?.minAppVersionAndroid?.trim() || DEFAULT_LATEST_ANDROID_VERSION
+    platformSettings?.minAppVersionAndroid?.trim() || ''
   );
+
+  useEffect(() => {
+    const pinned = platformSettings?.minAppVersionAndroid?.trim();
+    if (pinned) {
+      setLatestAndroidTarget(pinned);
+      return;
+    }
+    let cancelled = false;
+    fetch(STABLE_ANDROID_MANIFEST_URL, {
+      cache: 'no-store',
+      headers: { Accept: 'application/json' },
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { version?: unknown } | null) => {
+        const fetchedVersion = typeof data?.version === 'string' ? data.version.trim() : '';
+        if (!cancelled && fetchedVersion) {
+          setLatestAndroidTarget((prev) => prev.trim() || fetchedVersion);
+        }
+      })
+      .catch(() => {
+        // Keep empty safe value when remote manifest is unreachable
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [platformSettings?.minAppVersionAndroid]);
   const [userFilter, setUserFilter] = useState<UserFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedUids, setSelectedUids] = useState<string[]>([]);
@@ -184,7 +209,7 @@ export function AdminAnalyticsOverview({
         certificates,
         enrollments,
         latestDesktopVersion: latestDesktopTarget.trim() || APP_VERSION,
-        latestAndroidVersion: latestAndroidTarget.trim() || DEFAULT_LATEST_ANDROID_VERSION,
+        latestAndroidVersion: latestAndroidTarget.trim(),
       }),
     [
       students,

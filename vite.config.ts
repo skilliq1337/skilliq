@@ -8,6 +8,11 @@ import {
   getChangelogEntryForVersion,
   resolveChangelogEntryForVersion,
 } from './src/shared/changelog.ts';
+import {
+  MARKETING_RELEASE_NAME,
+  MARKETING_RELEASE_STAGE,
+  MARKETING_RELEASE_VERSION,
+} from './src/shared/versioning.ts';
 
 function readRecentGitHighlights(maxCount = 8): string[] {
   try {
@@ -39,7 +44,7 @@ export default defineConfig(({ mode }) => {
   const isElectronBuild =
     mode === 'electron' || process.env.BUILD_TARGET === 'electron';
 
-  let packageVersion = '1.0.4';
+  let packageVersion = '0.0.0-unknown';
   try {
     const pkg = JSON.parse(
       fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf8')
@@ -69,6 +74,9 @@ export default defineConfig(({ mode }) => {
     base: '/',
     define: {
       __SKILLIQ_APP_VERSION__: JSON.stringify(packageVersion),
+      __SKILLIQ_DISPLAY_VERSION__: JSON.stringify(MARKETING_RELEASE_VERSION),
+      __SKILLIQ_RELEASE_LABEL__: JSON.stringify(MARKETING_RELEASE_NAME),
+      __SKILLIQ_RELEASE_STAGE__: JSON.stringify(MARKETING_RELEASE_STAGE),
       __SKILLIQ_BUILD_ID__: JSON.stringify(resolvedBuildId),
       __SKILLIQ_BUILD_TIME__: JSON.stringify(buildTimeIso),
       __SKILLIQ_WHATS_NEW__: JSON.stringify(changelogEntry),
@@ -162,6 +170,9 @@ export default defineConfig(({ mode }) => {
               JSON.stringify(
                 {
                   version: packageVersion,
+                  displayVersion: MARKETING_RELEASE_VERSION,
+                  releaseLabel: MARKETING_RELEASE_NAME,
+                  stage: MARKETING_RELEASE_STAGE,
                   buildId: resolvedBuildId,
                   builtAt: buildTimeIso,
                   whatsNew: changelogEntry,

@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "description": "Permanent monotonic floor for Android versionCode. Never lower this value.",
+  "android": {
+    "packageName": "edu.skilliq.mobile",
+    "lastPublishedVersion": "1.0.4",
+    "lastPublishedVersionCode": 10004,
+    "minNextVersionCode": 10005
+  }
+}

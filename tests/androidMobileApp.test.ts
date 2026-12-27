@@ -9,6 +9,7 @@ import {
 } from '../apps/mobile/src/config/firebaseMobileConfig.ts';
 import { buildMobileShellDescriptor } from '../apps/mobile/src/screens/MobileAppFoundation.tsx';
 import {
+  assertMonotonicVersionCode,
   buildAndroidStableDownloadUrls,
   computeCrc32,
   computeExpectedVersionCode,
@@ -16,15 +17,21 @@ import {
   getUnpinnedWorkflowActions,
   hasInterpolatedGitRefInRunBlocks,
   hasWorkflowJobEnvironment,
+  inspectPublishedAndroidReleases,
+  parseAndValidateReleaseFloor,
   parseAndroidTag,
   parseApkSignerOutput,
   planAliasPromotion,
+  resolveEffectiveRemoteAndroidManifest,
   runGenerateAndroidManifest,
   runVerifyAndroidArtifacts,
   runVerifyAndroidVersion,
   runVerifyAndroidWorkflow,
+  selectLatestPublishedAndroidTag,
   validateExpectedSignerSha256,
   validatePublishRef,
+  validatePublishedAndroidReleaseHistory,
+  validateRemoteAndroidManifest,
   verifyAndroidBundleFirebaseConfig,
   verifyProductionSigningIdentity,
   verifyUploadedReleaseAssets,
@@ -293,6 +300,9 @@ describe('Android Mobile App Readiness & Release Isolation', () => {
     const { tmpDir, manifest } = makeTempReleaseFixture();
     try {
       expect(manifest.aliasTag).toBe('android-latest');
+      expect(manifest.displayVersion).toBe('1.0.0');
+      expect(manifest.releaseLabel).toBe('SKILLIQ 1.0.0 GA');
+      expect(manifest.stage).toBe('GA');
       expect(manifest.signerSha256).toBe(PROD_SHA256);
       expect(manifest.gitCommit).toBe(SAMPLE_COMMIT);
 
@@ -1177,6 +1187,28 @@ describe('Android Mobile App Readiness & Release Isolation', () => {
     // No self-trust SIGNER_SHA256 fallback anywhere
     expect(raw).not.toContain('CHECK_SHA="$SIGNER_SHA256"');
     expect(raw).not.toContain('elif [ -n "$SIGNER_SHA256" ]');
+
+    // Removing strict remote manifest requirement or versioned/alias multi-source checks from publish job MUST fail verification
+    const withoutPublishRemoteCheck2 = raw.replace(
+      'MONO_ARGS=(--version-code "$VERSION_CODE" --commit "$TARGET_COMMIT_FULL" --require-remote-manifest true)',
+      'MONO_ARGS=(--version-code "$VERSION_CODE" --commit "$TARGET_COMMIT_FULL")'
+    );
+    expect(withoutPublishRemoteCheck2).not.toBe(raw);
+    expect(() => runVerifyAndroidWorkflow({ workflowContent: withoutPublishRemoteCheck2 })).toThrow(
+      /publish-android-release.*--require-remote-manifest true/i
+    );
+
+    const withoutPublishVersionedCheck = raw.replace(
+      'MONO_ARGS+=(--versioned-manifest-file "${MONO_WORK_DIR}/versioned/android-manifest.json")',
+      'MONO_ARGS+=(--remote-manifest-file "${MONO_WORK_DIR}/versioned/android-manifest.json")'
+    );
+    expect(withoutPublishVersionedCheck).not.toBe(raw);
+    expect(() => runVerifyAndroidWorkflow({ workflowContent: withoutPublishVersionedCheck })).toThrow(
+      /verify job must inspect both versioned releases and android-latest/i
+    );
+
+    // Passing runVerifyAndroidWorkflow succeeds on actual workflow
+    expect(runVerifyAndroidWorkflow({ workflowContent: raw }).ok).toBe(true);
   });
 
   it('requires valid ANDROID_SIGNING_CERT_SHA256 for every production signing/publishing mode including APK-only and AAB-only', () => {
@@ -1423,5 +1455,829 @@ describe('Android Mobile App Readiness & Release Isolation', () => {
         requireExpectedSha256: true,
       }).signerSha256
     ).toBe(PROD_SHA256);
+  });
+
+  it('enforces strictly monotonic Android versionCode against committed floor and published manifests', () => {
+    const validRemoteManifest = {
+      schemaVersion: 1,
+      packageName: 'edu.skilliq.mobile',
+      version: '1.0.4',
+      versionCode: 10004,
+      gitCommit: SAMPLE_COMMIT,
+    };
+
+    // 1. Candidate 10003 rejected (below lastPublishedVersionCode 10004)
+    expect(() =>
+      assertMonotonicVersionCode({
+        versionCode: 10003,
+        lastPublishedVersionCode: 10004,
+        minNextVersionCode: 10005,
+      })
+    ).toThrow(/below committed floor/i);
+
+    // 2. Candidate 10004 rejected when remote manifest is unavailable
+    expect(() =>
+      assertMonotonicVersionCode({
+        versionCode: 10004,
+        lastPublishedVersionCode: 10004,
+        minNextVersionCode: 10005,
+        remoteManifest: null,
+        currentCommit: SAMPLE_COMMIT,
+      })
+    ).toThrow(/reuse blocked.*without a validated matching remote manifest/i);
+
+    // 3. Candidate 10004 rejected on a different commit
+    expect(() =>
+      assertMonotonicVersionCode({
+        versionCode: 10004,
+        lastPublishedVersionCode: 10004,
+        minNextVersionCode: 10005,
+        remoteManifest: validRemoteManifest,
+        currentCommit: 'ffffffffffffffffffffffffffffffffffffffff',
+      })
+    ).toThrow(/reuse blocked.*different commit/i);
+
+    // 4. Candidate 10004 accepted ONLY for exact remote versionCode and exact same commit
+    expect(
+      assertMonotonicVersionCode({
+        versionCode: 10004,
+        lastPublishedVersionCode: 10004,
+        minNextVersionCode: 10005,
+        remoteManifest: validRemoteManifest,
+        currentCommit: SAMPLE_COMMIT.toUpperCase(),
+        requireRemoteManifest: true,
+      })
+    ).toMatchObject({
+      ok: true,
+      mode: 'same-commit-rebuild',
+      versionCode: 10004,
+      remoteVersionCode: 10004,
+      remoteValidated: true,
+    });
+
+    // 5. Candidate 10005 accepted as a local new release when remote manifest is unavailable
+    expect(
+      assertMonotonicVersionCode({
+        versionCode: 10005,
+        lastPublishedVersionCode: 10004,
+        minNextVersionCode: 10005,
+        remoteManifest: null,
+        currentCommit: SAMPLE_COMMIT,
+        requireRemoteManifest: false,
+      })
+    ).toMatchObject({
+      ok: true,
+      mode: 'local-new-release',
+      versionCode: 10005,
+      remoteValidated: false,
+    });
+
+    // 5b. Production publish blocks 10005 if remote manifest is unavailable without verifiedFirstPublication
+    expect(() =>
+      assertMonotonicVersionCode({
+        versionCode: 10005,
+        lastPublishedVersionCode: 10004,
+        minNextVersionCode: 10005,
+        remoteManifest: null,
+        currentCommit: SAMPLE_COMMIT,
+        requireRemoteManifest: true,
+        verifiedFirstPublication: false,
+      })
+    ).toThrow(/Production publication blocked/i);
+
+    // 5c. Verified first-publication allows 10005+, but still rejects 10004
+    expect(
+      assertMonotonicVersionCode({
+        versionCode: 10005,
+        lastPublishedVersionCode: 10004,
+        minNextVersionCode: 10005,
+        remoteManifest: null,
+        currentCommit: SAMPLE_COMMIT,
+        requireRemoteManifest: true,
+        verifiedFirstPublication: true,
+      })
+    ).toMatchObject({ ok: true, mode: 'verified-first-publication', versionCode: 10005 });
+    expect(() =>
+      assertMonotonicVersionCode({
+        versionCode: 10004,
+        lastPublishedVersionCode: 10004,
+        minNextVersionCode: 10005,
+        remoteManifest: null,
+        currentCommit: SAMPLE_COMMIT,
+        requireRemoteManifest: true,
+        verifiedFirstPublication: true,
+      })
+    ).toThrow(/reuse blocked/i);
+
+    // 6. Candidate below a higher remote versionCode rejected
+    expect(() =>
+      assertMonotonicVersionCode({
+        versionCode: 10005,
+        lastPublishedVersionCode: 10004,
+        minNextVersionCode: 10005,
+        remoteManifest: { ...validRemoteManifest, version: '1.1.0', versionCode: 10100 },
+        currentCommit: 'ffffffffffffffffffffffffffffffffffffffff',
+      })
+    ).toThrow(/below published versionCode 10100/i);
+
+    // 7. Candidate equal to remote versionCode with missing, empty, or 'unknown' commit rejected
+    for (const badRemoteCommit of [undefined, '', '   ', 'unknown']) {
+      expect(() =>
+        assertMonotonicVersionCode({
+          versionCode: 10004,
+          lastPublishedVersionCode: 10004,
+          minNextVersionCode: 10005,
+          remoteManifest: { ...validRemoteManifest, gitCommit: badRemoteCommit },
+          currentCommit: SAMPLE_COMMIT,
+        })
+      ).toThrow(/commit identity is missing/i);
+    }
+    for (const badCurrentCommit of ['', '   ', 'unknown']) {
+      expect(() =>
+        assertMonotonicVersionCode({
+          versionCode: 10004,
+          lastPublishedVersionCode: 10004,
+          minNextVersionCode: 10005,
+          remoteManifest: validRemoteManifest,
+          currentCommit: badCurrentCommit,
+        })
+      ).toThrow(/commit identity is missing/i);
+    }
+
+    // Also permits strictly greater candidate against valid remote manifest
+    expect(
+      assertMonotonicVersionCode({
+        versionCode: 10100,
+        lastPublishedVersionCode: 10004,
+        minNextVersionCode: 10005,
+        remoteManifest: validRemoteManifest,
+        currentCommit: 'ffffffffffffffffffffffffffffffffffffffff',
+        requireRemoteManifest: true,
+      })
+    ).toMatchObject({ ok: true, mode: 'new-release', versionCode: 10100 });
+
+    // Rejects explicit remoteManifestValidated: false even for higher versionCode
+    expect(() =>
+      assertMonotonicVersionCode({
+        versionCode: 10005,
+        lastPublishedVersionCode: 10004,
+        minNextVersionCode: 10005,
+        remoteManifestValidated: false,
+      })
+    ).toThrow(/retrieval or validation failed/i);
+
+    // 8. Invalid floor values, malformed/missing release-floor.json fields, and minNextVersionCode <= lastPublishedVersionCode rejected
+    expect(() => parseAndValidateReleaseFloor(null)).toThrow(/Malformed release-floor\.json/i);
+    expect(() => parseAndValidateReleaseFloor({ schemaVersion: 2, android: {} })).toThrow(/schemaVersion/i);
+    expect(() => parseAndValidateReleaseFloor({ schemaVersion: 1 })).toThrow(/missing required "android"/i);
+    expect(() =>
+      parseAndValidateReleaseFloor({
+        schemaVersion: 1,
+        android: {
+          packageName: 'com.other.app',
+          lastPublishedVersion: '1.0.4',
+          lastPublishedVersionCode: 10004,
+          minNextVersionCode: 10005,
+        },
+      })
+    ).toThrow(/packageName/i);
+    expect(() =>
+      parseAndValidateReleaseFloor({
+        schemaVersion: 1,
+        android: {
+          packageName: 'edu.skilliq.mobile',
+          lastPublishedVersion: 'bad',
+          lastPublishedVersionCode: 10004,
+          minNextVersionCode: 10005,
+        },
+      })
+    ).toThrow(/lastPublishedVersion/i);
+    expect(() =>
+      parseAndValidateReleaseFloor({
+        schemaVersion: 1,
+        android: {
+          packageName: 'edu.skilliq.mobile',
+          lastPublishedVersion: '1.0.4',
+          lastPublishedVersionCode: 0,
+          minNextVersionCode: 10005,
+        },
+      })
+    ).toThrow(/lastPublishedVersionCode/i);
+    expect(() =>
+      parseAndValidateReleaseFloor({
+        schemaVersion: 1,
+        android: {
+          packageName: 'edu.skilliq.mobile',
+          lastPublishedVersion: '1.0.4',
+          lastPublishedVersionCode: 10004,
+          minNextVersionCode: '10005' as unknown as number,
+        },
+      })
+    ).toThrow(/minNextVersionCode/i);
+    expect(() =>
+      parseAndValidateReleaseFloor({
+        schemaVersion: 1,
+        android: {
+          packageName: 'edu.skilliq.mobile',
+          lastPublishedVersion: '1.0.4',
+          lastPublishedVersionCode: 10005,
+          minNextVersionCode: 10005,
+        },
+      })
+    ).toThrow(/strictly greater/i);
+    expect(() =>
+      assertMonotonicVersionCode({
+        versionCode: 10005,
+        lastPublishedVersionCode: 10005,
+        minNextVersionCode: 10004,
+      })
+    ).toThrow(/strictly greater/i);
+    expect(() =>
+      assertMonotonicVersionCode({
+        versionCode: '10005.5',
+        lastPublishedVersionCode: 10004,
+        minNextVersionCode: 10005,
+      })
+    ).toThrow(/Invalid candidate Android versionCode/i);
+
+    // Invalid remote manifests rejected
+    expect(() => validateRemoteAndroidManifest('not-an-object')).toThrow(/Invalid remote Android manifest/i);
+    expect(() =>
+      validateRemoteAndroidManifest({ ...validRemoteManifest, packageName: 'wrong.pkg' })
+    ).toThrow(/packageName/i);
+    expect(() =>
+      validateRemoteAndroidManifest({ ...validRemoteManifest, versionCode: -1 })
+    ).toThrow(/versionCode/i);
+
+    // Tag fallback selector filters drafts/non-Android tags and picks highest SemVer
+    expect(
+      selectLatestPublishedAndroidTag([
+        { tagName: 'v1.0.6', isDraft: false },
+        { tagName: 'android-latest', isDraft: false },
+        { tagName: 'android-v1.0.6', isDraft: true },
+        { tagName: 'android-v1.0.4', isDraft: false },
+        { tagName: 'android-v1.0.5-alpha.1', isDraft: false },
+        { tagName: 'android-v1.0.5-beta.2', isDraft: false },
+        { tagName: 'android-v1.0.5', isDraft: false },
+      ])
+    ).toBe('android-v1.0.5');
+    expect(
+      selectLatestPublishedAndroidTag([
+        { tagName: 'v1.0.6', isDraft: false },
+        { tagName: 'android-v1.0.4', isDraft: true },
+      ])
+    ).toBeNull();
+
+    // Verifies committed release-floor.json passes strict schema validation cleanly
+    const rawFloor = JSON.parse(
+      fs.readFileSync(path.join(process.cwd(), 'release-floor.json'), 'utf8')
+    );
+    const validatedFloor = parseAndValidateReleaseFloor(rawFloor);
+    expect(validatedFloor.lastPublishedVersionCode).toBe(10004);
+    expect(validatedFloor.minNextVersionCode).toBe(10005);
+  });
+
+  it('compares published versioned Android releases and android-latest alias without letting a stale alias lower the floor', () => {
+    const COMMIT_A = '1111111111111111111111111111111111111111';
+    const COMMIT_B = '2222222222222222222222222222222222222222';
+    const COMMIT_C = '3333333333333333333333333333333333333333';
+
+    const manifest10004 = {
+      schemaVersion: 1,
+      packageName: 'edu.skilliq.mobile',
+      version: '1.0.4',
+      versionCode: 10004,
+      gitCommit: COMMIT_A,
+    };
+    const manifest10005 = {
+      schemaVersion: 1,
+      packageName: 'edu.skilliq.mobile',
+      version: '1.0.5',
+      versionCode: 10005,
+      gitCommit: COMMIT_B,
+    };
+    const manifest10006 = {
+      schemaVersion: 1,
+      packageName: 'edu.skilliq.mobile',
+      version: '1.0.6',
+      versionCode: 10006,
+      gitCommit: COMMIT_C,
+    };
+
+    // 1. Published android-latest is stale (10004) while newer versioned release (10005) exists
+    const staleAliasResolved = resolveEffectiveRemoteAndroidManifest({
+      versionedManifest: manifest10005,
+      aliasManifest: manifest10004,
+    });
+    expect(staleAliasResolved).toMatchObject({
+      hasRemote: true,
+      source: 'versioned',
+      versionedVersionCode: 10005,
+      aliasVersionCode: 10004,
+      effectiveVersionCode: 10005,
+      effectiveGitCommit: COMMIT_B,
+    });
+    // Stale alias commit & stale versionCode 10004 are rejected; 10005 on stale alias commit is rejected; 10006 passes
+    expect(() =>
+      assertMonotonicVersionCode({
+        versionCode: 10004,
+        lastPublishedVersionCode: 10004,
+        minNextVersionCode: 10005,
+        versionedManifest: manifest10005,
+        aliasManifest: manifest10004,
+        latestPublishedTag: 'android-v1.0.5',
+        aliasPublished: true,
+        currentCommit: COMMIT_A,
+        requireRemoteManifest: true,
+      })
+    ).toThrow(/below published versionCode 10005/i);
+    expect(() =>
+      assertMonotonicVersionCode({
+        versionCode: 10005,
+        lastPublishedVersionCode: 10004,
+        minNextVersionCode: 10005,
+        versionedManifest: manifest10005,
+        aliasManifest: manifest10004,
+        latestPublishedTag: 'android-v1.0.5',
+        aliasPublished: true,
+        currentCommit: COMMIT_A,
+        requireRemoteManifest: true,
+      })
+    ).toThrow(/reuse blocked.*different commit/i);
+    expect(
+      assertMonotonicVersionCode({
+        versionCode: 10006,
+        lastPublishedVersionCode: 10004,
+        minNextVersionCode: 10005,
+        versionedManifest: manifest10005,
+        aliasManifest: manifest10004,
+        latestPublishedTag: 'android-v1.0.5',
+        aliasPublished: true,
+        currentCommit: COMMIT_C,
+        requireRemoteManifest: true,
+      })
+    ).toMatchObject({
+      ok: true,
+      mode: 'new-release',
+      effectiveSource: 'versioned',
+      versionedVersionCode: 10005,
+      aliasVersionCode: 10004,
+      remoteVersionCode: 10005,
+    });
+
+    // 2. Alias is newer (10006) than highest versioned release (10005)
+    const newerAliasResolved = resolveEffectiveRemoteAndroidManifest({
+      versionedManifest: manifest10005,
+      aliasManifest: manifest10006,
+    });
+    expect(newerAliasResolved).toMatchObject({
+      hasRemote: true,
+      source: 'alias',
+      versionedVersionCode: 10005,
+      aliasVersionCode: 10006,
+      effectiveVersionCode: 10006,
+      effectiveGitCommit: COMMIT_C,
+    });
+    expect(() =>
+      assertMonotonicVersionCode({
+        versionCode: 10005,
+        lastPublishedVersionCode: 10004,
+        minNextVersionCode: 10005,
+        versionedManifest: manifest10005,
+        aliasManifest: manifest10006,
+        latestPublishedTag: 'android-v1.0.5',
+        aliasPublished: true,
+        currentCommit: COMMIT_B,
+        requireRemoteManifest: true,
+      })
+    ).toThrow(/below published versionCode 10006/i);
+
+    // 3. Same-commit rebuild allowed ONLY when selected effective highest manifest proves exact versionCode and commit
+    expect(
+      assertMonotonicVersionCode({
+        versionCode: 10005,
+        lastPublishedVersionCode: 10004,
+        minNextVersionCode: 10005,
+        versionedManifest: manifest10005,
+        aliasManifest: manifest10004,
+        latestPublishedTag: 'android-v1.0.5',
+        aliasPublished: true,
+        currentCommit: COMMIT_B,
+        requireRemoteManifest: true,
+      })
+    ).toMatchObject({
+      ok: true,
+      mode: 'same-commit-rebuild',
+      effectiveSource: 'versioned',
+      remoteVersionCode: 10005,
+    });
+    expect(
+      assertMonotonicVersionCode({
+        versionCode: 10006,
+        lastPublishedVersionCode: 10004,
+        minNextVersionCode: 10005,
+        versionedManifest: manifest10005,
+        aliasManifest: manifest10006,
+        latestPublishedTag: 'android-v1.0.5',
+        aliasPublished: true,
+        currentCommit: COMMIT_C,
+        requireRemoteManifest: true,
+      })
+    ).toMatchObject({
+      ok: true,
+      mode: 'same-commit-rebuild',
+      effectiveSource: 'alias',
+      remoteVersionCode: 10006,
+    });
+
+    // Reject reuse against effective highest version on a different commit
+    expect(() =>
+      assertMonotonicVersionCode({
+        versionCode: 10006,
+        lastPublishedVersionCode: 10004,
+        minNextVersionCode: 10005,
+        versionedManifest: manifest10005,
+        aliasManifest: manifest10006,
+        latestPublishedTag: 'android-v1.0.5',
+        aliasPublished: true,
+        currentCommit: COMMIT_A,
+        requireRemoteManifest: true,
+      })
+    ).toThrow(/reuse blocked.*different commit/i);
+
+    // Also reject rebuild if versioned and alias share same highest versionCode with conflicting commits
+    expect(() =>
+      assertMonotonicVersionCode({
+        versionCode: 10005,
+        lastPublishedVersionCode: 10004,
+        minNextVersionCode: 10005,
+        versionedManifest: manifest10005,
+        aliasManifest: { ...manifest10005, gitCommit: COMMIT_A },
+        latestPublishedTag: 'android-v1.0.5',
+        aliasPublished: true,
+        currentCommit: COMMIT_B,
+        requireRemoteManifest: true,
+      })
+    ).toThrow(/conflicting or incomplete commit identities/i);
+
+    // 4. Latest versioned release manifest is missing or invalid -> block publication
+    expect(() =>
+      assertMonotonicVersionCode({
+        versionCode: 10006,
+        lastPublishedVersionCode: 10004,
+        minNextVersionCode: 10005,
+        versionedManifest: null,
+        aliasManifest: manifest10004,
+        latestPublishedTag: 'android-v1.0.5',
+        aliasPublished: true,
+        currentCommit: COMMIT_C,
+        requireRemoteManifest: true,
+      })
+    ).toThrow(/Published versioned Android release android-v1\.0\.5 exists.*missing, malformed, or inaccessible/i);
+    expect(() =>
+      resolveEffectiveRemoteAndroidManifest({
+        versionedManifest: { ...manifest10005, versionCode: 'bad' as unknown as number },
+        aliasManifest: manifest10004,
+      })
+    ).toThrow(/remote manifest versionCode/i);
+    expect(() =>
+      assertMonotonicVersionCode({
+        versionCode: 10006,
+        lastPublishedVersionCode: 10004,
+        minNextVersionCode: 10005,
+        versionedManifest: manifest10005,
+        aliasManifest: null,
+        latestPublishedTag: 'android-v1.0.5',
+        aliasPublished: true,
+        currentCommit: COMMIT_C,
+        requireRemoteManifest: true,
+      })
+    ).toThrow(/Published android-latest alias exists.*missing, malformed, or inaccessible/i);
+
+    // 5. Truncated release list (1000 or more results) fails closed and never claims first publication
+    const manyReleases = Array.from({ length: 1000 }, (_, i) => ({
+      tagName: `v1.0.${i}`,
+      isDraft: false,
+    }));
+    const truncatedInspection = inspectPublishedAndroidReleases(manyReleases);
+    expect(truncatedInspection).toEqual({
+      latestTag: null,
+      latestManifest: null,
+      publishedCount: 0,
+      totalReleasesInspected: 1000,
+      truncated: true,
+      validatedHistory: null,
+    });
+    expect(() =>
+      assertMonotonicVersionCode({
+        versionCode: 10005,
+        lastPublishedVersionCode: 10004,
+        minNextVersionCode: 10005,
+        releaseListTruncated: true,
+        verifiedFirstPublication: true,
+        currentCommit: COMMIT_B,
+        requireRemoteManifest: true,
+      })
+    ).toThrow(/truncated/i);
+
+    // 6. Complete non-truncated listing with zero published versioned releases and no published alias allows verified first-publication (>= minNextVersionCode only)
+    const emptyInspection = inspectPublishedAndroidReleases([
+      { tagName: 'v1.0.6', isDraft: false },
+      { tagName: 'android-v1.0.5', isDraft: true },
+    ]);
+    expect(emptyInspection).toEqual({
+      latestTag: null,
+      latestManifest: null,
+      publishedCount: 0,
+      totalReleasesInspected: 2,
+      truncated: false,
+      validatedHistory: null,
+    });
+    expect(
+      assertMonotonicVersionCode({
+        versionCode: 10005,
+        lastPublishedVersionCode: 10004,
+        minNextVersionCode: 10005,
+        latestPublishedTag: '',
+        aliasPublished: false,
+        releaseListTruncated: false,
+        verifiedFirstPublication: true,
+        currentCommit: COMMIT_B,
+        requireRemoteManifest: true,
+      })
+    ).toMatchObject({ ok: true, mode: 'verified-first-publication', versionCode: 10005 });
+
+    // Refuses verifiedFirstPublication if published alias or versioned tag actually exists
+    expect(() =>
+      assertMonotonicVersionCode({
+        versionCode: 10005,
+        lastPublishedVersionCode: 10004,
+        minNextVersionCode: 10005,
+        aliasManifest: manifest10004,
+        aliasPublished: true,
+        releaseListTruncated: false,
+        verifiedFirstPublication: true,
+        currentCommit: COMMIT_B,
+        requireRemoteManifest: true,
+      })
+    ).toThrow(/Invalid verifiedFirstPublication state/i);
+  });
+
+  it('requires remote manifest schemaVersion === 1, tag/manifest version equality, and monotonic SemVer-ordered versionCodes across release history', () => {
+    const COMMIT_1 = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const COMMIT_2 = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+    const COMMIT_3 = 'cccccccccccccccccccccccccccccccccccccccc';
+
+    const baseManifest = {
+      schemaVersion: 1,
+      packageName: 'edu.skilliq.mobile',
+      version: '1.0.4',
+      versionCode: 10004,
+      gitCommit: COMMIT_1,
+    };
+
+    // 1. schemaVersion === 1 required strictly (reject 2, 0, strings, floats, booleans, null/undefined)
+    for (const badSchemaVersion of [2, 0, -1, 1.5, '1', '2', true, null, undefined, {}]) {
+      expect(() =>
+        validateRemoteAndroidManifest({
+          ...baseManifest,
+          schemaVersion: badSchemaVersion as unknown as number,
+        })
+      ).toThrow(/Unsupported remote Android manifest schemaVersion/i);
+    }
+
+    // Strict packageName, SemVer, versionCode, and gitCommit validation preserved
+    expect(() =>
+      validateRemoteAndroidManifest({ ...baseManifest, version: '1.0' })
+    ).toThrow(/Expected SemVer string/i);
+    expect(() =>
+      validateRemoteAndroidManifest({ ...baseManifest, gitCommit: 12345 as unknown as string })
+    ).toThrow(/gitCommit/i);
+
+    // 2. Tag / manifest SemVer equality
+    expect(
+      validateRemoteAndroidManifest(baseManifest, { expectedTag: 'android-v1.0.4' })
+    ).toMatchObject({ schemaVersion: 1, version: '1.0.4', versionCode: 10004 });
+
+    expect(
+      validateRemoteAndroidManifest(
+        { ...baseManifest, version: '1.0.5-beta.1', versionCode: 10025 },
+        { expectedTag: 'android-v1.0.5-beta.1' }
+      )
+    ).toMatchObject({ version: '1.0.5-beta.1', versionCode: 10025 });
+
+    expect(() =>
+      validateRemoteAndroidManifest(
+        { ...baseManifest, version: '1.0.4' },
+        { expectedTag: 'android-v1.0.5' }
+      )
+    ).toThrow(/tag\/manifest version mismatch/i);
+
+    expect(() =>
+      assertMonotonicVersionCode({
+        versionCode: 10006,
+        lastPublishedVersionCode: 10004,
+        minNextVersionCode: 10005,
+        versionedManifest: { ...baseManifest, version: '1.0.4', versionCode: 10005 },
+        latestPublishedTag: 'android-v1.0.5',
+        currentCommit: COMMIT_3,
+        requireRemoteManifest: true,
+      })
+    ).toThrow(/tag\/manifest version mismatch/i);
+
+    // 3. Multiple published releases: SemVer ordering allows non-formula versionCode jumps (does NOT equate SemVer and versionCode)
+    const validSeries = [
+      {
+        tagName: 'android-v1.0.4',
+        isDraft: false,
+        manifest: {
+          schemaVersion: 1,
+          packageName: 'edu.skilliq.mobile',
+          version: '1.0.4',
+          versionCode: 10004,
+          gitCommit: COMMIT_1,
+        },
+      },
+      {
+        tagName: 'android-v1.0.5',
+        isDraft: false,
+        manifest: {
+          schemaVersion: 1,
+          packageName: 'edu.skilliq.mobile',
+          version: '1.0.5',
+          versionCode: 10025,
+          gitCommit: COMMIT_2,
+        },
+      },
+      {
+        tagName: 'android-v1.0.6-beta.1',
+        isDraft: false,
+        manifest: {
+          schemaVersion: 1,
+          packageName: 'edu.skilliq.mobile',
+          version: '1.0.6-beta.1',
+          versionCode: 10030,
+          gitCommit: COMMIT_3,
+        },
+      },
+      // Draft with no manifest is safely ignored
+      { tagName: 'android-v1.0.6', isDraft: true, manifest: null },
+    ];
+    const validatedSeries = validatePublishedAndroidReleaseHistory(validSeries);
+    expect(validatedSeries).toMatchObject({
+      ok: true,
+      latestTag: 'android-v1.0.6-beta.1',
+      highestVersionCode: 10030,
+    });
+    expect(
+      inspectPublishedAndroidReleases(validSeries, { requireManifests: true })
+    ).toMatchObject({
+      latestTag: 'android-v1.0.6-beta.1',
+      publishedCount: 3,
+      truncated: false,
+    });
+
+    // Rejects lower SemVer release with a higher versionCode than a newer SemVer release
+    expect(() =>
+      validatePublishedAndroidReleaseHistory([
+        {
+          tagName: 'android-v1.0.4',
+          isDraft: false,
+          manifest: {
+            schemaVersion: 1,
+            packageName: 'edu.skilliq.mobile',
+            version: '1.0.4',
+            versionCode: 10007,
+            gitCommit: COMMIT_1,
+          },
+        },
+        {
+          tagName: 'android-v1.0.5',
+          isDraft: false,
+          manifest: {
+            schemaVersion: 1,
+            packageName: 'edu.skilliq.mobile',
+            version: '1.0.5',
+            versionCode: 10005,
+            gitCommit: COMMIT_2,
+          },
+        },
+      ])
+    ).toThrow(/Non-monotonic Android versionCode across published releases/i);
+
+    // Rejects duplicate versionCodes across different published versions
+    expect(() =>
+      validatePublishedAndroidReleaseHistory([
+        {
+          tagName: 'android-v1.0.4',
+          isDraft: false,
+          manifest: {
+            schemaVersion: 1,
+            packageName: 'edu.skilliq.mobile',
+            version: '1.0.4',
+            versionCode: 10005,
+            gitCommit: COMMIT_1,
+          },
+        },
+        {
+          tagName: 'android-v1.0.5',
+          isDraft: false,
+          manifest: {
+            schemaVersion: 1,
+            packageName: 'edu.skilliq.mobile',
+            version: '1.0.5',
+            versionCode: 10005,
+            gitCommit: COMMIT_2,
+          },
+        },
+      ])
+    ).toThrow(/Duplicate Android versionCode 10005 across different published versions/i);
+
+    // Fails closed if any published Android versioned release lacks a valid manifest or has version mismatch
+    expect(() =>
+      inspectPublishedAndroidReleases(
+        [
+          {
+            tagName: 'android-v1.0.4',
+            isDraft: false,
+            manifest: {
+              schemaVersion: 1,
+              packageName: 'edu.skilliq.mobile',
+              version: '1.0.4',
+              versionCode: 10004,
+              gitCommit: COMMIT_1,
+            },
+          },
+          { tagName: 'android-v1.0.5', isDraft: false },
+        ],
+        { requireManifests: true }
+      )
+    ).toThrow(/missing its android-manifest\.json/i);
+
+    expect(() =>
+      validatePublishedAndroidReleaseHistory([
+        {
+          tagName: 'android-v1.0.4',
+          isDraft: false,
+          manifest: {
+            schemaVersion: 1,
+            packageName: 'edu.skilliq.mobile',
+            version: '1.0.4',
+            versionCode: 10004,
+            gitCommit: COMMIT_1,
+          },
+        },
+        {
+          tagName: 'android-v1.0.5',
+          isDraft: false,
+          manifest: {
+            schemaVersion: 1,
+            packageName: 'edu.skilliq.mobile',
+            version: '1.0.4',
+            versionCode: 10005,
+            gitCommit: COMMIT_2,
+          },
+        },
+      ])
+    ).toThrow(/tag\/manifest version mismatch/i);
+
+    // Preserves stale-alias protection & same-commit rebuild when validating full release history
+    const staleAlias = {
+      schemaVersion: 1,
+      packageName: 'edu.skilliq.mobile',
+      version: '1.0.4',
+      versionCode: 10004,
+      gitCommit: COMMIT_1,
+    };
+    expect(() =>
+      assertMonotonicVersionCode({
+        versionCode: 10030,
+        lastPublishedVersionCode: 10004,
+        minNextVersionCode: 10005,
+        publishedVersionedReleases: validSeries,
+        aliasManifest: staleAlias,
+        aliasPublished: true,
+        currentCommit: COMMIT_1,
+        requireRemoteManifest: true,
+      })
+    ).toThrow(/reuse blocked.*different commit/i);
+
+    expect(
+      assertMonotonicVersionCode({
+        versionCode: 10030,
+        lastPublishedVersionCode: 10004,
+        minNextVersionCode: 10005,
+        publishedVersionedReleases: validSeries,
+        aliasManifest: staleAlias,
+        aliasPublished: true,
+        currentCommit: COMMIT_3,
+        requireRemoteManifest: true,
+      })
+    ).toMatchObject({
+      ok: true,
+      mode: 'same-commit-rebuild',
+      effectiveSource: 'versioned',
+      remoteVersionCode: 10030,
+    });
   });
 });

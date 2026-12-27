@@ -66,6 +66,7 @@ jobs:
         id: version
         shell: bash
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           EVENT_NAME: ${{ github.event_name }}
           GITHUB_REF_FULL: ${{ github.ref }}
           GITHUB_REF_NAME_VAL: ${{ github.ref_name }}
@@ -78,6 +79,7 @@ jobs:
           fi
           echo "$OUT"
           GIT_TAG="$(node -e 'console.log(JSON.parse(process.argv[1]).gitTag)' "$OUT")"
+          VERSION_CODE_VAL="$(node -e 'console.log(JSON.parse(process.argv[1]).versionCode)' "$OUT")"
           node scripts/android-release-tools.mjs validate-publish-ref \
             --event-name "$EVENT_NAME" \
             --ref "$GITHUB_REF_FULL" \
@@ -85,8 +87,72 @@ jobs:
             --expected-tag "$GIT_TAG" \
             --publish-release "$PUBLISH_RELEASE"
           node scripts/android-release-tools.mjs verify-android-workflow
+
+          IS_PUBLISH="false"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$PUBLISH_RELEASE" = "true" ]; then
+            IS_PUBLISH="true"
+          fi
+
+          MONO_WORK_DIR="$(mktemp -d)"
+          trap 'rm -rf "$MONO_WORK_DIR"' EXIT
+          MONO_ARGS=(--version-code "$VERSION_CODE_VAL" --commit "${GITHUB_SHA:-}" --require-remote-manifest "$IS_PUBLISH")
+
+          LIST_LOOKUP_OK="false"
+          ALIAS_LOOKUP_OK="false"
+          LIST_TRUNCATED="false"
+          LATEST_TAG=""
+          ALIAS_PUBLISHED="false"
+
+          LIST_EXIT=0
+          gh release list --limit 1000 --json tagName,isDraft > "${MONO_WORK_DIR}/releases.json" 2>"${MONO_WORK_DIR}/releases.err" || LIST_EXIT=$?
+          if [ "$LIST_EXIT" -eq 0 ]; then
+            LIST_LOOKUP_OK="true"
+            RELEASE_SUMMARY="$(node scripts/android-release-tools.mjs select-latest-android-tag --releases-file "${MONO_WORK_DIR}/releases.json")"
+            LATEST_TAG="$(node -e 'console.log(JSON.parse(process.argv[1]).latestTag || "")' "$RELEASE_SUMMARY")"
+            LIST_TRUNCATED="$(node -e 'console.log(String(JSON.parse(process.argv[1]).truncated === true))' "$RELEASE_SUMMARY")"
+            MONO_ARGS+=(--release-list-truncated "$LIST_TRUNCATED")
+            if [ -n "$LATEST_TAG" ]; then
+              MONO_ARGS+=(--latest-published-tag "$LATEST_TAG")
+              if gh release download "$LATEST_TAG" --pattern "android-manifest.json" --dir "${MONO_WORK_DIR}/versioned" >/dev/null 2>"${MONO_WORK_DIR}/dl-versioned.err"; then
+                MONO_ARGS+=(--versioned-manifest-file "${MONO_WORK_DIR}/versioned/android-manifest.json")
+              fi
+            fi
+          elif [ "$IS_PUBLISH" = "true" ]; then
+            echo "::error::Failed to list repository releases during publish verification: $(cat "${MONO_WORK_DIR}/releases.err")"
+            exit 1
+          else
+            echo "::warning::Could not list repository releases ($(cat "${MONO_WORK_DIR}/releases.err")); cannot verify rebuild safety against remote versioned releases."
+          fi
+
+          LATEST_EXIT=0
+          gh release view android-latest --json isDraft,assets > "${MONO_WORK_DIR}/latest.json" 2>"${MONO_WORK_DIR}/latest.err" || LATEST_EXIT=$?
+          if [ "$LATEST_EXIT" -eq 0 ]; then
+            ALIAS_LOOKUP_OK="true"
+            LATEST_IS_DRAFT="$(node -e 'console.log(String(JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")).isDraft === true))' "${MONO_WORK_DIR}/latest.json")"
+            if [ "$LATEST_IS_DRAFT" != "true" ]; then
+              ALIAS_PUBLISHED="true"
+              MONO_ARGS+=(--alias-published true)
+              if gh release download android-latest --pattern "android-manifest.json" --dir "${MONO_WORK_DIR}/alias" >/dev/null 2>"${MONO_WORK_DIR}/dl-alias.err"; then
+                MONO_ARGS+=(--alias-manifest-file "${MONO_WORK_DIR}/alias/android-manifest.json")
+              fi
+            fi
+          elif grep -qiE "release not found|HTTP 404" "${MONO_WORK_DIR}/latest.err"; then
+            ALIAS_LOOKUP_OK="true"
+            ALIAS_PUBLISHED="false"
+          elif [ "$IS_PUBLISH" = "true" ]; then
+            echo "::error::Failed to query android-latest release during publish verification: $(cat "${MONO_WORK_DIR}/latest.err")"
+            exit 1
+          else
+            echo "::warning::Live android-latest lookup failed ($(cat "${MONO_WORK_DIR}/latest.err")); cannot verify rebuild safety against alias state."
+          fi
+
+          if [ "$LIST_LOOKUP_OK" = "true" ] && [ "$ALIAS_LOOKUP_OK" = "true" ] && [ "$LIST_TRUNCATED" = "false" ] && [ -z "$LATEST_TAG" ] && [ "$ALIAS_PUBLISHED" = "false" ]; then
+            MONO_ARGS+=(--verified-first-publication true)
+          fi
+
+          node scripts/android-release-tools.mjs verify-android-version-monotonic "${MONO_ARGS[@]}"
           echo "version=$(node -e 'console.log(JSON.parse(process.argv[1]).version)' "$OUT")" >> "$GITHUB_OUTPUT"
-          echo "version_code=$(node -e 'console.log(JSON.parse(process.argv[1]).versionCode)' "$OUT")" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VERSION_CODE_VAL}" >> "$GITHUB_OUTPUT"
           echo "channel=$(node -e 'console.log(JSON.parse(process.argv[1]).channel)' "$OUT")" >> "$GITHUB_OUTPUT"
           echo "git_tag=${GIT_TAG}" >> "$GITHUB_OUTPUT"
           echo "alias_tag=$(node -e 'console.log(JSON.parse(process.argv[1]).aliasTag)' "$OUT")" >> "$GITHUB_OUTPUT"
@@ -590,6 +656,69 @@ jobs:
             --ref-name "$GITHUB_REF_NAME_VAL" \
             --expected-tag "$EXPECTED_TAG" \
             --publish-release "$PUBLISH_RELEASE"
+
+      - name: Verify production monotonic versionCode against live remote manifest
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION_CODE: ${{ needs.verify.outputs.version_code }}
+          TARGET_COMMIT: ${{ github.sha }}
+        run: |
+          TARGET_COMMIT_FULL="$(git rev-parse "${TARGET_COMMIT}^{commit}")"
+          MONO_WORK_DIR="$(mktemp -d)"
+          trap 'rm -rf "$MONO_WORK_DIR"' EXIT
+          MONO_ARGS=(--version-code "$VERSION_CODE" --commit "$TARGET_COMMIT_FULL" --require-remote-manifest true)
+
+          LATEST_TAG=""
+          LIST_TRUNCATED="false"
+          ALIAS_PUBLISHED="false"
+
+          LIST_EXIT=0
+          gh release list --limit 1000 --json tagName,isDraft > "${MONO_WORK_DIR}/releases.json" 2>"${MONO_WORK_DIR}/releases.err" || LIST_EXIT=$?
+          if [ "$LIST_EXIT" -ne 0 ]; then
+            echo "::error::Failed to list repository releases during production publish verification: $(cat "${MONO_WORK_DIR}/releases.err")"
+            exit 1
+          fi
+          RELEASE_SUMMARY="$(node scripts/android-release-tools.mjs select-latest-android-tag --releases-file "${MONO_WORK_DIR}/releases.json")"
+          LATEST_TAG="$(node -e 'console.log(JSON.parse(process.argv[1]).latestTag || "")' "$RELEASE_SUMMARY")"
+          LIST_TRUNCATED="$(node -e 'console.log(String(JSON.parse(process.argv[1]).truncated === true))' "$RELEASE_SUMMARY")"
+          MONO_ARGS+=(--release-list-truncated "$LIST_TRUNCATED")
+          if [ "$LIST_TRUNCATED" = "true" ]; then
+            echo "::error::Release listing may be truncated (>=1000 releases); failing closed during production publish verification."
+            exit 1
+          fi
+          if [ -n "$LATEST_TAG" ]; then
+            MONO_ARGS+=(--latest-published-tag "$LATEST_TAG")
+            if ! gh release download "$LATEST_TAG" --pattern "android-manifest.json" --dir "${MONO_WORK_DIR}/versioned" >/dev/null 2>"${MONO_WORK_DIR}/dl-versioned.err"; then
+              echo "::error::Published Android release ${LATEST_TAG} exists without a downloadable android-manifest.json: $(cat "${MONO_WORK_DIR}/dl-versioned.err")"
+              exit 1
+            fi
+            MONO_ARGS+=(--versioned-manifest-file "${MONO_WORK_DIR}/versioned/android-manifest.json")
+          fi
+
+          LATEST_EXIT=0
+          gh release view android-latest --json isDraft,assets > "${MONO_WORK_DIR}/latest.json" 2>"${MONO_WORK_DIR}/latest.err" || LATEST_EXIT=$?
+          if [ "$LATEST_EXIT" -eq 0 ]; then
+            LATEST_IS_DRAFT="$(node -e 'console.log(String(JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")).isDraft === true))' "${MONO_WORK_DIR}/latest.json")"
+            if [ "$LATEST_IS_DRAFT" != "true" ]; then
+              ALIAS_PUBLISHED="true"
+              MONO_ARGS+=(--alias-published true)
+              if ! gh release download android-latest --pattern "android-manifest.json" --dir "${MONO_WORK_DIR}/alias" >/dev/null 2>"${MONO_WORK_DIR}/dl-alias.err"; then
+                echo "::error::Published android-latest release exists without a downloadable android-manifest.json: $(cat "${MONO_WORK_DIR}/dl-alias.err")"
+                exit 1
+              fi
+              MONO_ARGS+=(--alias-manifest-file "${MONO_WORK_DIR}/alias/android-manifest.json")
+            fi
+          elif ! grep -qiE "release not found|HTTP 404" "${MONO_WORK_DIR}/latest.err"; then
+            echo "::error::Failed to query android-latest release during production publish verification: $(cat "${MONO_WORK_DIR}/latest.err")"
+            exit 1
+          fi
+
+          if [ -z "$LATEST_TAG" ] && [ "$ALIAS_PUBLISHED" = "false" ] && [ "$LIST_TRUNCATED" = "false" ]; then
+            MONO_ARGS+=(--verified-first-publication true)
+          fi
+
+          node scripts/android-release-tools.mjs verify-android-version-monotonic "${MONO_ARGS[@]}"
 
       - name: Download verified Android artifacts
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0

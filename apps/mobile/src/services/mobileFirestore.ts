@@ -815,7 +815,7 @@ export async function deleteMobileGroupChatRoom(room: ChatRoom, actorUid: string
 export async function upsertMobileTelemetry(uid: string, appVersion: string): Promise<void> {
   if (!uid) return;
   const now = new Date().toISOString();
-  const safeVersion = (appVersion || '1.0.4').trim().slice(0, 32);
+  const safeVersion = (appVersion || 'unknown').trim().slice(0, 32);
   let existing: UserTelemetry | null = null;
   try {
     const snap = await getDoc(doc(mobileDb, 'userTelemetry', uid));

@@ -43,6 +43,11 @@ import {
   getChangelogEntryForVersion,
   resolveChangelogEntryForVersion,
 } from './src/shared/changelog.ts';
+import {
+  MARKETING_RELEASE_NAME,
+  MARKETING_RELEASE_STAGE,
+  MARKETING_RELEASE_VERSION,
+} from './src/shared/versioning.ts';
 import type {
   CreatorChannel,
   VideoLesson,
@@ -1850,13 +1855,18 @@ export async function createBackendApp(
     try {
       if (fs.existsSync(distVersionPath)) {
         const parsed = JSON.parse(fs.readFileSync(distVersionPath, 'utf8')) as Record<string, unknown>;
-        res.json(parsed);
+        res.json({
+          displayVersion: MARKETING_RELEASE_VERSION,
+          releaseLabel: MARKETING_RELEASE_NAME,
+          stage: MARKETING_RELEASE_STAGE,
+          ...parsed,
+        });
         return;
       }
     } catch {
       // Fall back to package.json + shared changelog
     }
-    let pkgVersion = '1.0.4';
+    let pkgVersion = '0.0.0-unknown';
     try {
       const pkg = JSON.parse(
         fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf8')
@@ -1865,7 +1875,7 @@ export async function createBackendApp(
         pkgVersion = pkg.version.trim();
       }
     } catch {
-      // Keep default version fallback
+      // Keep safe unknown fallback
     }
     const buildId = (
       process.env.VERCEL_GIT_COMMIT_SHA ||
@@ -1874,6 +1884,9 @@ export async function createBackendApp(
     ).trim();
     res.json({
       version: pkgVersion,
+      displayVersion: MARKETING_RELEASE_VERSION,
+      releaseLabel: MARKETING_RELEASE_NAME,
+      stage: MARKETING_RELEASE_STAGE,
       buildId,
       whatsNew: getChangelogEntryForVersion(pkgVersion) || resolveChangelogEntryForVersion(pkgVersion),
     });

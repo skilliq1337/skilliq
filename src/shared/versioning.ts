@@ -1,5 +1,22 @@
 export type ReleaseChannel = 'latest' | 'beta' | 'alpha';
 
+/**
+ * Canonical public launch marketing identity displayed across Web, Desktop, and Android.
+ * Kept strictly separate from technical SemVer versions and Android versionCode so
+ * auto-updaters, Git tags, and store installs stay strictly monotonic.
+ */
+export const MARKETING_RELEASE_VERSION = '1.0.0';
+export const MARKETING_RELEASE_STAGE = 'GA';
+export const MARKETING_RELEASE_NAME = 'SKILLIQ 1.0.0 GA';
+
+export function formatDisplayVersion(technicalVersion?: string): string {
+  const clean = String(technicalVersion || '').trim().replace(/^v/i, '');
+  if (!clean || clean === '0.0.0-unknown' || clean === 'unknown') {
+    return MARKETING_RELEASE_NAME;
+  }
+  return `${MARKETING_RELEASE_NAME} (build ${clean})`;
+}
+
 export interface ParsedSemver {
   raw: string;
   major: number;

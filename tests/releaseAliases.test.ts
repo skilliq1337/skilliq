@@ -116,10 +116,13 @@ describe('Release Aliases, Channel Manifest & Permanent Download URLs', () => {
         gitTag: 'v1.4.0',
         repository: 'skilliq1337/skilliq',
         publishedAt: '2026-12-07T18:00:00.000Z',
-      }) as ChannelReleaseManifest;
+      }) as unknown as ChannelReleaseManifest;
 
       expect(aliasManifest.channel).toBe('latest');
       expect(aliasManifest.aliasTag).toBe('desktop-latest');
+      expect((aliasManifest as ChannelReleaseManifest & { displayVersion?: string }).displayVersion).toBe('1.0.0');
+      expect((aliasManifest as ChannelReleaseManifest & { releaseLabel?: string }).releaseLabel).toBe('SKILLIQ 1.0.0 GA');
+      expect((aliasManifest as ChannelReleaseManifest & { stage?: string }).stage).toBe('GA');
       expect(Object.keys(aliasManifest.targets)).toEqual([
         'windows-x64',
         'windows-arm64',
@@ -221,7 +224,7 @@ describe('Release Aliases, Channel Manifest & Permanent Download URLs', () => {
         version: '1.0.0',
         gitTag: 'v1.0.0',
         platforms: ['windows', 'linux'],
-      }) as ChannelReleaseManifest;
+      }) as unknown as ChannelReleaseManifest;
 
       expect(Object.keys(aliasManifest.targets)).toEqual([
         'windows-x64',

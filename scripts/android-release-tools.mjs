@@ -4,6 +4,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import zlib from 'node:zlib';
+import {
+  MARKETING_RELEASE_NAME,
+  MARKETING_RELEASE_STAGE,
+  MARKETING_RELEASE_VERSION,
+} from '../src/shared/versioning.ts';
 
 export const ANDROID_RELEASE_REPOSITORY = 'skilliq1337/skilliq';
 export const ANDROID_PACKAGE_NAME = 'edu.skilliq.mobile';
@@ -88,10 +93,85 @@ export function parseAndroidTag(tag) {
     version: versionPart,
     channel: match[4] || 'latest',
     isPrerelease: Boolean(match[4]),
+    prereleaseRev: match[4] ? Number(match[5]) : null,
     major: Number(match[1]),
     minor: Number(match[2]),
     patch: Number(match[3]),
   };
+}
+
+function compareParsedAndroidTags(a, b) {
+  if (a.major !== b.major) return a.major - b.major;
+  if (a.minor !== b.minor) return a.minor - b.minor;
+  if (a.patch !== b.patch) return a.patch - b.patch;
+  if (a.isPrerelease !== b.isPrerelease) return a.isPrerelease ? -1 : 1;
+  if (a.channel !== b.channel) return a.channel < b.channel ? -1 : 1;
+  return (a.prereleaseRev ?? 0) - (b.prereleaseRev ?? 0);
+}
+
+/**
+ * Inspects `gh release list --limit 1000 --json tagName,isDraft` output (optionally with
+ * attached manifests) and determines the highest SemVer published (non-draft) `android-v*.*.*`
+ * release tag as well as whether the listing may be truncated.
+ *
+ * When any non-draft `android-v*.*.*` entry carries a `manifest` property or
+ * `requireManifests: true` is set, every published versioned Android release is strictly
+ * validated (manifest presence, `schemaVersion === 1`, tag/manifest SemVer equality,
+ * monotonic versionCode ordering in SemVer order, and no duplicate versionCodes).
+ *
+ * @param {Array<{ tagName?: string; isDraft?: boolean; manifest?: unknown }>} releases
+ * @param {{ limit?: number; requireManifests?: boolean }} [options]
+ */
+export function inspectPublishedAndroidReleases(
+  releases,
+  { limit = 1000, requireManifests = false } = {}
+) {
+  if (!Array.isArray(releases)) {
+    throw new Error('Expected releases list to be an array.');
+  }
+  const parsed = [];
+  let hasManifestProperty = false;
+  for (const rel of releases) {
+    if (!rel || typeof rel !== 'object' || rel.isDraft === true) continue;
+    const tagInfo = parseAndroidTag(rel.tagName);
+    if (tagInfo) {
+      if (Object.prototype.hasOwnProperty.call(rel, 'manifest')) {
+        hasManifestProperty = true;
+      }
+      parsed.push({ rel, tagInfo });
+    }
+  }
+
+  let validatedHistory = null;
+  if (parsed.length > 0 && (requireManifests || hasManifestProperty)) {
+    validatedHistory = validatePublishedAndroidReleaseHistory(
+      parsed.map(({ rel }) => ({
+        tagName: rel.tagName,
+        isDraft: rel.isDraft === true,
+        manifest: rel.manifest,
+      }))
+    );
+  }
+
+  parsed.sort((a, b) => compareParsedAndroidTags(b.tagInfo, a.tagInfo));
+  const totalReleasesInspected = releases.length;
+  return {
+    latestTag: parsed[0]?.tagInfo.tag ?? null,
+    latestManifest: validatedHistory?.latestManifest ?? null,
+    publishedCount: parsed.length,
+    totalReleasesInspected,
+    truncated: totalReleasesInspected >= limit,
+    validatedHistory,
+  };
+}
+
+/**
+ * Selects the highest SemVer published (non-draft) `android-v*` release tag from
+ * `gh release list --json tagName,isDraft` output.
+ * @param {Array<{ tagName?: string; isDraft?: boolean }>} releases
+ */
+export function selectLatestPublishedAndroidTag(releases) {
+  return inspectPublishedAndroidReleases(releases).latestTag;
 }
 
 export function getAndroidAliasTag(channel = 'latest') {
@@ -120,6 +200,614 @@ export function computeExpectedVersionCode(version) {
   const match = SEMVER_RE.exec(String(version || '').trim());
   if (!match) return null;
   return Number(match[1]) * 10000 + Number(match[2]) * 100 + Number(match[3]);
+}
+
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function parseStrictPositiveInt(value, label, { allowNumericString = false } = {}) {
+  if (typeof value === 'number') {
+    if (Number.isSafeInteger(value) && value >= 1) {
+      return value;
+    }
+    throw new Error(`Invalid ${label} "${String(value)}". Expected a positive integer.`);
+  }
+  if (allowNumericString && typeof value === 'string') {
+    const trimmed = value.trim();
+    if (/^[1-9]\d*$/.test(trimmed)) {
+      const parsed = Number(trimmed);
+      if (Number.isSafeInteger(parsed) && parsed >= 1) {
+        return parsed;
+      }
+    }
+  }
+  throw new Error(`Invalid ${label} "${String(value)}". Expected a positive integer.`);
+}
+
+function normalizeNormalizedCommit(commit) {
+  if (typeof commit !== 'string') return '';
+  const trimmed = commit.trim().toLowerCase();
+  if (!trimmed || trimmed === 'unknown') return '';
+  return trimmed;
+}
+
+/**
+ * Strictly validates release-floor.json schema, field types, and monotonic floor invariant.
+ * @param {unknown} floorJson
+ */
+export function parseAndValidateReleaseFloor(floorJson) {
+  if (!isPlainObject(floorJson)) {
+    throw new Error('Malformed release-floor.json: expected a top-level JSON object.');
+  }
+  if (floorJson.schemaVersion !== 1) {
+    throw new Error(
+      `Invalid release-floor.json schemaVersion "${String(floorJson.schemaVersion)}". Expected 1.`
+    );
+  }
+  if (!isPlainObject(floorJson.android)) {
+    throw new Error('Malformed release-floor.json: missing required "android" object.');
+  }
+  const { android } = floorJson;
+  if (android.packageName !== ANDROID_PACKAGE_NAME) {
+    throw new Error(
+      `Invalid release-floor.json android.packageName "${String(android.packageName)}". Expected "${ANDROID_PACKAGE_NAME}".`
+    );
+  }
+  if (
+    typeof android.lastPublishedVersion !== 'string' ||
+    !SEMVER_RE.test(android.lastPublishedVersion.trim())
+  ) {
+    throw new Error(
+      `Invalid release-floor.json android.lastPublishedVersion "${String(android.lastPublishedVersion)}". Expected SemVer string.`
+    );
+  }
+  const lastPublishedVersionCode = parseStrictPositiveInt(
+    android.lastPublishedVersionCode,
+    'release-floor.json android.lastPublishedVersionCode'
+  );
+  const minNextVersionCode = parseStrictPositiveInt(
+    android.minNextVersionCode,
+    'release-floor.json android.minNextVersionCode'
+  );
+  if (minNextVersionCode <= lastPublishedVersionCode) {
+    throw new Error(
+      `Invalid release-floor.json: minNextVersionCode (${minNextVersionCode}) must be strictly greater than lastPublishedVersionCode (${lastPublishedVersionCode}).`
+    );
+  }
+  return {
+    schemaVersion: 1,
+    packageName: ANDROID_PACKAGE_NAME,
+    lastPublishedVersion: android.lastPublishedVersion.trim(),
+    lastPublishedVersionCode,
+    minNextVersionCode,
+  };
+}
+
+/**
+ * Strictly validates a remote published android-manifest.json before using it in versionCode decisions.
+ * @param {unknown} manifestJson
+ * @param {{ expectedTag?: string }} [options]
+ */
+export function validateRemoteAndroidManifest(manifestJson, { expectedTag = '' } = {}) {
+  if (!isPlainObject(manifestJson)) {
+    throw new Error('Invalid remote Android manifest: expected a JSON object.');
+  }
+  if (manifestJson.schemaVersion !== 1) {
+    throw new Error(
+      `Unsupported remote Android manifest schemaVersion "${String(manifestJson.schemaVersion)}". Expected 1.`
+    );
+  }
+  if (manifestJson.packageName !== ANDROID_PACKAGE_NAME) {
+    throw new Error(
+      `Invalid remote Android manifest packageName "${String(manifestJson.packageName)}". Expected "${ANDROID_PACKAGE_NAME}".`
+    );
+  }
+  if (typeof manifestJson.version !== 'string' || !SEMVER_RE.test(manifestJson.version.trim())) {
+    throw new Error(
+      `Invalid remote Android manifest version "${String(manifestJson.version)}". Expected SemVer string.`
+    );
+  }
+  const normalizedVersion = manifestJson.version.trim();
+  const trimmedExpectedTag = String(expectedTag || '').trim();
+  if (trimmedExpectedTag) {
+    const parsedTag = parseAndroidTag(trimmedExpectedTag);
+    if (!parsedTag) {
+      throw new Error(
+        `Invalid Android release tag "${trimmedExpectedTag}". Expected format android-vX.Y.Z.`
+      );
+    }
+    if (normalizedVersion !== parsedTag.version) {
+      throw new Error(
+        `Android release tag/manifest version mismatch: tag "${parsedTag.tag}" expects version "${parsedTag.version}", but manifest declares "${normalizedVersion}".`
+      );
+    }
+  }
+  const versionCode = parseStrictPositiveInt(
+    manifestJson.versionCode,
+    'remote manifest versionCode'
+  );
+  if (
+    manifestJson.gitCommit !== undefined &&
+    manifestJson.gitCommit !== null &&
+    typeof manifestJson.gitCommit !== 'string'
+  ) {
+    throw new Error('Invalid remote Android manifest gitCommit: expected a string.');
+  }
+  return {
+    schemaVersion: 1,
+    packageName: manifestJson.packageName,
+    version: normalizedVersion,
+    versionCode,
+    gitCommit: normalizeNormalizedCommit(manifestJson.gitCommit),
+  };
+}
+
+/**
+ * Validates all published (non-draft) versioned Android releases and their manifests:
+ * - Every published `android-v*.*.*` release must have a valid `schemaVersion === 1` manifest.
+ * - Each manifest's `version` must exactly match its `android-vX.Y.Z` tag.
+ * - In ascending SemVer order, `versionCode` values must be strictly increasing
+ *   (no lower SemVer release may have a higher `versionCode`, and no duplicate `versionCode`
+ *   values may exist across different published versions).
+ *
+ * @param {Array<{ tagName?: string; tag?: string; isDraft?: boolean; manifest?: unknown }>} releases
+ */
+export function validatePublishedAndroidReleaseHistory(releases) {
+  if (!Array.isArray(releases)) {
+    throw new Error('Expected published Android releases to be an array.');
+  }
+
+  const entries = [];
+  const seenTags = new Set();
+
+  for (const rel of releases) {
+    if (!rel || typeof rel !== 'object' || rel.isDraft === true) continue;
+    const rawTag = String(rel.tagName ?? rel.tag ?? '').trim();
+    const parsedTag = parseAndroidTag(rawTag);
+    if (!parsedTag) continue;
+
+    if (seenTags.has(parsedTag.tag)) {
+      throw new Error(`Duplicate published Android release tag "${parsedTag.tag}".`);
+    }
+    seenTags.add(parsedTag.tag);
+
+    if (rel.manifest === null || rel.manifest === undefined) {
+      throw new Error(
+        `Published versioned Android release ${parsedTag.tag} is missing its android-manifest.json.`
+      );
+    }
+
+    const validatedManifest = validateRemoteAndroidManifest(rel.manifest, {
+      expectedTag: parsedTag.tag,
+    });
+
+    entries.push({
+      tag: parsedTag.tag,
+      parsedTag,
+      manifest: validatedManifest,
+    });
+  }
+
+  if (entries.length === 0) {
+    return {
+      ok: true,
+      releases: [],
+      latestTag: null,
+      latestManifest: null,
+      highestVersionCode: null,
+    };
+  }
+
+  entries.sort((a, b) => compareParsedAndroidTags(a.parsedTag, b.parsedTag));
+
+  const seenVersionCodes = new Map();
+  for (let i = 0; i < entries.length; i += 1) {
+    const curr = entries[i];
+    const code = curr.manifest.versionCode;
+    const existingTag = seenVersionCodes.get(code);
+    if (existingTag) {
+      throw new Error(
+        `Duplicate Android versionCode ${code} across different published versions (${existingTag} and ${curr.tag}).`
+      );
+    }
+    seenVersionCodes.set(code, curr.tag);
+
+    if (i > 0) {
+      const prev = entries[i - 1];
+      if (code < prev.manifest.versionCode) {
+        throw new Error(
+          `Non-monotonic Android versionCode across published releases: lower SemVer release ${prev.tag} has versionCode ${prev.manifest.versionCode}, which exceeds newer SemVer release ${curr.tag} versionCode ${code}.`
+        );
+      }
+    }
+  }
+
+  const latest = entries[entries.length - 1];
+  return {
+    ok: true,
+    releases: entries.map(({ tag, manifest }) => ({ tag, manifest })),
+    latestTag: latest.tag,
+    latestManifest: latest.manifest,
+    highestVersionCode: latest.manifest.versionCode,
+  };
+}
+
+/**
+ * Strictly validates and compares remote manifests from both the highest published versioned
+ * Android release (`android-v*.*.*`) and the rolling `android-latest` alias, selecting the
+ * highest valid published `versionCode` so a stale alias can never lower the effective floor.
+ * @param {{ versionedManifest?: unknown; aliasManifest?: unknown; latestPublishedTag?: string }} [params]
+ */
+export function resolveEffectiveRemoteAndroidManifest({
+  versionedManifest = null,
+  aliasManifest = null,
+  latestPublishedTag = '',
+} = {}) {
+  const validatedVersioned =
+    versionedManifest !== null && versionedManifest !== undefined
+      ? validateRemoteAndroidManifest(versionedManifest, {
+          expectedTag: latestPublishedTag,
+        })
+      : null;
+  const validatedAlias =
+    aliasManifest !== null && aliasManifest !== undefined
+      ? validateRemoteAndroidManifest(aliasManifest)
+      : null;
+
+  if (!validatedVersioned && !validatedAlias) {
+    return {
+      hasRemote: false,
+      source: null,
+      manifest: null,
+      versionedVersionCode: null,
+      aliasVersionCode: null,
+      effectiveVersionCode: null,
+      effectiveGitCommit: '',
+      commitConflict: false,
+    };
+  }
+
+  let source;
+  let manifest;
+  let effectiveGitCommit;
+  let commitConflict = false;
+
+  if (validatedVersioned && validatedAlias) {
+    if (validatedVersioned.versionCode > validatedAlias.versionCode) {
+      source = 'versioned';
+      manifest = validatedVersioned;
+      effectiveGitCommit = validatedVersioned.gitCommit;
+    } else if (validatedAlias.versionCode > validatedVersioned.versionCode) {
+      source = 'alias';
+      manifest = validatedAlias;
+      effectiveGitCommit = validatedAlias.gitCommit;
+    } else {
+      source = 'versioned+alias';
+      manifest = validatedVersioned;
+      if (validatedVersioned.gitCommit !== validatedAlias.gitCommit) {
+        commitConflict = true;
+        effectiveGitCommit = '';
+      } else {
+        effectiveGitCommit = validatedVersioned.gitCommit;
+      }
+    }
+  } else if (validatedVersioned) {
+    source = 'versioned';
+    manifest = validatedVersioned;
+    effectiveGitCommit = validatedVersioned.gitCommit;
+  } else {
+    source = 'alias';
+    manifest = validatedAlias;
+    effectiveGitCommit = validatedAlias.gitCommit;
+  }
+
+  return {
+    hasRemote: true,
+    source,
+    manifest,
+    versionedVersionCode: validatedVersioned ? validatedVersioned.versionCode : null,
+    aliasVersionCode: validatedAlias ? validatedAlias.versionCode : null,
+    effectiveVersionCode: manifest.versionCode,
+    effectiveGitCommit,
+    commitConflict,
+  };
+}
+
+/**
+ * Ensures Android versionCode never decreases or reuses a published versionCode unsafely.
+ *
+ * Rules:
+ * 1. Candidate below lastPublishedVersionCode is always rejected.
+ * 2. Any new release must use at least minNextVersionCode.
+ * 3. Rebuilding an already-published versionCode is allowed ONLY when the effective remote
+ *    manifest (highest valid published versionCode across versioned releases and android-latest)
+ *    was retrieved & validated, matches candidate, and proves exact commit identity.
+ * 4. If published versioned releases are supplied (`publishedVersionedReleases`), every release
+ *    must have a valid `schemaVersion === 1` manifest matching its tag version, and `versionCode`
+ *    values must be strictly monotonically increasing in SemVer order (no duplicates).
+ * 5. If a published versioned release or published alias exists without a valid manifest,
+ *    or if the release listing was truncated (>= 1000 results), fail closed.
+ * 6. When remote manifest is unavailable:
+ *    - If requireRemoteManifest is true (production publish) and verifiedFirstPublication is not true, reject.
+ *    - verifiedFirstPublication is valid ONLY when no published versioned release or published alias
+ *      exists and the release listing is complete (non-truncated).
+ *    - Reusing lastPublishedVersionCode (candidate < minNextVersionCode) is always rejected.
+ *    - New candidate >= minNextVersionCode passes local monotonic check.
+ * 7. Remote versionCode > candidate is rejected.
+ * 8. Remote versionCode === candidate with missing or differing commit is rejected.
+ *
+ * @param {{
+ *   versionCode: number | string;
+ *   lastPublishedVersionCode?: number | string;
+ *   floorVersionCode?: number | string;
+ *   minNextVersionCode?: number | string;
+ *   remoteManifest?: unknown;
+ *   versionedManifest?: unknown;
+ *   aliasManifest?: unknown;
+ *   publishedVersionedReleases?: Array<{ tagName?: string; tag?: string; isDraft?: boolean; manifest?: unknown }> | null;
+ *   latestPublishedTag?: string;
+ *   aliasPublished?: boolean;
+ *   releaseListTruncated?: boolean;
+ *   remoteManifestValidated?: boolean;
+ *   remoteVersionCode?: number | string | null;
+ *   remoteCommit?: string;
+ *   currentCommit?: string;
+ *   requireRemoteManifest?: boolean;
+ *   verifiedFirstPublication?: boolean;
+ * }} params
+ */
+export function assertMonotonicVersionCode({
+  versionCode,
+  lastPublishedVersionCode,
+  floorVersionCode,
+  minNextVersionCode,
+  remoteManifest = null,
+  versionedManifest = null,
+  aliasManifest = null,
+  publishedVersionedReleases = null,
+  latestPublishedTag = '',
+  aliasPublished = false,
+  releaseListTruncated = false,
+  remoteManifestValidated,
+  remoteVersionCode = null,
+  remoteCommit = '',
+  currentCommit = '',
+  requireRemoteManifest = false,
+  verifiedFirstPublication = false,
+}) {
+  const candidate = parseStrictPositiveInt(versionCode, 'candidate Android versionCode', {
+    allowNumericString: true,
+  });
+
+  const floorInput = lastPublishedVersionCode ?? floorVersionCode;
+  const lastPublished = parseStrictPositiveInt(
+    floorInput,
+    'Android lastPublishedVersionCode',
+    { allowNumericString: true }
+  );
+
+  const minNext =
+    minNextVersionCode !== undefined && minNextVersionCode !== null
+      ? parseStrictPositiveInt(minNextVersionCode, 'Android minNextVersionCode', {
+          allowNumericString: true,
+        })
+      : lastPublished + 1;
+
+  if (minNext <= lastPublished) {
+    throw new Error(
+      `Invalid Android versionCode floor configuration: minNextVersionCode (${minNext}) must be strictly greater than lastPublishedVersionCode (${lastPublished}).`
+    );
+  }
+
+  if (candidate < lastPublished) {
+    throw new Error(
+      `Android versionCode regression blocked: candidate ${candidate} is below committed floor ${lastPublished}.`
+    );
+  }
+
+  if (releaseListTruncated) {
+    throw new Error(
+      'Release listing may be truncated (1000 or more releases); failing closed and refusing to verify first-publication or highest published Android versionCode.'
+    );
+  }
+
+  if (remoteManifestValidated === false) {
+    throw new Error(
+      'Remote Android manifest retrieval or validation failed; cannot verify published versionCode state safely.'
+    );
+  }
+
+  let effectiveLatestTag = String(latestPublishedTag || '').trim();
+  let effectiveVersionedManifest = versionedManifest;
+
+  if (publishedVersionedReleases !== null && publishedVersionedReleases !== undefined) {
+    const history = validatePublishedAndroidReleaseHistory(publishedVersionedReleases);
+    if (history.latestTag) {
+      if (effectiveLatestTag && effectiveLatestTag !== history.latestTag) {
+        throw new Error(
+          `Inconsistent Android release state: latestPublishedTag "${effectiveLatestTag}" does not match highest SemVer release "${history.latestTag}".`
+        );
+      }
+      effectiveLatestTag = history.latestTag;
+      if (effectiveVersionedManifest === null || effectiveVersionedManifest === undefined) {
+        effectiveVersionedManifest = history.latestManifest;
+      } else {
+        const validatedExplicit = validateRemoteAndroidManifest(effectiveVersionedManifest, {
+          expectedTag: effectiveLatestTag,
+        });
+        if (validatedExplicit.versionCode !== history.latestManifest.versionCode) {
+          throw new Error(
+            `Inconsistent Android versioned manifest for ${effectiveLatestTag}: expected versionCode ${history.latestManifest.versionCode}, got ${validatedExplicit.versionCode}.`
+          );
+        }
+      }
+    } else if (effectiveLatestTag) {
+      throw new Error(
+        `Published versioned Android release ${effectiveLatestTag} was specified, but no published versioned releases were found in release history.`
+      );
+    }
+  }
+
+  if (
+    effectiveLatestTag &&
+    (effectiveVersionedManifest === null || effectiveVersionedManifest === undefined)
+  ) {
+    throw new Error(
+      `Published versioned Android release ${effectiveLatestTag} exists, but its android-manifest.json is missing, malformed, or inaccessible.`
+    );
+  }
+
+  if (aliasPublished && (aliasManifest === null || aliasManifest === undefined)) {
+    throw new Error(
+      'Published android-latest alias exists, but its android-manifest.json is missing, malformed, or inaccessible.'
+    );
+  }
+
+  if (aliasPublished && (aliasManifest === null || aliasManifest === undefined)) {
+    throw new Error(
+      'Published android-latest alias exists, but its android-manifest.json is missing, malformed, or inaccessible.'
+    );
+  }
+
+  let validatedRemoteCode = null;
+  let validatedRemoteCommit = '';
+  let effectiveSource = null;
+  let versionedVersionCode = null;
+  let aliasVersionCode = null;
+  let commitConflict = false;
+
+  if (
+    (effectiveVersionedManifest !== null && effectiveVersionedManifest !== undefined) ||
+    (aliasManifest !== null && aliasManifest !== undefined)
+  ) {
+    const resolved = resolveEffectiveRemoteAndroidManifest({
+      versionedManifest: effectiveVersionedManifest,
+      aliasManifest,
+      latestPublishedTag: effectiveLatestTag,
+    });
+    validatedRemoteCode = resolved.effectiveVersionCode;
+    validatedRemoteCommit = resolved.effectiveGitCommit;
+    effectiveSource = resolved.source;
+    versionedVersionCode = resolved.versionedVersionCode;
+    aliasVersionCode = resolved.aliasVersionCode;
+    commitConflict = resolved.commitConflict;
+  } else if (remoteManifest !== null && remoteManifest !== undefined) {
+    const validatedManifest = validateRemoteAndroidManifest(remoteManifest, {
+      expectedTag: effectiveLatestTag,
+    });
+    validatedRemoteCode = validatedManifest.versionCode;
+    validatedRemoteCommit = validatedManifest.gitCommit;
+    effectiveSource = 'remote';
+  } else if (remoteVersionCode !== null && remoteVersionCode !== undefined && remoteVersionCode !== '') {
+    validatedRemoteCode = parseStrictPositiveInt(
+      remoteVersionCode,
+      'remote published Android versionCode',
+      { allowNumericString: true }
+    );
+    validatedRemoteCommit = normalizeNormalizedCommit(remoteCommit);
+    effectiveSource = 'remote';
+  }
+
+  if (
+    verifiedFirstPublication &&
+    (Boolean(effectiveLatestTag) || aliasPublished || validatedRemoteCode !== null)
+  ) {
+    throw new Error(
+      'Invalid verifiedFirstPublication state: published Android release state already exists.'
+    );
+  }
+
+  if (validatedRemoteCode !== null) {
+    if (candidate < validatedRemoteCode) {
+      throw new Error(
+        `Android versionCode regression blocked: candidate ${candidate} is below published versionCode ${validatedRemoteCode}.`
+      );
+    }
+    if (candidate === validatedRemoteCode) {
+      if (commitConflict) {
+        throw new Error(
+          `Android versionCode reuse blocked: published versioned release and android-latest share versionCode ${validatedRemoteCode} with conflicting or incomplete commit identities.`
+        );
+      }
+      const normalizedCurrentCommit = normalizeNormalizedCommit(currentCommit);
+      if (!validatedRemoteCommit || !normalizedCurrentCommit) {
+        throw new Error(
+          `Android versionCode reuse blocked: candidate ${candidate} equals published versionCode ${validatedRemoteCode} but commit identity is missing.`
+        );
+      }
+      if (validatedRemoteCommit !== normalizedCurrentCommit) {
+        throw new Error(
+          `Android versionCode reuse blocked: candidate ${candidate} equals published versionCode ${validatedRemoteCode} on a different commit (${validatedRemoteCommit} vs ${normalizedCurrentCommit}). Bump android.versionCode in apps/mobile/app.json.`
+        );
+      }
+      return {
+        ok: true,
+        mode: 'same-commit-rebuild',
+        versionCode: candidate,
+        lastPublishedVersionCode: lastPublished,
+        floorVersionCode: lastPublished,
+        minNextVersionCode: minNext,
+        remoteVersionCode: validatedRemoteCode,
+        effectiveSource,
+        versionedVersionCode,
+        aliasVersionCode,
+        remoteValidated: true,
+      };
+    }
+
+    if (candidate < minNext) {
+      throw new Error(
+        `Android versionCode progression blocked: candidate ${candidate} must be at least minNextVersionCode (${minNext}).`
+      );
+    }
+
+    return {
+      ok: true,
+      mode: 'new-release',
+      versionCode: candidate,
+      lastPublishedVersionCode: lastPublished,
+      floorVersionCode: lastPublished,
+      minNextVersionCode: minNext,
+      remoteVersionCode: validatedRemoteCode,
+      effectiveSource,
+      versionedVersionCode,
+      aliasVersionCode,
+      remoteValidated: true,
+    };
+  }
+
+  if (requireRemoteManifest && verifiedFirstPublication !== true) {
+    throw new Error(
+      'Production publication blocked: remote Android manifest could not be retrieved and validated, and initial-publication state was not safely verified.'
+    );
+  }
+
+  if (candidate === lastPublished) {
+    throw new Error(
+      `Android versionCode reuse blocked: candidate ${candidate} equals lastPublishedVersionCode ${lastPublished} without a validated matching remote manifest commit (new releases must use >= ${minNext}).`
+    );
+  }
+
+  if (candidate < minNext) {
+    throw new Error(
+      `Android versionCode progression blocked: candidate ${candidate} is below minNextVersionCode ${minNext}.`
+    );
+  }
+
+  return {
+    ok: true,
+    mode: verifiedFirstPublication ? 'verified-first-publication' : 'local-new-release',
+    versionCode: candidate,
+    lastPublishedVersionCode: lastPublished,
+    floorVersionCode: lastPublished,
+    minNextVersionCode: minNext,
+    remoteVersionCode: null,
+    effectiveSource: null,
+    versionedVersionCode: null,
+    aliasVersionCode: null,
+    remoteValidated: false,
+  };
 }
 
 export function getExpectedArtifactFilenames({ buildType = 'both', version, versionCode }) {
@@ -878,6 +1566,9 @@ export function runGenerateAndroidManifest({
     channel,
     aliasTag,
     version: String(version).trim(),
+    displayVersion: MARKETING_RELEASE_VERSION,
+    releaseLabel: MARKETING_RELEASE_NAME,
+    stage: MARKETING_RELEASE_STAGE,
     versionCode: numericCode,
     releaseTag: normalizedTag,
     signed: Boolean(signed),
@@ -1261,6 +1952,7 @@ export function runVerifyAndroidWorkflow({ rootDir = process.cwd(), workflowCont
     }
     raw = fs.readFileSync(workflowPath, 'utf8');
   }
+  const verifyJobBlock = extractWorkflowJobBlock(raw, 'verify');
   const publishJobBlock = extractWorkflowJobBlock(raw, 'publish-android-release');
   const updateAliasInputMatch = /update_alias:\s*\n(?:\s+[^\n]+\n){0,6}/.exec(raw);
   const updateAliasInputBlock = updateAliasInputMatch ? updateAliasInputMatch[0] : '';
@@ -1291,6 +1983,27 @@ export function runVerifyAndroidWorkflow({ rootDir = process.cwd(), workflowCont
     [!raw.includes('elif [ -n "$SIGNER_SHA256" ]'), 'android-release.yml must not fall back to self-trusting SIGNER_SHA256 when verifying artifacts'],
     [raw.includes('validate-publish-ref'), 'android-release.yml must restrict production publishing to main or matching android-v* tag'],
     [raw.includes('check-release-update'), 'android-release.yml must protect existing versioned releases from unsafe clobber/partial overwrites'],
+    [
+      verifyJobBlock.includes('verify-android-version-monotonic') &&
+        verifyJobBlock.includes('--require-remote-manifest') &&
+        verifyJobBlock.includes('gh release list --limit 1000') &&
+        verifyJobBlock.includes('--versioned-manifest-file') &&
+        verifyJobBlock.includes('--alias-manifest-file'),
+      'android-release.yml verify job must inspect both versioned releases and android-latest and enforce monotonic versionCode',
+    ],
+    [
+      publishJobBlock.includes('verify-android-version-monotonic') &&
+        publishJobBlock.includes('--require-remote-manifest true') &&
+        publishJobBlock.includes('gh release list --limit 1000') &&
+        publishJobBlock.includes('--versioned-manifest-file') &&
+        publishJobBlock.includes('--alias-manifest-file') &&
+        publishJobBlock.includes('--release-list-truncated'),
+      'android-release.yml publish-android-release job must always inspect versioned releases + android-latest, fail closed on truncation, and enforce --require-remote-manifest true before publishing',
+    ],
+    [
+      !raw.includes('Could not fetch live android-latest manifest'),
+      'android-release.yml must not downgrade missing remote manifests to a warning-only check',
+    ],
     [
       hasWorkflowJobEnvironment(raw, 'build-android', 'android-production'),
       'android-release.yml signing job (build-android) must use protected android-production GitHub Environment',
@@ -1525,6 +2238,109 @@ if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
           2
         )
       );
+    } else if (command === 'select-latest-android-tag') {
+      const releasesPath = args['releases-file'] || '';
+      if (!releasesPath || !fs.existsSync(releasesPath)) {
+        throw new Error('Missing --releases-file for select-latest-android-tag.');
+      }
+      const releasesJson = JSON.parse(fs.readFileSync(releasesPath, 'utf8'));
+      const summary = inspectPublishedAndroidReleases(releasesJson, {
+        limit: args.limit ? Number(args.limit) : 1000,
+      });
+      if (args.raw === 'true') {
+        if (summary.latestTag) console.log(summary.latestTag);
+      } else {
+        console.log(JSON.stringify(summary, null, 2));
+      }
+    } else if (command === 'verify-android-version-monotonic') {
+      const rootDir = args.root || process.cwd();
+      const floorPath = path.join(rootDir, 'release-floor.json');
+      if (!fs.existsSync(floorPath)) {
+        throw new Error('Missing release-floor.json required for monotonic Android versionCode validation.');
+      }
+      const rawFloor = JSON.parse(fs.readFileSync(floorPath, 'utf8'));
+      const validatedFloor = parseAndValidateReleaseFloor(rawFloor);
+
+      const appJson = JSON.parse(
+        fs.readFileSync(path.join(rootDir, 'apps/mobile/app.json'), 'utf8')
+      );
+      const candidateCode = args['version-code'] ?? appJson?.expo?.android?.versionCode;
+
+      const readValidatedManifestFile = (filePath, label, expectedTag = '') => {
+        if (!filePath) return null;
+        if (!fs.existsSync(filePath)) {
+          throw new Error(`Missing ${label} Android manifest file: ${filePath}`);
+        }
+        let parsed;
+        try {
+          parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+        } catch (parseErr) {
+          throw new Error(
+            `Malformed ${label} Android manifest JSON in ${filePath}: ${
+              parseErr instanceof Error ? parseErr.message : String(parseErr)
+            }`
+          );
+        }
+        return validateRemoteAndroidManifest(parsed, { expectedTag });
+      };
+
+      const latestPublishedTag = args['latest-published-tag'] || '';
+      const versionedManifest = readValidatedManifestFile(
+        args['versioned-manifest-file'],
+        'published versioned',
+        latestPublishedTag
+      );
+      const aliasManifest = readValidatedManifestFile(
+        args['alias-manifest-file'],
+        'published android-latest'
+      );
+      const remoteManifest = readValidatedManifestFile(
+        args['remote-manifest-file'],
+        'remote',
+        latestPublishedTag
+      );
+
+      let publishedVersionedReleases = null;
+      if (args['published-releases-file']) {
+        const listPath = args['published-releases-file'];
+        if (!fs.existsSync(listPath)) {
+          throw new Error(`Missing published releases file: ${listPath}`);
+        }
+        publishedVersionedReleases = JSON.parse(fs.readFileSync(listPath, 'utf8'));
+      }
+
+      let remoteManifestValidated;
+      const manifestStatus = String(args['remote-manifest-status'] || '').trim().toLowerCase();
+      if (manifestStatus === 'invalid') {
+        remoteManifestValidated = false;
+      } else if (versionedManifest || aliasManifest || remoteManifest || publishedVersionedReleases) {
+        remoteManifestValidated = true;
+      }
+
+      console.log(
+        JSON.stringify(
+          assertMonotonicVersionCode({
+            versionCode: candidateCode,
+            lastPublishedVersionCode: validatedFloor.lastPublishedVersionCode,
+            minNextVersionCode: validatedFloor.minNextVersionCode,
+            remoteManifest,
+            versionedManifest,
+            aliasManifest,
+            publishedVersionedReleases,
+            latestPublishedTag,
+            aliasPublished: args['alias-published'] === 'true',
+            releaseListTruncated: args['release-list-truncated'] === 'true',
+            remoteManifestValidated,
+            remoteVersionCode: args['remote-version-code'] ?? null,
+            remoteCommit: args['remote-commit'] || '',
+            currentCommit: args.commit || process.env.GITHUB_SHA || '',
+            requireRemoteManifest: args['require-remote-manifest'] === 'true',
+            verifiedFirstPublication: args['verified-first-publication'] === 'true',
+          }),
+          null,
+          2
+        )
+      );
     } else if (command === 'verify-android-bundle-firebase') {
       console.log(
         JSON.stringify(
@@ -1540,7 +2356,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
       );
     } else {
       console.error(
-        'Usage: android-release-tools.mjs <verify-android-version|verify-android-workflow|validate-publish-ref|validate-cert-fingerprint|verify-signatures|check-release-update|verify-uploaded-assets|plan-alias-promotion|generate-android-manifest|verify-android-artifacts|verify-android-bundle-firebase> [options]'
+        'Usage: android-release-tools.mjs <verify-android-version|verify-android-version-monotonic|select-latest-android-tag|verify-android-workflow|validate-publish-ref|validate-cert-fingerprint|verify-signatures|check-release-update|verify-uploaded-assets|plan-alias-promotion|generate-android-manifest|verify-android-artifacts|verify-android-bundle-firebase> [options]'
       );
       process.exit(1);
     }

@@ -2,20 +2,22 @@ name: Release — Cross-Platform Desktop Installers
 
 on:
   push:
-    branches:
-      - main
-      - master
     tags:
       - 'v*.*.*'
   workflow_dispatch:
     inputs:
       publish_release:
-        description: 'Publish GitHub Release and update stable download links after build succeeds'
+        description: 'Explicitly publish immutable GitHub Release vX.Y.Z after build verification succeeds'
         required: true
         type: boolean
-        default: true
+        default: false
+      update_alias:
+        description: 'Explicitly promote rolling desktop-latest/beta/alpha alias and repo latest pointer (requires publish_release=true)'
+        required: true
+        type: boolean
+        default: false
       allow_unsigned:
-        description: 'Force unsigned manual test build even if signing secrets exist (push releases sign automatically when secrets are set, or build unsigned otherwise)'
+        description: 'Force unsigned manual dry-run build even if signing secrets exist (requires publish_release=false)'
         required: true
         type: boolean
         default: true
@@ -68,27 +70,31 @@ jobs:
       mac_notarized: ${{ steps.signing_check.outputs.mac_notarized }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
 
       - name: Install dependencies cleanly from lockfile
         run: bun install --frozen-lockfile
 
-      - name: Verify SemVer version, tag parity & release alias compatibility
+      - name: Verify SemVer version, tag parity, publish ref & release alias compatibility
         id: version
         shell: bash
         env:
+          EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF_FULL: ${{ github.ref }}
+          GITHUB_REF_NAME_VAL: ${{ github.ref_name }}
+          PUBLISH_RELEASE: ${{ inputs.publish_release || false }}
           REQUESTED_ALIAS: ${{ inputs.release_alias || 'auto' }}
         run: |
-          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
-            OUT="$(node scripts/release-tools.mjs verify-version --tag "${{ github.ref_name }}")"
+          if [[ "$GITHUB_REF_FULL" == refs/tags/v* ]]; then
+            OUT="$(node scripts/release-tools.mjs verify-version --tag "$GITHUB_REF_NAME_VAL")"
           else
             OUT="$(node scripts/release-tools.mjs verify-version)"
           fi
@@ -97,6 +103,12 @@ jobs:
           RELEASE_TAG="$(node -e 'const d = JSON.parse(process.argv[1]); console.log(d.gitTag)' "$OUT")"
           CHANNEL="$(node -e 'const d = JSON.parse(process.argv[1]); console.log(d.channel)' "$OUT")"
           IS_PRE="$(node -e 'const d = JSON.parse(process.argv[1]); console.log(String(d.isPrerelease))' "$OUT")"
+          node scripts/release-tools.mjs validate-desktop-publish-ref \
+            --event-name "$EVENT_NAME" \
+            --ref "$GITHUB_REF_FULL" \
+            --ref-name "$GITHUB_REF_NAME_VAL" \
+            --expected-tag "$RELEASE_TAG" \
+            --publish-release "$PUBLISH_RELEASE"
           if [ "$REQUESTED_ALIAS" = "auto" ]; then
             ALIAS_CHANNEL="$CHANNEL"
           else
@@ -310,6 +322,8 @@ jobs:
     name: Package ${{ matrix.label }}
     needs: verify
     timeout-minutes: 35
+    environment:
+      name: desktop-production
     strategy:
       fail-fast: false
       matrix: ${{ fromJson(needs.verify.outputs.build_matrix) }}
@@ -318,17 +332,17 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 20
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
 
       - name: Resolve platform signing & notarization mode
         id: signing
@@ -361,7 +375,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y xz-utils dpkg fakeroot
 
       - name: Cache Electron & Bun download caches
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             ~/.bun/install/cache
@@ -544,7 +558,7 @@ jobs:
           node scripts/release-tools.mjs verify-checksums --dir release
 
       - name: Upload platform installers, checksums & updater metadata
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ matrix.artifact_name }}
           if-no-files-found: error
@@ -564,23 +578,26 @@ jobs:
   publish-release:
     name: Publish Atomic GitHub Release
     needs: [verify, build]
-    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_release == true
     runs-on: ubuntu-latest
+    environment:
+      name: desktop-production
     permissions:
       contents: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          ref: ${{ github.sha }}
           fetch-depth: 0
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
 
       - name: Download all verified platform installers
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: collected-installers
           merge-multiple: true
@@ -650,9 +667,14 @@ jobs:
             cp "collected-installers/skilliq-desktop_${VERSION}_arm64.deb" "collected-installers/SKILLIQ-Desktop-Linux-arm64.deb"
           fi
 
-      - name: Create or update draft GitHub Release and publish atomically
+      - name: Protect historical version tags & publish immutable GitHub Release
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          PUBLISH_RELEASE: ${{ inputs.publish_release || false }}
+          GITHUB_REF_FULL: ${{ github.ref }}
+          GITHUB_REF_NAME_VAL: ${{ github.ref_name }}
           VERSION: ${{ needs.verify.outputs.version }}
           TAG_NAME: ${{ needs.verify.outputs.release_tag }}
           TARGET_COMMIT: ${{ github.sha }}
@@ -661,54 +683,120 @@ jobs:
           MAC_SIGNED: ${{ needs.verify.outputs.mac_signed }}
           MAC_NOTARIZED: ${{ needs.verify.outputs.mac_notarized }}
         run: |
+          if [ "$EVENT_NAME" != "workflow_dispatch" ] || [ "$PUBLISH_RELEASE" != "true" ]; then
+            echo "::error::Desktop production publishing requires manual workflow_dispatch with publish_release=true."
+            exit 1
+          fi
+          node scripts/release-tools.mjs validate-desktop-publish-ref \
+            --event-name "$EVENT_NAME" \
+            --ref "$GITHUB_REF_FULL" \
+            --ref-name "$GITHUB_REF_NAME_VAL" \
+            --expected-tag "$TAG_NAME" \
+            --publish-release "$PUBLISH_RELEASE"
+
+          WORK_DIR="$(mktemp -d)"
+          trap 'rm -rf "$WORK_DIR"' EXIT
           PRERELEASE_FLAG=""
-          LATEST_FLAG="--latest"
           if [ "$IS_PRERELEASE" = "true" ]; then
             PRERELEASE_FLAG="--prerelease"
-            LATEST_FLAG="--latest=false"
           fi
-          NOTES_FILE="${RUNNER_TEMP}/release-notes.md"
+          TARGET_COMMIT_FULL="$(git rev-parse "${TARGET_COMMIT}^{commit}")"
+          NOTES_FILE="${WORK_DIR}/release-notes.md"
           node scripts/release-tools.mjs release-notes \
             --version "$VERSION" \
             --tag "$TAG_NAME" \
-            --commit "$TARGET_COMMIT" \
+            --commit "$TARGET_COMMIT_FULL" \
             --platforms "${{ needs.verify.outputs.platforms }}" \
             --win-signed "$WIN_SIGNED" \
             --mac-signed "$MAC_SIGNED" \
             --mac-notarized "$MAC_NOTARIZED" \
             --out "$NOTES_FILE"
-          if [ "${{ github.ref }}" != "refs/tags/${TAG_NAME}" ]; then
+
+          # Never force-move or rewrite historical version tags.
+          LS_EXIT=0
+          git ls-remote --exit-code --tags origin "refs/tags/${TAG_NAME}" >/dev/null 2>"${WORK_DIR}/ls-remote.err" || LS_EXIT=$?
+          if [ "$LS_EXIT" -eq 0 ]; then
+            git fetch origin "refs/tags/${TAG_NAME}:refs/tags/${TAG_NAME}" --force
+            EXISTING_COMMIT="$(git rev-parse "refs/tags/${TAG_NAME}^{commit}")"
+            if [ "$EXISTING_COMMIT" != "$TARGET_COMMIT_FULL" ]; then
+              echo "::error::Refusing to overwrite historical Desktop tag ${TAG_NAME} (existing: ${EXISTING_COMMIT}, requested: ${TARGET_COMMIT_FULL}). Bump package.json version instead."
+              exit 1
+            fi
+            echo "Desktop tag ${TAG_NAME} already points to ${TARGET_COMMIT_FULL}; verifying existing release state."
+          elif [ "$LS_EXIT" -eq 2 ]; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git tag -f "$TAG_NAME" "$TARGET_COMMIT"
-            git push origin "refs/tags/${TAG_NAME}" --force
+            git tag "$TAG_NAME" "$TARGET_COMMIT_FULL"
+            git push origin "refs/tags/${TAG_NAME}"
+          else
+            echo "::error::Failed to query remote tag ${TAG_NAME} (git ls-remote exit ${LS_EXIT}): $(cat "${WORK_DIR}/ls-remote.err")"
+            exit 1
           fi
-          if ! gh release view "$TAG_NAME" >/dev/null 2>&1; then
-            gh release create "$TAG_NAME" --draft $PRERELEASE_FLAG --target "$TARGET_COMMIT" --title "SKILLIQ Desktop $TAG_NAME" --notes-file "$NOTES_FILE"
+
+          # Inspect existing release and reject unsafe overwrites on published releases.
+          VIEW_ARGS=()
+          VIEW_EXIT=0
+          gh release view "$TAG_NAME" --json isDraft,assets > "${WORK_DIR}/existing-release.json" 2>"${WORK_DIR}/release-view.err" || VIEW_EXIT=$?
+          if [ "$VIEW_EXIT" -eq 0 ]; then
+            VIEW_ARGS+=(--existing-json-file "${WORK_DIR}/existing-release.json")
+            if gh release download "$TAG_NAME" --pattern "release-manifest.json" --dir "${WORK_DIR}/existing-meta" >/dev/null 2>&1; then
+              VIEW_ARGS+=(--existing-manifest-file "${WORK_DIR}/existing-meta/release-manifest.json")
+            fi
+          elif ! grep -qiE "release not found|HTTP 404" "${WORK_DIR}/release-view.err"; then
+            echo "::error::Failed to query existing release ${TAG_NAME}: $(cat "${WORK_DIR}/release-view.err")"
+            exit 1
           fi
-          gh release upload "$TAG_NAME" collected-installers/* --clobber
-          gh release edit "$TAG_NAME" --draft=false --target "$TARGET_COMMIT" --title "SKILLIQ Desktop $TAG_NAME" --notes-file "$NOTES_FILE" $PRERELEASE_FLAG $LATEST_FLAG
+
+          PLAN_JSON="$(node scripts/release-tools.mjs check-desktop-release-update \
+            "${VIEW_ARGS[@]}" \
+            --version "$VERSION" \
+            --checksums-file collected-installers/SHA256SUMS.txt \
+            --commit "$TARGET_COMMIT_FULL")"
+          echo "$PLAN_JSON"
+          ACTION="$(node -e 'console.log(JSON.parse(process.argv[1]).action)' "$PLAN_JSON")"
+
+          if [ "$ACTION" = "noop-identical" ]; then
+            echo "Published Desktop release ${TAG_NAME} already contains byte-for-byte identical assets for ${TARGET_COMMIT_FULL}; skipping upload."
+          elif [ "$ACTION" = "create-and-upload" ]; then
+            gh release create "$TAG_NAME" --draft $PRERELEASE_FLAG --latest=false --target "$TARGET_COMMIT_FULL" --title "SKILLIQ 1.0.0 GA — Desktop $TAG_NAME" --notes-file "$NOTES_FILE"
+            gh release upload "$TAG_NAME" collected-installers/*
+            gh release edit "$TAG_NAME" --draft=false --latest=false --target "$TARGET_COMMIT_FULL" --title "SKILLIQ 1.0.0 GA — Desktop $TAG_NAME" --notes-file "$NOTES_FILE" $PRERELEASE_FLAG
+          else
+            # Draft recovery only (evaluateDesktopVersionReleaseUpdate forbids overwriting published releases).
+            gh release upload "$TAG_NAME" collected-installers/* --clobber
+            gh release edit "$TAG_NAME" --draft=false --latest=false --target "$TARGET_COMMIT_FULL" --title "SKILLIQ 1.0.0 GA — Desktop $TAG_NAME" --notes-file "$NOTES_FILE" $PRERELEASE_FLAG
+          fi
 
       - name: Atomically update rolling channel alias pointer (preserving historical releases)
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_release == true && inputs.update_alias == true
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          PUBLISH_RELEASE: ${{ inputs.publish_release || false }}
+          UPDATE_ALIAS: ${{ inputs.update_alias || false }}
           TAG_NAME: ${{ needs.verify.outputs.release_tag }}
           ALIAS_CHANNEL: ${{ needs.verify.outputs.alias_channel }}
           TARGET_COMMIT: ${{ github.sha }}
         run: |
+          if [ "$EVENT_NAME" != "workflow_dispatch" ] || [ "$PUBLISH_RELEASE" != "true" ] || [ "$UPDATE_ALIAS" != "true" ]; then
+            echo "::error::Desktop alias promotion requires manual workflow_dispatch with publish_release=true and update_alias=true."
+            exit 1
+          fi
+          TARGET_COMMIT_FULL="$(git rev-parse "${TARGET_COMMIT}^{commit}")"
           ALIAS_TAG="desktop-${ALIAS_CHANNEL}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -f "$ALIAS_TAG" "$TARGET_COMMIT"
+          git tag -f "$ALIAS_TAG" "$TARGET_COMMIT_FULL"
           git push origin "refs/tags/${ALIAS_TAG}" --force
           PRERELEASE_FLAG=""
           if [ "$ALIAS_CHANNEL" != "latest" ]; then
             PRERELEASE_FLAG="--prerelease"
           fi
           if ! gh release view "$ALIAS_TAG" >/dev/null 2>&1; then
-            gh release create "$ALIAS_TAG" $PRERELEASE_FLAG --latest=false --target "$TARGET_COMMIT" --title "SKILLIQ Desktop (${ALIAS_CHANNEL} -> ${TAG_NAME})" --notes "Rolling permanent channel pointer for ${ALIAS_CHANNEL}. Points to verified release ${TAG_NAME} without modifying historical releases."
+            gh release create "$ALIAS_TAG" $PRERELEASE_FLAG --latest=false --target "$TARGET_COMMIT_FULL" --title "SKILLIQ Desktop (${ALIAS_CHANNEL} -> ${TAG_NAME})" --notes "Rolling permanent channel pointer for ${ALIAS_CHANNEL}. Points to verified release ${TAG_NAME} without modifying historical releases."
           else
-            gh release edit "$ALIAS_TAG" $PRERELEASE_FLAG --latest=false --target "$TARGET_COMMIT" --title "SKILLIQ Desktop (${ALIAS_CHANNEL} -> ${TAG_NAME})" --notes "Rolling permanent channel pointer for ${ALIAS_CHANNEL}. Points to verified release ${TAG_NAME} without modifying historical releases."
+            gh release edit "$ALIAS_TAG" $PRERELEASE_FLAG --latest=false --target "$TARGET_COMMIT_FULL" --title "SKILLIQ Desktop (${ALIAS_CHANNEL} -> ${TAG_NAME})" --notes "Rolling permanent channel pointer for ${ALIAS_CHANNEL}. Points to verified release ${TAG_NAME} without modifying historical releases."
           fi
           gh release upload "$ALIAS_TAG" \
             "collected-installers/channel-manifest-${ALIAS_CHANNEL}.json" \

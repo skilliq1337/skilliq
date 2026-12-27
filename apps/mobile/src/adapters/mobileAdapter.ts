@@ -10,6 +10,7 @@ export interface MobileSecureBridge {
   openExternalUrl: (httpsUrl: string) => Promise<boolean>;
   notify?: (title: string, body: string) => Promise<boolean>;
   isOnline?: () => boolean;
+  appVersion?: string;
 }
 
 /**
@@ -55,7 +56,7 @@ export function createMobilePlatformAdapter(
       async checkForUpdates() {
         return {
           status: 'store-managed',
-          currentVersion: '1.0.1',
+          currentVersion: bridge.appVersion || 'unknown',
           message: 'Mobile updates are managed through Google Play / Apple App Store.',
         };
       },

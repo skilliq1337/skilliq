@@ -16,6 +16,11 @@ import {
   getChangelogEntryForVersion,
   resolveChangelogEntryForVersion,
 } from '../src/shared/changelog.ts';
+import {
+  MARKETING_RELEASE_NAME,
+  MARKETING_RELEASE_STAGE,
+  MARKETING_RELEASE_VERSION,
+} from '../src/shared/versioning.ts';
 
 const SEMVER_RE =
   /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(alpha|beta)\.(0|[1-9]\d*))?$/;
@@ -308,6 +313,9 @@ export function runGenerateManifest({
     productName: 'SKILLIQ Desktop',
     appId: 'edu.skilliq.desktop',
     version: parsedVersion.normalized,
+    displayVersion: MARKETING_RELEASE_VERSION,
+    releaseLabel: MARKETING_RELEASE_NAME,
+    stage: MARKETING_RELEASE_STAGE,
     channel: resolvedChannel,
     isPrerelease: parsedVersion.isPrerelease,
     gitTag: gitTag || `v${parsedVersion.normalized}`,
@@ -559,6 +567,9 @@ export function runGenerateAliasManifest({
     channel,
     aliasTag: getAliasTagForChannel(channel),
     version: ver,
+    displayVersion: MARKETING_RELEASE_VERSION,
+    releaseLabel: MARKETING_RELEASE_NAME,
+    stage: MARKETING_RELEASE_STAGE,
     releaseTag: normalizedTag,
     gitCommit: releaseManifest.gitCommit || 'unknown',
     publishedAt,
@@ -679,7 +690,253 @@ export function runAuditSecrets({ rootDir = process.cwd(), dirs = ['dist', 'dist
   return { ok: true, scannedFiles };
 }
 
-export function runVerifyWorkflows({ rootDir = process.cwd() } = {}) {
+export function extractWorkflowJobBlock(raw, jobName) {
+  const lines = String(raw || '').split(/\r?\n/);
+  let inJobs = false;
+  let inTarget = false;
+  const collected = [];
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!inJobs) {
+      if (/^jobs:\s*$/.test(line)) inJobs = true;
+      continue;
+    }
+    if (trimmed && !trimmed.startsWith('#') && !line.startsWith(' ')) {
+      break;
+    }
+    if (/^  [A-Za-z0-9_-]+:\s*$/.test(line)) {
+      if (inTarget) break;
+      if (line.trim() === `${jobName}:`) {
+        inTarget = true;
+        collected.push(line);
+      }
+      continue;
+    }
+    if (inTarget) {
+      collected.push(line);
+    }
+  }
+  return collected.join('\n');
+}
+
+export function hasWorkflowJobEnvironment(raw, jobName, envName) {
+  const block = extractWorkflowJobBlock(raw, jobName);
+  if (!block) return false;
+  const escaped = envName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const inlineRe = new RegExp(`^    environment:\\s*['"]?${escaped}['"]?\\s*$`, 'm');
+  if (inlineRe.test(block)) return true;
+  const nestedRe = new RegExp(
+    `^    environment:\\s*\\r?\\n(?:      [^\\n]*\\r?\\n)*?      name:\\s*['"]?${escaped}['"]?\\s*$`,
+    'm'
+  );
+  return nestedRe.test(block);
+}
+
+export function getUnpinnedWorkflowActions(raw) {
+  const unpinned = [];
+  const lines = String(raw || '').split(/\r?\n/);
+  for (const line of lines) {
+    const match = /^\s*-?\s*uses:\s*([^\s#]+)/.exec(line);
+    if (!match) continue;
+    const ref = match[1].replace(/^['"]|['"]$/g, '');
+    if (ref.startsWith('./') || ref.startsWith('docker://')) continue;
+    const atIdx = ref.lastIndexOf('@');
+    if (atIdx < 0 || !/^[0-9a-f]{40}$/i.test(ref.slice(atIdx + 1))) {
+      unpinned.push(ref);
+    }
+  }
+  return unpinned;
+}
+
+export function validateDesktopPublishRef({
+  eventName,
+  ref,
+  refName,
+  expectedTag,
+  publishRelease = false,
+}) {
+  const normalizedRef = String(ref || '').trim();
+  const normalizedRefName = String(refName || '').trim();
+  const normalizedExpected = String(expectedTag || '').trim();
+  const isPublishing =
+    eventName === 'workflow_dispatch' && (publishRelease === true || publishRelease === 'true');
+
+  if (eventName === 'push') {
+    if (publishRelease === true || publishRelease === 'true') {
+      throw new Error(
+        'Push events cannot publish Desktop releases automatically. Use manual workflow_dispatch with publish_release=true.'
+      );
+    }
+    const parsed = parseStrictSemver(normalizedRefName);
+    if (!parsed || !normalizedRefName.startsWith('v') || normalizedRef !== `refs/tags/${normalizedRefName}`) {
+      throw new Error(
+        `Rejected push trigger ref "${normalizedRef}". Desktop push builds only permit valid v*.*.* tags.`
+      );
+    }
+    if (normalizedExpected && normalizedRefName !== normalizedExpected) {
+      throw new Error(
+        `Desktop tag mismatch: pushed tag "${normalizedRefName}" does not match expected version tag "${normalizedExpected}".`
+      );
+    }
+    return { ok: true, isPublishing: false, refType: 'tag', ref: normalizedRef };
+  }
+
+  if (!isPublishing) {
+    return { ok: true, isPublishing: false, refType: 'dry-run', ref: normalizedRef };
+  }
+
+  if (normalizedRef === 'refs/heads/main' || normalizedRef === 'refs/heads/master') {
+    return { ok: true, isPublishing: true, refType: 'branch', ref: normalizedRef };
+  }
+
+  if (normalizedRef.startsWith('refs/tags/')) {
+    const tagFromRef = normalizedRef.slice('refs/tags/'.length);
+    if (tagFromRef.startsWith('android-v')) {
+      throw new Error(
+        `Refusing to publish Desktop release from Android tag "${tagFromRef}".`
+      );
+    }
+    const parsed = parseStrictSemver(tagFromRef);
+    if (!tagFromRef.startsWith('v') || !parsed) {
+      throw new Error(
+        `Refusing to publish Desktop release from unrelated tag "${tagFromRef}". Only refs/heads/main or "${normalizedExpected}" is permitted.`
+      );
+    }
+    if (normalizedExpected && tagFromRef !== normalizedExpected) {
+      throw new Error(
+        `Refusing to publish Desktop release from mismatched tag "${tagFromRef}" (expected "${normalizedExpected}").`
+      );
+    }
+    return { ok: true, isPublishing: true, refType: 'tag', ref: normalizedRef };
+  }
+
+  throw new Error(
+    `Refusing to publish Desktop release from non-production ref "${normalizedRef}". Only refs/heads/main or a matching vX.Y.Z tag is permitted.`
+  );
+}
+
+const STRICT_SHA256_HEX_RE = /^[0-9a-f]{64}$/i;
+
+function buildStrictDesktopArtifactChecksumMap(source) {
+  if (!source || typeof source !== 'object') {
+    return null;
+  }
+
+  /** @type {Array<[unknown, unknown]>} */
+  let entries;
+  if (Array.isArray(source)) {
+    if (source.length === 0) {
+      return null;
+    }
+    entries = source.map((item) => {
+      if (!item || typeof item !== 'object') {
+        return ['', ''];
+      }
+      return [item.file, item.sha256];
+    });
+  } else {
+    entries = Object.entries(source);
+    if (entries.length === 0) {
+      return null;
+    }
+  }
+
+  const checksumMap = new Map();
+  for (const [rawName, rawHash] of entries) {
+    if (typeof rawName !== 'string' || rawName.length === 0 || rawName.trim() !== rawName) {
+      return null;
+    }
+    if (checksumMap.has(rawName)) {
+      return null;
+    }
+    if (typeof rawHash !== 'string' || !STRICT_SHA256_HEX_RE.test(rawHash)) {
+      return null;
+    }
+    checksumMap.set(rawName, rawHash.toLowerCase());
+  }
+
+  return checksumMap.size > 0 ? checksumMap : null;
+}
+
+/**
+ * Protects existing immutable Desktop versioned releases from clobbering or overwriting.
+ * @param {{
+ *   existingRelease?: { isDraft?: boolean; assets?: Array<{ name?: string }> } | null;
+ *   version: string;
+ *   incomingAssetChecksums?: Record<string, string> | Array<{ file?: string; sha256?: string }>;
+ *   existingManifest?: { version?: string; gitCommit?: string; artifactCount?: number; artifacts?: Array<{ file?: string; sha256?: string }> } | null;
+ *   expectedCommit?: string;
+ * }} params
+ */
+export function evaluateDesktopVersionReleaseUpdate({
+  existingRelease = null,
+  version,
+  incomingAssetChecksums = {},
+  existingManifest = null,
+  expectedCommit = '',
+}) {
+  if (!existingRelease) {
+    return { action: 'create-and-upload', allowClobber: false };
+  }
+  if (existingRelease.isDraft === true) {
+    return { action: 'update-draft', allowClobber: true };
+  }
+
+  const canVerifyPublishedNoop =
+    existingRelease.isDraft === false &&
+    typeof version === 'string' &&
+    version.trim().length > 0 &&
+    typeof expectedCommit === 'string' &&
+    expectedCommit.trim().length > 0 &&
+    Boolean(existingManifest) &&
+    typeof existingManifest === 'object' &&
+    !Array.isArray(existingManifest) &&
+    typeof existingManifest.version === 'string' &&
+    existingManifest.version === version &&
+    typeof existingManifest.gitCommit === 'string' &&
+    existingManifest.gitCommit !== 'unknown' &&
+    existingManifest.gitCommit === expectedCommit;
+
+  if (canVerifyPublishedNoop && Array.isArray(existingManifest.artifacts)) {
+    const incomingMap = buildStrictDesktopArtifactChecksumMap(incomingAssetChecksums);
+    const existingMap = buildStrictDesktopArtifactChecksumMap(existingManifest.artifacts);
+    const artifactCountConsistent =
+      existingManifest.artifactCount === undefined ||
+      existingManifest.artifactCount === existingMap?.size;
+
+    if (
+      incomingMap &&
+      existingMap &&
+      artifactCountConsistent &&
+      incomingMap.size === existingMap.size
+    ) {
+      let allMatch = true;
+      for (const [filename, incomingHash] of incomingMap.entries()) {
+        if (!existingMap.has(filename) || existingMap.get(filename) !== incomingHash) {
+          allMatch = false;
+          break;
+        }
+      }
+      if (allMatch) {
+        return { action: 'noop-identical', allowClobber: false };
+      }
+    }
+  }
+
+  throw new Error(
+    `Refusing to overwrite already-published Desktop release v${version}. Historical releases are immutable; bump package.json version instead.`
+  );
+}
+
+/**
+ * @param {{ rootDir?: string; releaseContent?: string; ciContent?: string; winQaContent?: string }} [options]
+ */
+export function runVerifyWorkflows({
+  rootDir = process.cwd(),
+  releaseContent,
+  ciContent,
+  winQaContent,
+} = {}) {
   const ciPath = path.join(rootDir, '.github/workflows/ci.yml');
   const releasePath = path.join(rootDir, '.github/workflows/release.yml');
   const winQaPath = path.join(rootDir, '.github/workflows/windows-internal-qa.yml');
@@ -689,20 +946,52 @@ export function runVerifyWorkflows({ rootDir = process.cwd() } = {}) {
     }
   }
 
-  const ciRaw = fs.readFileSync(ciPath, 'utf8');
-  const releaseRaw = fs.readFileSync(releasePath, 'utf8');
-  const winQaRaw = fs.readFileSync(winQaPath, 'utf8');
+  const ciRaw = typeof ciContent === 'string' ? ciContent : fs.readFileSync(ciPath, 'utf8');
+  const releaseRaw =
+    typeof releaseContent === 'string' ? releaseContent : fs.readFileSync(releasePath, 'utf8');
+  const winQaRaw = typeof winQaContent === 'string' ? winQaContent : fs.readFileSync(winQaPath, 'utf8');
+
+  const publishJobBlock = extractWorkflowJobBlock(releaseRaw, 'publish-release');
+  const publishInputMatch = /publish_release:\s*\n(?:\s+[^\n]+\n){0,6}/.exec(releaseRaw);
+  const publishInputBlock = publishInputMatch ? publishInputMatch[0] : '';
+  const updateAliasInputMatch = /update_alias:\s*\n(?:\s+[^\n]+\n){0,6}/.exec(releaseRaw);
+  const updateAliasInputBlock = updateAliasInputMatch ? updateAliasInputMatch[0] : '';
+  const aliasStepMatch =
+    /Atomically update rolling channel alias pointer[\s\S]*?(?=\n      - name:|\n  [A-Za-z0-9_-]+:|\s*$)/.exec(
+      publishJobBlock
+    );
+  const aliasStepBlock = aliasStepMatch ? aliasStepMatch[0] : '';
+
+  const releaseUnpinned = getUnpinnedWorkflowActions(releaseRaw);
+  const ciUnpinned = getUnpinnedWorkflowActions(ciRaw);
+  const winQaUnpinned = getUnpinnedWorkflowActions(winQaRaw);
 
   const checks = [
     [ciRaw.includes('bun install --frozen-lockfile'), 'ci.yml must use bun install --frozen-lockfile'],
     [releaseRaw.includes('bun install --frozen-lockfile'), 'release.yml must use bun install --frozen-lockfile'],
     [releaseRaw.includes('concurrency:'), 'release.yml must declare concurrency guard'],
-    [releaseRaw.includes("cancel-in-progress: false"), 'release.yml must not cancel in-flight releases'],
+    [releaseRaw.includes('cancel-in-progress: false'), 'release.yml must not cancel in-flight releases'],
     [releaseRaw.includes('verify-version'), 'release.yml must verify SemVer version matching git tag'],
-    [releaseRaw.includes('- main'), 'release.yml must trigger automatically on push to main'],
-    [releaseRaw.includes("github.event_name == 'push'"), 'release.yml must publish releases automatically on push'],
+    [!/^\s*branches:\s*$/m.test(releaseRaw.split(/^jobs:/m)[0] || ''), 'release.yml must not auto-trigger releases on push to main/master branches'],
+    [/default:\s*false\b/.test(publishInputBlock) && !/default:\s*true\b/.test(publishInputBlock), 'release.yml publish_release input must default to false'],
+    [/default:\s*false\b/.test(updateAliasInputBlock) && !/default:\s*true\b/.test(updateAliasInputBlock), 'release.yml update_alias input must default to false'],
+    [/^\s{4}if:\s*github\.event_name == 'workflow_dispatch' && inputs\.publish_release == true\s*$/m.test(publishJobBlock), 'release.yml publish-release job must require manual workflow_dispatch with inputs.publish_release == true'],
+    [/^\s{8}if:\s*github\.event_name == 'workflow_dispatch' && inputs\.publish_release == true && inputs\.update_alias == true\s*$/m.test(aliasStepBlock), 'release.yml rolling alias step must require manual workflow_dispatch with publish_release == true && update_alias == true'],
+    [hasWorkflowJobEnvironment(releaseRaw, 'build', 'desktop-production'), 'release.yml build job must use protected desktop-production GitHub Environment'],
+    [hasWorkflowJobEnvironment(releaseRaw, 'publish-release', 'desktop-production'), 'release.yml publish-release job must use protected desktop-production GitHub Environment'],
+    [!/git\s+tag\s+(?:-f|--force)\s+"?\$\{?TAG_NAME\}?"?/.test(releaseRaw), 'release.yml must never force-move versioned release tags (git tag -f "$TAG_NAME")'],
+    [!/git\s+push[^\n]*(?:--force|-f)\b[^\n]*refs\/tags\/\$\{?TAG_NAME\}?/.test(releaseRaw) && !/git\s+push[^\n]*refs\/tags\/\$\{?TAG_NAME\}?[^\n]*(?:--force|-f)\b/.test(releaseRaw), 'release.yml must never force-push versioned release tags'],
+    [
+      (() => {
+        const versionedSection = publishJobBlock.split('Atomically update rolling channel alias pointer')[0] || '';
+        const createBlock = /if \[ "\$ACTION" = "create-and-upload" \]; then[\s\S]*?(?=\n          else|\n          fi)/.exec(versionedSection)?.[0] || '';
+        return Boolean(createBlock) && !createBlock.includes('--clobber') && versionedSection.includes('# Draft recovery only');
+      })(),
+      'release.yml must not pass --clobber when creating/publishing immutable versioned releases (draft recovery only)',
+    ],
+    [releaseRaw.includes('validate-desktop-publish-ref'), 'release.yml must validate production publish ref'],
+    [releaseRaw.includes('check-desktop-release-update'), 'release.yml must check existing versioned releases before uploading'],
     [releaseRaw.includes('needs.verify.outputs.release_tag'), 'release.yml must pass resolved SemVer release_tag to manifest and release steps'],
-    [releaseRaw.includes('--clobber'), 'release.yml must use --clobber so re-pushes on the same version update release assets cleanly'],
     [releaseRaw.includes('audit-secrets'), 'release.yml must run secret hygiene audit on built artifacts'],
     [releaseRaw.includes('release_alias:'), 'release.yml must declare release_alias input'],
     [releaseRaw.includes('generate-alias-manifest'), 'release.yml must generate permanent channel-manifest'],
@@ -741,6 +1030,9 @@ export function runVerifyWorkflows({ rootDir = process.cwd() } = {}) {
     [!/git\s+(tag|push)/i.test(winQaRaw), 'windows-internal-qa.yml must never create or push Git tags'],
     [!/echo[^\n]*\$\{\{\s*secrets\./i.test(winQaRaw), 'windows-internal-qa.yml must never echo secrets'],
     [releaseRaw.includes('release-notes'), 'release.yml must sync What\'s New release notes from changelog'],
+    [releaseUnpinned.length === 0, `release.yml must pin all third-party actions to full 40-char commit SHAs (unpinned: ${releaseUnpinned.join(', ')})`],
+    [ciUnpinned.length === 0, `ci.yml must pin all third-party actions to full 40-char commit SHAs (unpinned: ${ciUnpinned.join(', ')})`],
+    [winQaUnpinned.length === 0, `windows-internal-qa.yml must pin all third-party actions to full 40-char commit SHAs (unpinned: ${winQaUnpinned.join(', ')})`],
   ];
 
   for (const [passed, message] of checks) {
@@ -749,7 +1041,7 @@ export function runVerifyWorkflows({ rootDir = process.cwd() } = {}) {
     }
   }
 
-  return { ok: true, checked: ['ci.yml', 'release.yml', 'windows-internal-qa.yml'] };
+  return { ok: true, checked: ['ci.yml', 'release.yml', 'windows-internal-qa.yml'], checksPassed: checks.length };
 }
 
 export function collectGitCommitChanges({
@@ -985,6 +1277,49 @@ function main() {
       console.log(JSON.stringify(res, null, 2));
       return;
     }
+    if (command === 'validate-desktop-publish-ref') {
+      const res = validateDesktopPublishRef({
+        eventName: args['event-name'] || '',
+        ref: args.ref || '',
+        refName: args['ref-name'] || '',
+        expectedTag: args['expected-tag'] || '',
+        publishRelease: args['publish-release'] === 'true',
+      });
+      console.log(JSON.stringify(res, null, 2));
+      return;
+    }
+    if (command === 'check-desktop-release-update') {
+      const existingRelease =
+        args['existing-json-file'] && fs.existsSync(args['existing-json-file'])
+          ? JSON.parse(fs.readFileSync(args['existing-json-file'], 'utf8'))
+          : null;
+      const existingManifest =
+        args['existing-manifest-file'] && fs.existsSync(args['existing-manifest-file'])
+          ? JSON.parse(fs.readFileSync(args['existing-manifest-file'], 'utf8'))
+          : null;
+      const incomingArtifacts = [];
+      if (args['checksums-file'] && fs.existsSync(args['checksums-file'])) {
+        for (const rawLine of fs.readFileSync(args['checksums-file'], 'utf8').split(/\r?\n/)) {
+          const line = rawLine.trim();
+          if (!line) continue;
+          const match = /^(\S+)\s+\*?(.+)$/.exec(line);
+          if (match) {
+            incomingArtifacts.push({ file: match[2], sha256: match[1] });
+          } else {
+            incomingArtifacts.push({ file: line, sha256: '' });
+          }
+        }
+      }
+      const res = evaluateDesktopVersionReleaseUpdate({
+        existingRelease,
+        version: args.version,
+        incomingAssetChecksums: incomingArtifacts,
+        existingManifest,
+        expectedCommit: args.commit || '',
+      });
+      console.log(JSON.stringify(res, null, 2));
+      return;
+    }
     if (command === 'release-notes') {
       const markdown = runBuildReleaseNotes({
         version: args.version || '',
@@ -1004,7 +1339,7 @@ function main() {
     }
 
     console.error(
-      'Usage: release-tools.mjs <verify-version|generate-manifest|verify-checksums|audit-secrets|verify-workflows|release-notes> [options]'
+      'Usage: release-tools.mjs <verify-version|generate-manifest|verify-checksums|audit-secrets|verify-workflows|validate-desktop-publish-ref|check-desktop-release-update|release-notes> [options]'
     );
     process.exit(1);
   } catch (err) {

@@ -8,6 +8,9 @@ export const BUILD_ID: string =
 
 export interface WebVersionManifest {
   version: string;
+  displayVersion?: string;
+  releaseLabel?: string;
+  stage?: string;
   buildId: string;
   builtAt?: string;
   whatsNew?: ChangelogEntry;

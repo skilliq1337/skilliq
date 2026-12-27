@@ -15,6 +15,7 @@ import {
   calculateLevelFromXp,
   isFirestoreAdminUnavailableError,
 } from '../../../../packages/shared-core/src/index.ts';
+import { MARKETING_RELEASE_NAME } from '../../../../src/shared/versioning.ts';
 import { MobileHeader } from '../components/MobileHeader.tsx';
 import { useMobileNotify } from '../components/MobileNotificationHost.tsx';
 import { getOptionalMobilePublicAppUrl } from '../config/firebaseMobileConfig.ts';
@@ -90,8 +91,14 @@ export function SettingsScreen({
   const [cleaningVideos, setCleaningVideos] = useState(false);
 
   const rowDir = isRtl ? 'row-reverse' : 'row';
-  const appVersion = Constants.expoConfig?.version || '1.0.4';
-  const versionCode = Constants.expoConfig?.android?.versionCode ?? 10004;
+  const appVersion = Constants.expoConfig?.version?.trim() || 'unknown';
+  const versionCode = Constants.expoConfig?.android?.versionCode ?? null;
+  const formattedVersion =
+    appVersion === 'unknown'
+      ? MARKETING_RELEASE_NAME
+      : versionCode !== null
+        ? `${MARKETING_RELEASE_NAME} · v${appVersion} (${versionCode})`
+        : `${MARKETING_RELEASE_NAME} · v${appVersion}`;
   const levelInfo = calculateLevelFromXp(profile?.totalXp || 0);
   const dailyGoalMinutes = profile?.studyPreferences?.dailyGoalMinutes ?? 30;
   const notificationsEnabled = profile?.desktopNotifications ?? true;
@@ -728,7 +735,7 @@ export function SettingsScreen({
               {ms.settings.androidVersion}
             </Text>
             <Text style={[styles.value, { color: palette.textPrimary }]}>
-              v{appVersion} ({versionCode})
+              {formattedVersion}
             </Text>
           </View>
           <View style={[styles.rowBetween, { flexDirection: rowDir }]}>

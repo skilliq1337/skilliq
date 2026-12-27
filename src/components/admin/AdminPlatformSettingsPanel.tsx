@@ -1,6 +1,7 @@
 import React from 'react';
 import { ChevronDown, Laptop, Save, Settings, ShieldCheck, Sliders } from 'lucide-react';
 import { useI18n } from '../../i18n/index.tsx';
+import { APP_VERSION } from '../../lib/desktopBridge.ts';
 import type { PlatformSettings } from '../../shared/types.ts';
 
 export interface AdminPlatformSettingsPanelProps {
@@ -253,14 +254,14 @@ export function AdminPlatformSettingsPanel({
               </label>
               <input
                 type="text"
-                value={settingsDraft.minAppVersionDesktop || '1.0.1'}
+                value={settingsDraft.minAppVersionDesktop || ''}
                 onChange={(e) =>
                   setSettingsDraft({
                     ...settingsDraft,
                     minAppVersionDesktop: e.target.value,
                   })
                 }
-                placeholder="1.0.1"
+                placeholder={APP_VERSION}
                 className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-mono tabular-nums"
               />
             </div>

@@ -14,7 +14,22 @@ declare global {
 export const APP_VERSION: string =
   typeof __SKILLIQ_APP_VERSION__ === 'string' && __SKILLIQ_APP_VERSION__.trim()
     ? __SKILLIQ_APP_VERSION__.trim()
-    : '1.0.4';
+    : '0.0.0-unknown';
+
+export const DISPLAY_VERSION: string =
+  typeof __SKILLIQ_DISPLAY_VERSION__ === 'string' && __SKILLIQ_DISPLAY_VERSION__.trim()
+    ? __SKILLIQ_DISPLAY_VERSION__.trim()
+    : '1.0.0';
+
+export const RELEASE_STAGE: string =
+  typeof __SKILLIQ_RELEASE_STAGE__ === 'string' && __SKILLIQ_RELEASE_STAGE__.trim()
+    ? __SKILLIQ_RELEASE_STAGE__.trim()
+    : 'GA';
+
+export const RELEASE_LABEL: string =
+  typeof __SKILLIQ_RELEASE_LABEL__ === 'string' && __SKILLIQ_RELEASE_LABEL__.trim()
+    ? __SKILLIQ_RELEASE_LABEL__.trim()
+    : 'SKILLIQ 1.0.0 GA';
 
 export interface NativeRuntimeSignals {
   hasElectronBridge?: boolean;
