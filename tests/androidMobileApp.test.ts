@@ -787,8 +787,8 @@ describe('Android Mobile App Readiness & Release Isolation', () => {
     const appJsonPath = path.join(process.cwd(), 'apps/mobile/app.json');
     const appJson = JSON.parse(fs.readFileSync(appJsonPath, 'utf8'));
     expect(appJson.expo.android.package).toBe('edu.skilliq.mobile');
-    expect(appJson.expo.version).toBe('1.0.4');
-    expect(appJson.expo.android.versionCode).toBe(10004);
+    expect(appJson.expo.version).toBe('1.0.5');
+    expect(appJson.expo.android.versionCode).toBe(10005);
 
     const buildPropsPlugin = appJson.expo.plugins.find(
       (p: unknown) => Array.isArray(p) && p[0] === 'expo-build-properties'
