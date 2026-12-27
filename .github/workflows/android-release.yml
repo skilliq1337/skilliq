@@ -281,11 +281,109 @@ jobs:
           trap 'rm -rf "$SIG_DIR"' EXIT
           mkdir -p apps/mobile/dist-android
 
+          # Avoid Maven Central (repo.maven.apache.org) HTTP 429 rate-limits on shared CI runners
+          # by checking Google's official Maven Central mirror first, keeping mavenCentral() as fallback.
+          mkdir -p "${HOME}/.gradle/init.d"
+          cat > "${HOME}/.gradle/init.d/01-maven-mirror.gradle" <<'GRADLE_INIT_EOF'
+          def mirrorUrl = 'https://maven-central.storage-download.googleapis.com/maven2/'
+
+          def isMavenCentral = { repo ->
+            if (!(repo instanceof MavenArtifactRepository)) return false
+            def u = repo.url.toString()
+            return u.startsWith('https://repo.maven.apache.org/maven2') ||
+                   u.startsWith('https://repo1.maven.org/maven2')
+          }
+
+          def isGoogleMirror = { repo ->
+            return (repo instanceof MavenArtifactRepository) &&
+                   repo.url.toString().startsWith('https://maven-central.storage-download.googleapis.com')
+          }
+
+          def insertMirrorBeforeCentral = { repoHandler ->
+            if (repoHandler == null) return
+            if (repoHandler.any { isGoogleMirror(it) }) return
+            def centralIdx = -1
+            for (int i = 0; i < repoHandler.size(); i++) {
+              if (isMavenCentral(repoHandler.get(i))) {
+                centralIdx = i
+                break
+              }
+            }
+            if (centralIdx < 0) return
+            def mirror = repoHandler.maven {
+              name = 'GoogleMavenCentralMirror'
+              url = mirrorUrl
+            }
+            repoHandler.remove(mirror)
+            repoHandler.add(centralIdx, mirror)
+          }
+
+          gradle.settingsEvaluated { settings ->
+            try {
+              insertMirrorBeforeCentral(settings.pluginManagement.repositories)
+              insertMirrorBeforeCentral(settings.dependencyResolutionManagement.repositories)
+            } catch (Exception ignored) {
+              // Safe no-op if settings repositories are locked by plugins
+            }
+          }
+
+          gradle.allprojects { proj ->
+            try {
+              if (!proj.buildscript.repositories.any { isGoogleMirror(it) }) {
+                proj.buildscript.repositories.maven {
+                  name = 'GoogleMavenCentralMirror'
+                  url = mirrorUrl
+                  content {
+                    excludeGroupByRegex 'com\\.android.*'
+                    excludeGroupByRegex 'androidx\\..*'
+                  }
+                }
+              }
+            } catch (Exception ignored) {
+              // Safe no-op
+            }
+            proj.afterEvaluate {
+              try {
+                insertMirrorBeforeCentral(proj.repositories)
+              } catch (Exception ignored) {
+                // Safe no-op if project uses RepositoriesMode.FAIL_ON_PROJECT_REPOS
+              }
+            }
+          }
+          GRADLE_INIT_EOF
+
+          GRADLE_RETRY_PROPS=(
+            "-Dorg.gradle.internal.http.connectionTimeout=120000"
+            "-Dorg.gradle.internal.http.socketTimeout=120000"
+            "-Dorg.gradle.internal.repository.max.retries=5"
+            "-Dorg.gradle.internal.repository.initial.backoff=2000"
+          )
+
+          run_gradle_with_retry() {
+            local task="$1"
+            local attempt=1
+            local max_attempts=3
+            local delay=20
+            while true; do
+              if ./gradlew "$task" --no-daemon "${GRADLE_RETRY_PROPS[@]}"; then
+                return 0
+              fi
+              if [ "$attempt" -ge "$max_attempts" ]; then
+                echo "::error::Gradle task '${task}' failed after ${max_attempts} attempts."
+                return 1
+              fi
+              echo "::warning::Gradle task '${task}' failed (attempt ${attempt}/${max_attempts}); retrying in ${delay}s..."
+              sleep "$delay"
+              attempt=$((attempt + 1))
+              delay=$((delay * 2))
+            done
+          }
+
           pushd apps/mobile/android >/dev/null
           chmod +x gradlew
 
           if [ "$BUILD_TYPE" = "both" ] || [ "$BUILD_TYPE" = "apk" ]; then
-            ./gradlew assembleRelease --no-daemon
+            run_gradle_with_retry assembleRelease
             APK_SRC=(app/build/outputs/apk/release/*.apk)
             if [ "${#APK_SRC[@]}" -ne 1 ] || [ ! -f "${APK_SRC[0]}" ]; then
               echo "::error::Expected exactly 1 release APK output, found ${#APK_SRC[@]}."
@@ -311,7 +409,7 @@ jobs:
           fi
 
           if [ "$BUILD_TYPE" = "both" ] || [ "$BUILD_TYPE" = "aab" ]; then
-            ./gradlew bundleRelease --no-daemon
+            run_gradle_with_retry bundleRelease
             AAB_SRC=(app/build/outputs/bundle/release/*.aab)
             if [ "${#AAB_SRC[@]}" -ne 1 ] || [ ! -f "${AAB_SRC[0]}" ]; then
               echo "::error::Expected exactly 1 release AAB output, found ${#AAB_SRC[@]}."
