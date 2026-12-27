@@ -8,12 +8,14 @@ import {
   validateMobileApiBaseUrl,
 } from '../apps/mobile/src/config/firebaseMobileConfig.ts';
 import { buildMobileShellDescriptor } from '../apps/mobile/src/screens/MobileAppFoundation.tsx';
+import { getAliasTagForChannel } from '../packages/release-contracts/src/index.ts';
 import {
   assertMonotonicVersionCode,
   buildAndroidStableDownloadUrls,
   computeCrc32,
   computeExpectedVersionCode,
   evaluateVersionReleaseUpdate,
+  getAndroidAliasTag,
   getUnpinnedWorkflowActions,
   hasInterpolatedGitRefInRunBlocks,
   hasWorkflowJobEnvironment,
@@ -146,10 +148,30 @@ describe('Android Mobile App Readiness & Release Isolation', () => {
     const desktopPkg = JSON.parse(
       fs.readFileSync(path.join(process.cwd(), 'package.json'), 'utf8')
     );
-    expect(res.version).not.toBe(desktopPkg.version);
+    const desktopTag = `v${desktopPkg.version}`;
+    const desktopAlias = getAliasTagForChannel('latest');
+
+    // Android and Desktop may share the same SemVer (1.0.6) because their release channels are isolated
+    expect(res.gitTag).toBe('android-v1.0.6');
+    expect(res.aliasTag).toBe('android-latest');
+    expect(res.aliasTag).toBe(getAndroidAliasTag('latest'));
+    expect(desktopTag).toBe('v1.0.6');
+    expect(desktopAlias).toBe('desktop-latest');
+    expect(res.gitTag).not.toBe(desktopTag);
+    expect(res.aliasTag).not.toBe(desktopAlias);
+
+    const androidWorkflowRaw = fs.readFileSync(
+      path.join(process.cwd(), '.github/workflows/android-release.yml'),
+      'utf8'
+    );
+    expect(androidWorkflowRaw).toContain('--latest=false');
+    expect(androidWorkflowRaw).not.toMatch(/gh\s+release\s+(?:create|edit)[^\n]*--latest(?!=false)\b/);
+    expect(androidWorkflowRaw).not.toContain(desktopAlias);
+    expect(runVerifyAndroidWorkflow({ workflowContent: androidWorkflowRaw }).ok).toBe(true);
 
     expect(parseAndroidTag('android-v1.0.4')?.version).toBe('1.0.4');
     expect(parseAndroidTag('v1.0.4')).toBeNull();
+    expect(parseAndroidTag(desktopTag)).toBeNull();
     expect(() =>
       runVerifyAndroidVersion({ rootDir: process.cwd(), tag: `v${res.version}` })
     ).toThrow(/Invalid Android release tag/);
@@ -787,8 +809,8 @@ describe('Android Mobile App Readiness & Release Isolation', () => {
     const appJsonPath = path.join(process.cwd(), 'apps/mobile/app.json');
     const appJson = JSON.parse(fs.readFileSync(appJsonPath, 'utf8'));
     expect(appJson.expo.android.package).toBe('edu.skilliq.mobile');
-    expect(appJson.expo.version).toBe('1.0.5');
-    expect(appJson.expo.android.versionCode).toBe(10005);
+    expect(appJson.expo.version).toBe('1.0.6');
+    expect(appJson.expo.android.versionCode).toBe(10006);
 
     const buildPropsPlugin = appJson.expo.plugins.find(
       (p: unknown) => Array.isArray(p) && p[0] === 'expo-build-properties'
