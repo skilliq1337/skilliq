@@ -484,6 +484,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     getIdToken,
     account,
     profile,
+    updateStudentProfile,
     refreshProfileFromDb,
   } = useAuth();
 
@@ -1359,6 +1360,12 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     profile?.fullName,
   ]);
 
+  const effectiveRemovedLearningCourseIds = useMemo(() => {
+    const remote = profile?.studyPreferences?.removedLearningCourseIds;
+    if (Array.isArray(remote)) return remote;
+    return removedLearningCourseIds;
+  }, [profile?.studyPreferences?.removedLearningCourseIds, removedLearningCourseIds]);
+
   const enrollInCourse = useCallback(
     async (courseId: string) => {
       if (!firebaseUser) throw new Error('Authentication required');
@@ -1369,14 +1376,25 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
         const filtered = prev.filter((e) => e.id !== enrollment.id);
         return [enrollment, ...filtered];
       });
-      setRemovedLearningCourseIds((prev) => {
-        if (!prev.includes(courseId)) return prev;
-        const next = prev.filter((id) => id !== courseId);
+      if (effectiveRemovedLearningCourseIds.includes(courseId)) {
+        const next = effectiveRemovedLearningCourseIds.filter((id) => id !== courseId);
+        setRemovedLearningCourseIds(next);
         writeRemovedLearningCourseIds(firebaseUser.uid, next);
-        return next;
-      });
+        void updateStudentProfile({
+          studyPreferences: {
+            ...(profile?.studyPreferences || { dailyGoalMinutes: 30, remindersEnabled: true }),
+            removedLearningCourseIds: next,
+          },
+        }).catch(() => undefined);
+      }
     },
-    [ensureCourseLessons, firebaseUser]
+    [
+      effectiveRemovedLearningCourseIds,
+      ensureCourseLessons,
+      firebaseUser,
+      profile?.studyPreferences,
+      updateStudentProfile,
+    ]
   );
 
   const unenrollFromCourse = useCallback(
@@ -1388,14 +1406,25 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
         await deleteEnrollmentDoc(uid, courseId);
         setEnrollments((prev) => prev.filter((e) => e.courseId !== courseId));
       }
-      setRemovedLearningCourseIds((prev) => {
-        if (prev.includes(courseId)) return prev;
-        const next = [...prev, courseId];
+      if (!effectiveRemovedLearningCourseIds.includes(courseId)) {
+        const next = [...effectiveRemovedLearningCourseIds, courseId];
+        setRemovedLearningCourseIds(next);
         writeRemovedLearningCourseIds(uid, next);
-        return next;
-      });
+        void updateStudentProfile({
+          studyPreferences: {
+            ...(profile?.studyPreferences || { dailyGoalMinutes: 30, remindersEnabled: true }),
+            removedLearningCourseIds: next,
+          },
+        }).catch(() => undefined);
+      }
     },
-    [enrollments, firebaseUser]
+    [
+      effectiveRemovedLearningCourseIds,
+      enrollments,
+      firebaseUser,
+      profile?.studyPreferences,
+      updateStudentProfile,
+    ]
   );
 
   const recordPlaybackPosition = useCallback(
@@ -2132,7 +2161,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
       ensureCourseLessons,
       enrollInCourse,
       unenrollFromCourse,
-      removedLearningCourseIds,
+      removedLearningCourseIds: effectiveRemovedLearningCourseIds,
       recordPlaybackPosition,
       recordMasterclassStudyTick,
       completeLesson,
@@ -2194,7 +2223,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
       ensureCourseLessons,
       enrollInCourse,
       unenrollFromCourse,
-      removedLearningCourseIds,
+      effectiveRemovedLearningCourseIds,
       recordPlaybackPosition,
       recordMasterclassStudyTick,
       completeLesson,

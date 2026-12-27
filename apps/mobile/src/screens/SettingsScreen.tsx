@@ -30,7 +30,6 @@ import {
   runAdminCertificateSelfTestDirect,
 } from '../services/mobileFirestore.ts';
 import {
-  presentImmediateStudyNotification,
   requestStudyNotificationPermission,
   syncDailyStudyReminderSchedule,
 } from '../services/mobileNotifications.ts';
@@ -209,33 +208,6 @@ export function SettingsScreen({
         : `${time} · ${ms.settings.dailyGoal(dailyGoalMinutes)}`,
       durationMs: 3000,
     });
-  };
-
-  const handleTestNotification = async () => {
-    const granted = await requestStudyNotificationPermission();
-    if (!granted) {
-      showConfirm({
-        tone: 'warning',
-        title: ms.settings.notificationsDeniedTitle,
-        message: ms.settings.notificationsDeniedMsg,
-        confirmLabel: ms.common.ok,
-        hideCancel: true,
-      });
-      return;
-    }
-    const sent = await presentImmediateStudyNotification({
-      title: ms.settings.testReminderTitle,
-      body: ms.settings.testReminderMsg(dailyGoalMinutes),
-      kind: 'study-test',
-    });
-    if (!sent) {
-      showToast({
-        tone: 'info',
-        title: ms.settings.testReminderTitle,
-        message: ms.settings.testReminderMsg(dailyGoalMinutes),
-        durationMs: 3400,
-      });
-    }
   };
 
   const handleTestCertificates = async () => {
@@ -645,22 +617,6 @@ export function SettingsScreen({
                     );
                   })}
                 </View>
-                <Pressable
-                  onPress={() => void handleTestNotification()}
-                  style={[
-                    styles.testNotifBtn,
-                    {
-                      borderColor: palette.accent,
-                      backgroundColor: palette.accentSoft,
-                      flexDirection: rowDir,
-                    },
-                  ]}
-                >
-                  <Ionicons name="notifications-outline" size={16} color={palette.accent} />
-                  <Text style={[styles.testNotifText, { color: palette.accent }]}>
-                    {ms.settings.testReminder}
-                  </Text>
-                </Pressable>
               </>
             )}
           </View>
@@ -836,16 +792,6 @@ const styles = StyleSheet.create({
   accountName: { fontSize: 16, fontWeight: '700' },
   accountEmail: { fontSize: 12 },
   accountHint: { fontSize: 11.5, fontWeight: '600', marginTop: 1 },
-  testNotifBtn: {
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingVertical: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 7,
-    marginTop: 2,
-  },
-  testNotifText: { fontSize: 13, fontWeight: '700' },
   navRow: {
     alignItems: 'center',
     gap: 12,

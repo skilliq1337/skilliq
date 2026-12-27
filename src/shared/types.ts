@@ -119,6 +119,8 @@ export interface UserStudyPreferences {
   autoFullscreenOnFocus?: boolean;
   defaultPlaybackSpeed?: 1 | 1.25 | 1.5;
   contentLanguages?: AppLanguage[];
+  reminderTime?: string;
+  removedLearningCourseIds?: string[];
 }
 
 export interface UserPrivacySettings {

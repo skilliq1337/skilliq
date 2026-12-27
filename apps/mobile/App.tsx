@@ -310,20 +310,25 @@ function DailyStudyReminderCheck() {
   } = useMobileApp();
   const { showToast } = useMobileNotify();
   const checkedRef = React.useRef<string | null>(null);
+  const promptedUidRef = React.useRef<string | null>(null);
   const momentumNudgedRef = React.useRef<string | null>(null);
 
-  // Keep OS-level daily scheduled notification synced (works whether app is open or closed)
+  // Automatically keep OS-level daily scheduled notification synced (works whether app is open or closed)
   React.useEffect(() => {
     void ensureStudyNotificationsConfigured();
     if (!user || !welcomeSeen) return;
     const enabled = profile?.desktopNotifications ?? true;
     const dailyMins = profile?.studyPreferences?.dailyGoalMinutes ?? 30;
+    const shouldPrompt = enabled && promptedUidRef.current !== user.uid;
+    if (shouldPrompt) {
+      promptedUidRef.current = user.uid;
+    }
     void syncDailyStudyReminderSchedule({
       enabled,
       time: reminderTime,
       title: ms.settings.dailyReminderTitle,
       body: ms.settings.dailyReminderMsg(dailyMins),
-      promptPermission: false,
+      promptPermission: shouldPrompt,
     });
   }, [
     user,

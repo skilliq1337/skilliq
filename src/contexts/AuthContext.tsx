@@ -27,6 +27,7 @@ import {
   getDoc,
   getDocFromCache,
   getDocs,
+  onSnapshot,
   query,
   setDoc,
   updateDoc,
@@ -521,6 +522,48 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       unsubscribe();
     };
   }, [resolveUserData]);
+
+  // Real-time userProfiles subscription so Android edits sync live to Web/Desktop
+  const activeUid = firebaseUser?.uid ?? null;
+  useEffect(() => {
+    if (!activeUid) return;
+    const unsub = onSnapshot(
+      doc(db, 'userProfiles', activeUid),
+      (snap) => {
+        if (!snap.exists()) return;
+        const remote = snap.data() as UserProfile;
+        profileRef.current = remote;
+        setProfile(remote);
+        if (remote.fullName) {
+          setAccount((prev) =>
+            prev && prev.displayName !== remote.fullName
+              ? { ...prev, displayName: remote.fullName }
+              : prev
+          );
+        }
+        if (remote.preferredTheme === 'light' || remote.preferredTheme === 'dark') {
+          setTheme(remote.preferredTheme);
+        }
+        if (
+          remote.preferredLanguage === 'en' ||
+          remote.preferredLanguage === 'fr' ||
+          remote.preferredLanguage === 'es' ||
+          remote.preferredLanguage === 'ar'
+        ) {
+          setLanguage(remote.preferredLanguage);
+        }
+        if (remote.studyPreferences?.contentLanguages !== undefined) {
+          const clean = normalizeContentLanguages(remote.studyPreferences.contentLanguages);
+          setContentLanguagesState(clean);
+          writeCachedContentLanguages(activeUid, clean);
+        }
+      },
+      () => {
+        // non-fatal: local cache remains available when offline
+      }
+    );
+    return () => unsub();
+  }, [activeUid, setLanguage, setTheme]);
 
   const getIdToken = useCallback(async () => {
     if (!auth.currentUser) return null;

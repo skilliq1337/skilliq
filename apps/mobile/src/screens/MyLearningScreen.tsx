@@ -32,6 +32,7 @@ export function MyLearningScreen({
     t,
     ms,
     user,
+    profile,
     courses,
     masterclasses,
     enrollments,
@@ -53,14 +54,16 @@ export function MyLearningScreen({
   const rowDir = isRtl ? 'row-reverse' : 'row';
 
   const enrolledCourses = useMemo(() => {
+    const removed = new Set(profile?.studyPreferences?.removedLearningCourseIds ?? []);
     return enrollments
+      .filter((e) => !removed.has(e.courseId))
       .map((e) => {
         const course = courses.find((c) => c.id === e.courseId);
         if (!course) return null;
         return { enrollment: e, course, progress: courseProgress[course.id] };
       })
       .filter((x): x is NonNullable<typeof x> => Boolean(x));
-  }, [enrollments, courses, courseProgress]);
+  }, [enrollments, courses, courseProgress, profile?.studyPreferences?.removedLearningCourseIds]);
 
   const savedItems = useMemo(() => {
     return bookmarks

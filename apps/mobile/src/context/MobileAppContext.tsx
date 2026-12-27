@@ -56,6 +56,8 @@ import {
   isMobilePrimaryAdmin,
   subscribeMobileCategories,
   subscribeMobileCreators,
+  subscribeMobileLearningState,
+  subscribeMobileUserProfile,
   subscribePublishedCourses,
   subscribePublishedMasterclasses,
   syncMobilePublicProfilePatch,
@@ -336,9 +338,46 @@ export function MobileAppProvider({ children }: { children: React.ReactNode }) {
     })();
   }, [isOnline, user]);
 
-  // Auth state observer
+  const applyRemotePreferences = useCallback((remoteProfile: UserProfile) => {
+    const remoteTheme = remoteProfile.preferredTheme;
+    if (remoteTheme === 'light' || remoteTheme === 'dark') {
+      setThemeState((prev) => {
+        if (prev === remoteTheme) return prev;
+        void AsyncStorage.setItem(THEME_STORAGE_KEY, remoteTheme).catch(() => {});
+        return remoteTheme;
+      });
+    }
+    const remoteLang = remoteProfile.preferredLanguage;
+    if (remoteLang === 'en' || remoteLang === 'fr' || remoteLang === 'es' || remoteLang === 'ar') {
+      setLanguageState((prev) => {
+        if (prev === remoteLang) return prev;
+        I18nManager.allowRTL(remoteLang === 'ar');
+        void AsyncStorage.setItem(LANG_STORAGE_KEY, remoteLang).catch(() => {});
+        return remoteLang;
+      });
+    }
+    const remoteReminderTime = remoteProfile.studyPreferences?.reminderTime;
+    if (remoteReminderTime && /^\d{2}:\d{2}$/.test(remoteReminderTime)) {
+      setReminderTimeState((prev) => {
+        if (prev === remoteReminderTime) return prev;
+        void AsyncStorage.setItem(REMINDER_TIME_STORAGE_KEY, remoteReminderTime).catch(() => {});
+        return remoteReminderTime;
+      });
+    }
+  }, []);
+
+  // Auth state observer + real-time cross-platform sync subscriptions
   useEffect(() => {
+    let unsubData: (() => void) | null = null;
+    const cleanupDataSubs = () => {
+      if (unsubData) {
+        unsubData();
+        unsubData = null;
+      }
+    };
+
     const unsub = onAuthStateChanged(mobileAuth, async (fbUser) => {
+      cleanupDataSubs();
       setUser(fbUser);
       if (!fbUser) {
         setAccount(null);
@@ -360,6 +399,7 @@ export function MobileAppProvider({ children }: { children: React.ReactNode }) {
           setAccount(fetched.account);
           setProfile(fetched.profile);
           setUnlocks(fetched.unlocks);
+          applyRemotePreferences(fetched.profile);
         } else {
           const created = await ensureMobileUserRecords({
             uid: fbUser.uid,
@@ -370,16 +410,37 @@ export function MobileAppProvider({ children }: { children: React.ReactNode }) {
           });
           setAccount(created.account);
           setProfile(created.profile);
+          applyRemotePreferences(created.profile);
         }
         await refreshLearningState(fbUser.uid);
+
+        const unsubProfile = subscribeMobileUserProfile(fbUser.uid, (remoteProfile) => {
+          setProfile(remoteProfile);
+          applyRemotePreferences(remoteProfile);
+        });
+        const unsubLearning = subscribeMobileLearningState(fbUser.uid, {
+          onEnrollments: setEnrollments,
+          onLessonProgress: setLessonProgress,
+          onCourseProgress: setCourseProgress,
+          onCertificates: setCertificates,
+          onBookmarks: setBookmarks,
+          onNotesCount: setTotalNotesCount,
+        });
+        unsubData = () => {
+          unsubProfile();
+          unsubLearning();
+        };
       } catch (err) {
         console.warn('Mobile auth profile hydration failed:', err);
       } finally {
         setAuthLoading(false);
       }
     });
-    return () => unsub();
-  }, [refreshLearningState]);
+    return () => {
+      cleanupDataSubs();
+      unsub();
+    };
+  }, [applyRemotePreferences, refreshLearningState]);
 
   const setTheme = useCallback(async (mode: MobileThemeMode) => {
     setThemeState(mode);
@@ -403,11 +464,24 @@ export function MobileAppProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const setReminderTime = useCallback(async (time: string) => {
-    if (!/^\d{2}:\d{2}$/.test(time)) return;
-    setReminderTimeState(time);
-    await AsyncStorage.setItem(REMINDER_TIME_STORAGE_KEY, time).catch(() => {});
-  }, []);
+  const setReminderTime = useCallback(
+    async (time: string) => {
+      if (!/^\d{2}:\d{2}$/.test(time)) return;
+      setReminderTimeState(time);
+      await AsyncStorage.setItem(REMINDER_TIME_STORAGE_KEY, time).catch(() => {});
+      if (mobileAuth.currentUser) {
+        const nextStudyPrefs = {
+          ...(profile?.studyPreferences || { dailyGoalMinutes: 30, remindersEnabled: true }),
+          reminderTime: time,
+        };
+        setProfile((prev) => (prev ? { ...prev, studyPreferences: nextStudyPrefs } : prev));
+        await updateMobileUserProfileFields(mobileAuth.currentUser.uid, {
+          studyPreferences: nextStudyPrefs,
+        }).catch(() => {});
+      }
+    },
+    [profile?.studyPreferences]
+  );
 
   const markWelcomeSeen = useCallback(async () => {
     setWelcomeSeen(true);
@@ -515,31 +589,70 @@ export function MobileAppProvider({ children }: { children: React.ReactNode }) {
         );
       }
       if (patch.fullName !== undefined || patch.bio !== undefined || patch.privacy !== undefined) {
-        void syncMobilePublicProfilePatch(uid, {
-          ...(patch.fullName !== undefined ? { fullName: patch.fullName } : {}),
-          ...(patch.bio !== undefined ? { bio: patch.bio } : {}),
-          ...(patch.privacy !== undefined ? { privacy: patch.privacy } : {}),
-        });
+        void syncMobilePublicProfilePatch(
+          uid,
+          {
+            ...(patch.fullName !== undefined ? { fullName: patch.fullName } : {}),
+            ...(patch.bio !== undefined ? { bio: patch.bio } : {}),
+            ...(patch.privacy !== undefined ? { privacy: patch.privacy } : {}),
+          },
+          {
+            fullName: patch.fullName ?? profile?.fullName ?? mobileAuth.currentUser.displayName ?? 'Student',
+            bio: patch.bio ?? profile?.bio,
+            privacy: patch.privacy ?? profile?.privacy,
+            level: profile?.level,
+            totalXp: profile?.totalXp,
+            streakDays: profile?.streakDays,
+          }
+        );
       }
       setProfile((prev) => (prev ? { ...prev, ...patch, updatedAt: now } : prev));
     },
-    []
+    [profile?.bio, profile?.fullName, profile?.level, profile?.privacy, profile?.streakDays, profile?.totalXp]
   );
 
-  const enrollCourse = useCallback(async (courseId: string, firstLessonId?: string) => {
-    if (!mobileAuth.currentUser) return;
-    const created = await enrollMobileInCourse(mobileAuth.currentUser.uid, courseId, firstLessonId);
-    setEnrollments((prev) => {
-      const next = prev.filter((e) => e.courseId !== courseId);
-      return [created, ...next];
-    });
-  }, []);
+  const enrollCourse = useCallback(
+    async (courseId: string, firstLessonId?: string) => {
+      if (!mobileAuth.currentUser) return;
+      const uid = mobileAuth.currentUser.uid;
+      const created = await enrollMobileInCourse(uid, courseId, firstLessonId);
+      setEnrollments((prev) => {
+        const next = prev.filter((e) => e.courseId !== courseId);
+        return [created, ...next];
+      });
+      const existingRemoved = profile?.studyPreferences?.removedLearningCourseIds ?? [];
+      if (existingRemoved.includes(courseId)) {
+        const nextRemoved = existingRemoved.filter((id) => id !== courseId);
+        const nextStudyPrefs = {
+          ...(profile?.studyPreferences || { dailyGoalMinutes: 30, remindersEnabled: true }),
+          removedLearningCourseIds: nextRemoved,
+        };
+        setProfile((prev) => (prev ? { ...prev, studyPreferences: nextStudyPrefs } : prev));
+        void updateMobileUserProfileFields(uid, { studyPreferences: nextStudyPrefs }).catch(() => {});
+      }
+    },
+    [profile?.studyPreferences]
+  );
 
-  const unenrollCourse = useCallback(async (courseId: string) => {
-    if (!mobileAuth.currentUser) return;
-    await deleteMobileEnrollment(mobileAuth.currentUser.uid, courseId);
-    setEnrollments((prev) => prev.filter((e) => e.courseId !== courseId));
-  }, []);
+  const unenrollCourse = useCallback(
+    async (courseId: string) => {
+      if (!mobileAuth.currentUser) return;
+      const uid = mobileAuth.currentUser.uid;
+      await deleteMobileEnrollment(uid, courseId);
+      setEnrollments((prev) => prev.filter((e) => e.courseId !== courseId));
+      const existingRemoved = profile?.studyPreferences?.removedLearningCourseIds ?? [];
+      if (!existingRemoved.includes(courseId)) {
+        const nextRemoved = [...existingRemoved, courseId];
+        const nextStudyPrefs = {
+          ...(profile?.studyPreferences || { dailyGoalMinutes: 30, remindersEnabled: true }),
+          removedLearningCourseIds: nextRemoved,
+        };
+        setProfile((prev) => (prev ? { ...prev, studyPreferences: nextStudyPrefs } : prev));
+        void updateMobileUserProfileFields(uid, { studyPreferences: nextStudyPrefs }).catch(() => {});
+      }
+    },
+    [profile?.studyPreferences]
+  );
 
   const toggleBookmark = useCallback(
     async (itemType: 'course' | 'masterclass', itemId: string) => {

@@ -155,6 +155,9 @@ export async function startMobileGoogleSignIn(): Promise<string | null> {
   }
 }
 
+const inFlightCallbacks = new Map<string, Promise<'ignored' | 'signed-in'>>();
+const completedStates = new Set<string>();
+
 export async function completeMobileGoogleSignInFromUrl(
   rawUrl: string,
   authInstance: Auth
@@ -162,31 +165,51 @@ export async function completeMobileGoogleSignInFromUrl(
   const parsed = parseMobileGoogleCallbackUrl(rawUrl);
   if (!parsed) return 'ignored';
 
-  let stored: StoredOAuthState | null = null;
-  try {
-    const raw = await SecureStore.getItemAsync(OAUTH_STATE_STORE_KEY);
-    if (raw) stored = JSON.parse(raw) as StoredOAuthState;
-  } catch {
-    stored = null;
-  } finally {
-    await SecureStore.deleteItemAsync(OAUTH_STATE_STORE_KEY).catch(() => {});
+  const stateKey = parsed.state;
+  if (stateKey && completedStates.has(stateKey)) {
+    return 'ignored';
+  }
+  if (stateKey && inFlightCallbacks.has(stateKey)) {
+    return inFlightCallbacks.get(stateKey)!;
   }
 
-  if (!parsed.ok) {
-    throw new Error(parsed.error);
+  const task = (async (): Promise<'ignored' | 'signed-in'> => {
+    let stored: StoredOAuthState | null = null;
+    try {
+      const raw = await SecureStore.getItemAsync(OAUTH_STATE_STORE_KEY);
+      if (raw) stored = JSON.parse(raw) as StoredOAuthState;
+    } catch {
+      stored = null;
+    } finally {
+      await SecureStore.deleteItemAsync(OAUTH_STATE_STORE_KEY).catch(() => {});
+    }
+
+    if (!parsed.ok) {
+      throw new Error(parsed.error);
+    }
+
+    if (
+      !stored ||
+      typeof stored.state !== 'string' ||
+      typeof stored.createdAt !== 'number' ||
+      Date.now() - stored.createdAt > OAUTH_STATE_TTL_MS ||
+      !constantTimeEquals(stored.state, parsed.state)
+    ) {
+      throw new Error('Google sign-in session expired or did not match. Please try again.');
+    }
+
+    const credential = GoogleAuthProvider.credential(parsed.idToken, parsed.accessToken);
+    await signInWithCredential(authInstance, credential);
+    completedStates.add(parsed.state);
+    return 'signed-in';
+  })();
+
+  if (stateKey) {
+    inFlightCallbacks.set(stateKey, task);
+    void task.finally(() => {
+      inFlightCallbacks.delete(stateKey);
+    });
   }
 
-  if (
-    !stored ||
-    typeof stored.state !== 'string' ||
-    typeof stored.createdAt !== 'number' ||
-    Date.now() - stored.createdAt > OAUTH_STATE_TTL_MS ||
-    !constantTimeEquals(stored.state, parsed.state)
-  ) {
-    throw new Error('Google sign-in session expired or did not match. Please try again.');
-  }
-
-  const credential = GoogleAuthProvider.credential(parsed.idToken, parsed.accessToken);
-  await signInWithCredential(authInstance, credential);
-  return 'signed-in';
+  return task;
 }

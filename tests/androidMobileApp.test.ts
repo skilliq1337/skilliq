@@ -990,7 +990,8 @@ describe('Android Mobile App Readiness & Release Isolation', () => {
     expect(settingsSource).not.toContain('onOpenWelcome');
     expect(settingsSource).toContain('syncDailyStudyReminderSchedule');
     expect(settingsSource).toContain('requestStudyNotificationPermission');
-    expect(settingsSource).toContain('presentImmediateStudyNotification');
+    expect(settingsSource).not.toContain('presentImmediateStudyNotification');
+    expect(settingsSource).not.toContain('handleTestNotification');
     expect(settingsSource).toContain('ms.settings.about');
     expect(settingsSource).toContain('ms.settings.support');
     expect(settingsSource).toContain('ms.settings.copyright');

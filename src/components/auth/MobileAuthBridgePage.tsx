@@ -26,28 +26,44 @@ function readBridgeParams(): { redirect: string; state: string } | null {
   }
 }
 
-function redirectBackToApp(params: {
+function buildAppCallbackUrl(params: {
   state: string;
   idToken?: string;
   accessToken?: string;
   error?: string;
   errorDescription?: string;
-}) {
+}): string {
   const fragment = new URLSearchParams();
   fragment.set('state', params.state);
   if (params.idToken) fragment.set('idToken', params.idToken);
   if (params.accessToken) fragment.set('accessToken', params.accessToken);
   if (params.error) fragment.set('error', params.error);
   if (params.errorDescription) fragment.set('error_description', params.errorDescription);
-  window.location.replace(`${ALLOWED_REDIRECT_URI}#${fragment.toString()}`);
+  return `${ALLOWED_REDIRECT_URI}#${fragment.toString()}`;
+}
+
+function redirectBackToApp(url: string) {
+  try {
+    window.location.href = url;
+  } catch {
+    window.location.replace(url);
+  }
 }
 
 export function MobileAuthBridgePage() {
   const [bridgeParams] = useState(() => readBridgeParams());
   const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState<'starting' | 'idle' | 'redirecting' | 'error'>(
-    () => (readBridgeParams() ? 'starting' : 'idle')
-  );
+  const [status, setStatus] = useState<'checking' | 'idle' | 'redirecting' | 'error'>(() => {
+    const params = readBridgeParams();
+    if (!params) return 'idle';
+    try {
+      return sessionStorage.getItem(`skilliq_mobile_oauth_redirect_${params.state}`) === '1'
+        ? 'checking'
+        : 'idle';
+    } catch {
+      return 'idle';
+    }
+  });
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [deepLinkUrl, setDeepLinkUrl] = useState<string | null>(null);
 
@@ -58,63 +74,57 @@ export function MobileAuthBridgePage() {
         setErrorMsg('Google did not return a valid sign-in token. Please try again.');
         return;
       }
-      const fragment = new URLSearchParams();
-      fragment.set('state', bridgeParams.state);
-      fragment.set('idToken', idToken);
-      if (accessToken) fragment.set('accessToken', accessToken);
-      setDeepLinkUrl(`${ALLOWED_REDIRECT_URI}#${fragment.toString()}`);
-      setStatus('redirecting');
-      redirectBackToApp({
+      const callbackUrl = buildAppCallbackUrl({
         state: bridgeParams.state,
         idToken,
         accessToken,
       });
+      setDeepLinkUrl(callbackUrl);
+      setStatus('redirecting');
+      redirectBackToApp(callbackUrl);
     },
     [bridgeParams]
   );
 
+  // Only check getRedirectResult when we explicitly fell back to signInWithRedirect
+  // (e.g., if popup was blocked). Do NOT auto-launch signInWithRedirect on load because
+  // cross-origin storage partitioning (vercel.app vs firebaseapp.com) causes Chrome Android
+  // to return null from getRedirectResult, forcing users to pick their Gmail account twice.
   useEffect(() => {
     if (!bridgeParams) return;
+    const redirectFlagKey = `skilliq_mobile_oauth_redirect_${bridgeParams.state}`;
+    let hadRedirectFallback = false;
+    try {
+      hadRedirectFallback = sessionStorage.getItem(redirectFlagKey) === '1';
+    } catch {
+      hadRedirectFallback = false;
+    }
+    if (!hadRedirectFallback) {
+      return;
+    }
+
     let active = true;
-    const autoStartKey = `skilliq_mobile_oauth_autostarted_${bridgeParams.state}`;
     void (async () => {
       try {
         const result = await getRedirectResult(auth);
         if (!active) return;
+        try {
+          sessionStorage.removeItem(redirectFlagKey);
+        } catch {
+          // ignore storage errors
+        }
         if (result) {
-          try {
-            sessionStorage.removeItem(autoStartKey);
-          } catch {
-            // ignore storage errors
-          }
           const cred = GoogleAuthProvider.credentialFromResult(result);
           if (cred?.idToken) {
             forwardCredential(cred.idToken, cred.accessToken);
             return;
           }
         }
-        let alreadyStarted = false;
-        try {
-          alreadyStarted = sessionStorage.getItem(autoStartKey) === '1';
-        } catch {
-          alreadyStarted = false;
-        }
-        if (!alreadyStarted) {
-          try {
-            sessionStorage.setItem(autoStartKey, '1');
-          } catch {
-            // ignore storage errors
-          }
-          const provider = new GoogleAuthProvider();
-          provider.setCustomParameters({ prompt: 'select_account' });
-          await signInWithRedirect(auth, provider);
-          return;
-        }
         setStatus('idle');
       } catch (err) {
         if (!active) return;
         try {
-          sessionStorage.removeItem(autoStartKey);
+          sessionStorage.removeItem(redirectFlagKey);
         } catch {
           // ignore storage errors
         }
@@ -122,6 +132,7 @@ export function MobileAuthBridgePage() {
         setErrorMsg(err instanceof Error ? err.message : 'Unable to complete Google sign-in.');
       }
     })();
+
     return () => {
       active = false;
     };
@@ -142,6 +153,11 @@ export function MobileAuthBridgePage() {
       const code =
         err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code) : '';
       if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') {
+        try {
+          sessionStorage.setItem(`skilliq_mobile_oauth_redirect_${bridgeParams.state}`, '1');
+        } catch {
+          // ignore storage errors
+        }
         await signInWithRedirect(auth, provider);
         return;
       }
@@ -159,7 +175,7 @@ export function MobileAuthBridgePage() {
 
   const handleCancel = () => {
     if (!bridgeParams) return;
-    redirectBackToApp({ state: bridgeParams.state, error: 'cancelled' });
+    redirectBackToApp(buildAppCallbackUrl({ state: bridgeParams.state, error: 'cancelled' }));
   };
 
   return (
@@ -167,9 +183,9 @@ export function MobileAuthBridgePage() {
       <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-[#0B1120] p-7 space-y-6 shadow-2xl">
         <div className="flex flex-col items-center text-center space-y-2">
           <BrandLogo forceTheme="dark" className="h-10 w-auto" />
-          <h1 className="text-xl font-bold text-white">Continue to SKILLIQ Android</h1>
+          <h1 className="text-xl font-bold text-white">Sign in to SKILLIQ</h1>
           <p className="text-sm text-slate-400">
-            Sign in securely with your Google (Gmail) account to return straight to the SKILLIQ mobile app.
+            Choose your Google (Gmail) account once and you will return straight to the app.
           </p>
         </div>
 
@@ -180,10 +196,10 @@ export function MobileAuthBridgePage() {
               Invalid mobile sign-in link. Please return to the SKILLIQ app and tap Continue with Google again.
             </p>
           </div>
-        ) : status === 'starting' ? (
+        ) : status === 'checking' ? (
           <div className="rounded-xl border border-blue-500/30 bg-blue-500/10 p-4 flex items-center justify-center gap-3 text-sm text-blue-200">
             <Loader2 className="w-5 h-5 animate-spin shrink-0" />
-            <p>Opening Google account selector...</p>
+            <p>Finishing Google sign-in...</p>
           </div>
         ) : status === 'redirecting' ? (
           <div className="space-y-4">
@@ -196,7 +212,7 @@ export function MobileAuthBridgePage() {
                 href={deepLinkUrl}
                 className="w-full py-3.5 px-4 rounded-xl bg-blue-600 text-white font-semibold text-sm flex items-center justify-center hover:bg-blue-500 transition"
               >
-                Return to SKILLIQ App
+                Open SKILLIQ App
               </a>
             )}
           </div>

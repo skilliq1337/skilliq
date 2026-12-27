@@ -263,22 +263,121 @@ export async function syncMobilePublicProfile(profile: PublicLearnerProfile): Pr
 
 export async function syncMobilePublicProfilePatch(
   uid: string,
-  patch: Partial<Pick<PublicLearnerProfile, 'fullName' | 'bio' | 'privacy'>>
+  patch: Partial<Pick<PublicLearnerProfile, 'fullName' | 'bio' | 'privacy'>>,
+  fallback?: { fullName: string; bio?: string; privacy?: PublicLearnerProfile['privacy']; level?: number; totalXp?: number; streakDays?: number }
 ): Promise<void> {
   const ref = doc(mobileDb, 'publicProfiles', uid);
+  const now = new Date().toISOString();
   try {
     const snap = await getDoc(ref);
-    if (!snap.exists()) return;
+    if (!snap.exists()) {
+      const safeName = sanitizeChatText(patch.fullName ?? fallback?.fullName ?? 'Student', 120) || 'Student';
+      const created: PublicLearnerProfile = {
+        uid,
+        fullName: safeName,
+        ...(patch.bio ?? fallback?.bio ? { bio: sanitizeChatText(patch.bio ?? fallback?.bio ?? '', 240) } : {}),
+        privacy: patch.privacy ?? fallback?.privacy ?? { ...DEFAULT_USER_PRIVACY },
+        level: fallback?.level ?? 1,
+        totalXp: fallback?.totalXp ?? 0,
+        streakDays: fallback?.streakDays ?? 0,
+        enrolledCoursesCount: 0,
+        completedCoursesCount: 0,
+        completedLessonsCount: 0,
+        overallProgressPercent: 0,
+        totalFocusMinutes: 0,
+        certificatesCount: 0,
+        updatedAt: now,
+      };
+      await setDoc(ref, stripUndefinedDeep(created));
+      return;
+    }
     await updateDoc(
       ref,
       stripUndefinedDeep({
         ...patch,
-        updatedAt: new Date().toISOString(),
+        updatedAt: now,
       })
     );
   } catch {
-    // Non-blocking: userProfiles remains source of truth if publicProfile is missing or offline
+    // Non-blocking: userProfiles remains source of truth if offline
   }
+}
+
+export function subscribeMobileUserProfile(
+  uid: string,
+  onUpdate: (profile: UserProfile) => void
+): Unsubscribe {
+  return onSnapshot(
+    doc(mobileDb, 'userProfiles', uid),
+    (snap) => {
+      if (snap.exists()) {
+        onUpdate(snap.data() as UserProfile);
+      }
+    },
+    (err) => console.warn('Mobile userProfile subscription error:', err)
+  );
+}
+
+export function subscribeMobileLearningState(
+  uid: string,
+  handlers: {
+    onEnrollments: (items: Enrollment[]) => void;
+    onLessonProgress: (map: Record<string, LessonProgress>) => void;
+    onCourseProgress: (map: Record<string, CourseProgress>) => void;
+    onCertificates: (items: Certificate[]) => void;
+    onBookmarks: (items: Bookmark[]) => void;
+    onNotesCount: (count: number) => void;
+  }
+): () => void {
+  const unsubs: Unsubscribe[] = [
+    onSnapshot(
+      query(collection(mobileDb, 'enrollments'), where('userId', '==', uid)),
+      (snap) => handlers.onEnrollments(snap.docs.map((d) => d.data() as Enrollment)),
+      (err) => console.warn('Mobile enrollments sync error:', err)
+    ),
+    onSnapshot(
+      query(collection(mobileDb, 'lessonProgress'), where('userId', '==', uid)),
+      (snap) => {
+        const map: Record<string, LessonProgress> = {};
+        snap.docs.forEach((d) => {
+          const item = d.data() as LessonProgress;
+          map[item.lessonId] = item;
+        });
+        handlers.onLessonProgress(map);
+      },
+      (err) => console.warn('Mobile lessonProgress sync error:', err)
+    ),
+    onSnapshot(
+      query(collection(mobileDb, 'courseProgress'), where('userId', '==', uid)),
+      (snap) => {
+        const map: Record<string, CourseProgress> = {};
+        snap.docs.forEach((d) => {
+          const item = d.data() as CourseProgress;
+          map[item.courseId] = item;
+        });
+        handlers.onCourseProgress(map);
+      },
+      (err) => console.warn('Mobile courseProgress sync error:', err)
+    ),
+    onSnapshot(
+      query(collection(mobileDb, 'certificates'), where('userId', '==', uid)),
+      (snap) => handlers.onCertificates(snap.docs.map((d) => d.data() as Certificate)),
+      (err) => console.warn('Mobile certificates sync error:', err)
+    ),
+    onSnapshot(
+      query(collection(mobileDb, 'bookmarks'), where('userId', '==', uid)),
+      (snap) => handlers.onBookmarks(snap.docs.map((d) => d.data() as Bookmark)),
+      (err) => console.warn('Mobile bookmarks sync error:', err)
+    ),
+    onSnapshot(
+      query(collection(mobileDb, 'lessonNotes'), where('userId', '==', uid)),
+      (snap) => handlers.onNotesCount(snap.size),
+      () => undefined
+    ),
+  ];
+  return () => {
+    unsubs.forEach((fn) => fn());
+  };
 }
 
 export function isMobilePrimaryAdmin(email: string | null | undefined, verified: boolean): boolean {
