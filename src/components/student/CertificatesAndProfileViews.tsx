@@ -24,9 +24,11 @@ import {
   Sliders,
   Sparkles,
   StickyNote,
+  Trash2,
   Trophy,
   Unlock,
   Users,
+  X,
 } from 'lucide-react';
 import { useI18n } from '../../i18n/index.tsx';
 import { useAuth } from '../../contexts/AuthContext.tsx';
@@ -50,7 +52,61 @@ import { LearnerProfileShowcase } from '../common/LearnerProfileShowcase.tsx';
 import { TrustpilotBadge } from '../common/TrustpilotBadge.tsx';
 import { isProjectCourse, resolveCertificateType } from '../../shared/learning.ts';
 import { getLearnerRankKey, type FeatureUnlockSource } from '../../shared/unlocks.ts';
-import type { AppLanguage, AppRoute, Certificate, CertificateDesignType } from '../../shared/types.ts';
+import type { AppLanguage, AppRoute, Certificate, CertificateDesignType, Course } from '../../shared/types.ts';
+
+const REMOVE_COURSE_COPY: Record<
+  AppLanguage,
+  {
+    btnAria: string;
+    modalTitle: string;
+    modalBody: string;
+    cancel: string;
+    confirm: string;
+    removing: string;
+    error: string;
+  }
+> = {
+  en: {
+    btnAria: 'Remove from My Learning',
+    modalTitle: 'Remove from My Learning?',
+    modalBody:
+      'will be removed from your My Learning list. You can re-enroll anytime, and any earned certificates remain safe in your profile.',
+    cancel: 'Cancel',
+    confirm: 'Remove course',
+    removing: 'Removing...',
+    error: 'Could not remove course. Please try again.',
+  },
+  fr: {
+    btnAria: 'Retirer de Mon apprentissage',
+    modalTitle: 'Retirer de Mon apprentissage ?',
+    modalBody:
+      'sera retiré de votre liste Mon apprentissage. Vous pourrez vous réinscrire à tout moment, et vos certificats acquis restent en sécurité dans votre profil.',
+    cancel: 'Annuler',
+    confirm: 'Retirer le cours',
+    removing: 'Suppression...',
+    error: 'Impossible de retirer le cours. Veuillez réessayer.',
+  },
+  es: {
+    btnAria: 'Quitar de Mi aprendizaje',
+    modalTitle: '¿Quitar de Mi aprendizaje?',
+    modalBody:
+      'se quitará de tu lista Mi aprendizaje. Puedes volver a inscribirte cuando quieras y los certificados obtenidos seguirán seguros en tu perfil.',
+    cancel: 'Cancelar',
+    confirm: 'Quitar curso',
+    removing: 'Quitando...',
+    error: 'No se pudo quitar el curso. Inténtalo de nuevo.',
+  },
+  ar: {
+    btnAria: 'إزالة من تعلمي',
+    modalTitle: 'إزالة الدورة من تعلمي؟',
+    modalBody:
+      'ستتم إزالتها من قائمة تعلمي. يمكنك إعادة التسجيل في أي وقت، وستبقى أي شهادات مكتسبة محفوظة بأمان في ملفك الشخصي.',
+    cancel: 'إلغاء',
+    confirm: 'إزالة الدورة',
+    removing: 'جارٍ الإزالة...',
+    error: 'تعذرت إزالة الدورة. يرجى المحاولة مرة أخرى.',
+  },
+};
 
 interface StudentPersonalViewsProps {
   section:
@@ -100,6 +156,8 @@ export function StudentPersonalViews({
     notifications,
     unlockStatus,
     toggleBookmark,
+    unenrollFromCourse,
+    removedLearningCourseIds,
     markNotificationRead,
     acknowledgeNotifications,
   } = usePlatform();
@@ -109,6 +167,9 @@ export function StudentPersonalViews({
   const [learningSearch, setLearningSearch] = useState('');
   const [learningSort, setLearningSort] = useState<'recent' | 'progress' | 'title'>('recent');
   const [learningPage, setLearningPage] = useState(1);
+  const [confirmRemoveCourse, setConfirmRemoveCourse] = useState<Course | null>(null);
+  const [removingCourseId, setRemovingCourseId] = useState<string | null>(null);
+  const [removeCourseError, setRemoveCourseError] = useState<string | null>(null);
 
   // Certificates state
   const [certsPage, setCertsPage] = useState(1);
@@ -239,11 +300,15 @@ export function StudentPersonalViews({
 
   if (section === 'my-learning') {
     const pageSize = 6;
-    const inProgressCount = courseSummaries.filter((c) => !c.completed).length;
-    const completedCount = courseSummaries.filter((c) => c.completed).length;
+    const removeCopy = REMOVE_COURSE_COPY[language] || REMOVE_COURSE_COPY.en;
+    const visibleCourseSummaries = courseSummaries.filter(
+      (c) => !removedLearningCourseIds.includes(c.course.id)
+    );
+    const inProgressCount = visibleCourseSummaries.filter((c) => !c.completed).length;
+    const completedCount = visibleCourseSummaries.filter((c) => c.completed).length;
     const q = learningSearch.trim().toLowerCase();
 
-    const filteredLearning = courseSummaries
+    const filteredLearning = visibleCourseSummaries
       .filter((c) => {
         if (learningTab === 'completed') return c.completed;
         if (learningTab === 'in-progress') return !c.completed;
@@ -305,7 +370,7 @@ export function StudentPersonalViews({
                 {t.gamification.enrolledCourses}
               </p>
               <p className="mt-1 font-display font-bold text-2xl tabular-nums text-slate-900 dark:text-white">
-                {courseSummaries.length}
+                {visibleCourseSummaries.length}
               </p>
             </div>
             <div>
@@ -348,7 +413,7 @@ export function StudentPersonalViews({
           <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 max-w-full overflow-x-auto">
             {(
               [
-                { id: 'all', label: `${t.common.all} (${courseSummaries.length})` },
+                { id: 'all', label: `${t.common.all} (${visibleCourseSummaries.length})` },
                 { id: 'in-progress', label: `${t.gamification.inProgressCourses} (${inProgressCount})` },
                 { id: 'completed', label: `${t.gamification.completedCourses} (${completedCount})` },
               ] as const
@@ -371,7 +436,7 @@ export function StudentPersonalViews({
             ))}
           </div>
 
-          {courseSummaries.length > 0 && (
+          {visibleCourseSummaries.length > 0 && (
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full lg:w-auto">
               <div className="relative flex-1 sm:w-64">
                 <Search className="w-3.5 h-3.5 text-slate-400 absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -405,7 +470,7 @@ export function StudentPersonalViews({
         </div>
 
         {/* Courses Grid + Pagination */}
-        {courseSummaries.length === 0 ? (
+        {visibleCourseSummaries.length === 0 ? (
           <div className="bg-white dark:bg-slate-900 border border-dashed border-slate-200 dark:border-slate-800 rounded-2xl p-12 text-center space-y-4">
             <div className="w-12 h-12 rounded-2xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center mx-auto text-slate-400">
               <GraduationCap className="w-6 h-6" />
@@ -538,6 +603,18 @@ export function StudentPersonalViews({
                             >
                               <BookOpen className="w-3.5 h-3.5" />
                             </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRemoveCourseError(null);
+                                setConfirmRemoveCourse(course);
+                              }}
+                              title={removeCopy.btnAria}
+                              aria-label={removeCopy.btnAria}
+                              className="h-9 w-9 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-rose-600 hover:border-rose-200 hover:bg-rose-50 dark:hover:text-rose-400 dark:hover:border-rose-900/70 dark:hover:bg-rose-950/40 inline-flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
                           </div>
                         </div>
                       </div>
@@ -553,6 +630,103 @@ export function StudentPersonalViews({
               pageSize={pageSize}
               onPageChange={setLearningPage}
             />
+          </div>
+        )}
+
+        {confirmRemoveCourse && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="remove-learning-course-title"
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs"
+            onClick={() => {
+              if (!removingCourseId) {
+                setConfirmRemoveCourse(null);
+                setRemoveCourseError(null);
+              }
+            }}
+          >
+            <div
+              className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl p-6 space-y-4"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900/70 flex items-center justify-center text-rose-600 dark:text-rose-400 shrink-0">
+                    <Trash2 className="w-5 h-5" />
+                  </div>
+                  <h2
+                    id="remove-learning-course-title"
+                    className="font-display text-lg font-semibold text-slate-900 dark:text-white"
+                  >
+                    {removeCopy.modalTitle}
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  disabled={Boolean(removingCourseId)}
+                  onClick={() => {
+                    setConfirmRemoveCourse(null);
+                    setRemoveCourseError(null);
+                  }}
+                  aria-label={removeCopy.cancel}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer disabled:opacity-50"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                <span className="font-semibold text-slate-900 dark:text-white">
+                  {confirmRemoveCourse.title}
+                </span>{' '}
+                {removeCopy.modalBody}
+              </p>
+
+              {removeCourseError && (
+                <p className="text-xs font-medium text-rose-600 dark:text-rose-400 flex items-center gap-1.5">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                  <span>{removeCourseError}</span>
+                </p>
+              )}
+
+              <div className="flex items-center justify-end gap-2.5 pt-2">
+                <button
+                  type="button"
+                  disabled={Boolean(removingCourseId)}
+                  onClick={() => {
+                    setConfirmRemoveCourse(null);
+                    setRemoveCourseError(null);
+                  }}
+                  className="h-9 px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  {removeCopy.cancel}
+                </button>
+                <button
+                  type="button"
+                  disabled={Boolean(removingCourseId)}
+                  onClick={() => {
+                    const targetId = confirmRemoveCourse.id;
+                    setRemovingCourseId(targetId);
+                    setRemoveCourseError(null);
+                    void unenrollFromCourse(targetId)
+                      .then(() => {
+                        setConfirmRemoveCourse(null);
+                      })
+                      .catch(() => {
+                        setRemoveCourseError(removeCopy.error);
+                      })
+                      .finally(() => {
+                        setRemovingCourseId(null);
+                      });
+                  }}
+                  className="h-9 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>{removingCourseId ? removeCopy.removing : removeCopy.confirm}</span>
+                </button>
+              </div>
+            </div>
           </div>
         )}
       </div>

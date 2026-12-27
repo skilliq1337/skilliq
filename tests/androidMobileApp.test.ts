@@ -988,8 +988,9 @@ describe('Android Mobile App Readiness & Release Isolation', () => {
     );
     expect(settingsSource).not.toContain('ms.settings.welcomeGuideTitle');
     expect(settingsSource).not.toContain('onOpenWelcome');
-    expect(settingsSource).not.toContain('ms.settings.testReminder');
-    expect(settingsSource).not.toContain('handleTestReminder');
+    expect(settingsSource).toContain('syncDailyStudyReminderSchedule');
+    expect(settingsSource).toContain('requestStudyNotificationPermission');
+    expect(settingsSource).toContain('presentImmediateStudyNotification');
     expect(settingsSource).toContain('ms.settings.about');
     expect(settingsSource).toContain('ms.settings.support');
     expect(settingsSource).toContain('ms.settings.copyright');

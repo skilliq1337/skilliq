@@ -166,7 +166,7 @@ export function MobileAuthBridgePage() {
     <div className="min-h-screen bg-[#060913] text-slate-100 flex items-center justify-center p-5">
       <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-[#0B1120] p-7 space-y-6 shadow-2xl">
         <div className="flex flex-col items-center text-center space-y-2">
-          <BrandLogo className="h-10 w-auto" />
+          <BrandLogo forceTheme="dark" className="h-10 w-auto" />
           <h1 className="text-xl font-bold text-white">Continue to SKILLIQ Android</h1>
           <p className="text-sm text-slate-400">
             Sign in securely with your Google (Gmail) account to return straight to the SKILLIQ mobile app.

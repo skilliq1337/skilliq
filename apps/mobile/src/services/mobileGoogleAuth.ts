@@ -1,5 +1,6 @@
 import * as Linking from 'expo-linking';
 import * as SecureStore from 'expo-secure-store';
+import * as WebBrowser from 'expo-web-browser';
 import { GoogleAuthProvider, signInWithCredential, type Auth } from 'firebase/auth';
 import {
   getOptionalMobileApiBaseUrl,
@@ -112,7 +113,7 @@ function constantTimeEquals(a: string, b: string): boolean {
   return diff === 0;
 }
 
-export async function startMobileGoogleSignIn(): Promise<void> {
+export async function startMobileGoogleSignIn(): Promise<string | null> {
   const state = generateNonce(32);
   const payload: StoredOAuthState = { state, createdAt: Date.now() };
   await SecureStore.setItemAsync(OAUTH_STATE_STORE_KEY, JSON.stringify(payload));
@@ -129,10 +130,28 @@ export async function startMobileGoogleSignIn(): Promise<void> {
     throw new Error('Blocked unexpected sign-in redirect URL.');
   }
   try {
-    await Linking.openURL(authUrl);
+    const result = await WebBrowser.openAuthSessionAsync(authUrl, MOBILE_OAUTH_CALLBACK_URI, {
+      showInRecents: false,
+      preferEphemeralSession: false,
+      createTask: false,
+    });
+    if (result.type === 'success' && result.url) {
+      return result.url;
+    }
+    if (result.type === 'cancel' || result.type === 'dismiss') {
+      await SecureStore.deleteItemAsync(OAUTH_STATE_STORE_KEY).catch(() => {});
+      return null;
+    }
+    return null;
   } catch {
-    await SecureStore.deleteItemAsync(OAUTH_STATE_STORE_KEY).catch(() => {});
-    throw new Error('Unable to open your browser for Google sign-in.');
+    // Fallback to system browser if Custom Tabs auth session is unavailable on this device/build
+    try {
+      await Linking.openURL(authUrl);
+      return null;
+    } catch {
+      await SecureStore.deleteItemAsync(OAUTH_STATE_STORE_KEY).catch(() => {});
+      throw new Error('Unable to open Google sign-in on this device.');
+    }
   }
 }
 

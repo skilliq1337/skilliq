@@ -47,6 +47,7 @@ import { MOBILE_STRINGS, type MobileStrings } from '../config/mobileStrings.ts';
 import { syncOfflineProgressViaApi } from '../services/mobileApi.ts';
 import { mobileAuth } from '../services/mobileFirebase.ts';
 import {
+  deleteMobileEnrollment,
   enrollMobileInCourse,
   ensureMobileUserRecords,
   fetchMobileLearningState,
@@ -57,6 +58,7 @@ import {
   subscribeMobileCreators,
   subscribePublishedCourses,
   subscribePublishedMasterclasses,
+  syncMobilePublicProfilePatch,
   toggleMobileBookmark,
   updateMobileUserProfileFields,
 } from '../services/mobileFirestore.ts';
@@ -157,6 +159,7 @@ interface MobileAppContextValue {
   catalogLoading: boolean;
   refreshLearningState: () => Promise<void>;
   enrollCourse: (courseId: string, firstLessonId?: string) => Promise<void>;
+  unenrollCourse: (courseId: string) => Promise<void>;
   toggleBookmark: (itemType: 'course' | 'masterclass', itemId: string) => Promise<void>;
   isBookmarked: (itemType: 'course' | 'masterclass', itemId: string) => boolean;
 
@@ -421,7 +424,11 @@ export function MobileAppProvider({ children }: { children: React.ReactNode }) {
 
   const signInWithGoogle = useCallback(async () => {
     setGoogleAuthError(null);
-    await startMobileGoogleSignIn();
+    const callbackUrl = await startMobileGoogleSignIn();
+    if (callbackUrl) {
+      await completeMobileGoogleSignInFromUrl(callbackUrl, mobileAuth);
+      setGoogleAuthError(null);
+    }
   }, []);
 
   const signInWithEmail = useCallback(async (email: string, password: string) => {
@@ -494,10 +501,27 @@ export function MobileAppProvider({ children }: { children: React.ReactNode }) {
       >
     ) => {
       if (!mobileAuth.currentUser) return;
-      await updateMobileUserProfileFields(mobileAuth.currentUser.uid, patch);
-      setProfile((prev) =>
-        prev ? { ...prev, ...patch, updatedAt: new Date().toISOString() } : prev
-      );
+      const uid = mobileAuth.currentUser.uid;
+      await updateMobileUserProfileFields(uid, patch);
+      const now = new Date().toISOString();
+      if (patch.fullName && patch.fullName !== mobileAuth.currentUser.displayName) {
+        try {
+          await updateProfile(mobileAuth.currentUser, { displayName: patch.fullName });
+        } catch {
+          // non-blocking Auth displayName sync
+        }
+        setAccount((prev) =>
+          prev ? { ...prev, displayName: patch.fullName!, updatedAt: now } : prev
+        );
+      }
+      if (patch.fullName !== undefined || patch.bio !== undefined || patch.privacy !== undefined) {
+        void syncMobilePublicProfilePatch(uid, {
+          ...(patch.fullName !== undefined ? { fullName: patch.fullName } : {}),
+          ...(patch.bio !== undefined ? { bio: patch.bio } : {}),
+          ...(patch.privacy !== undefined ? { privacy: patch.privacy } : {}),
+        });
+      }
+      setProfile((prev) => (prev ? { ...prev, ...patch, updatedAt: now } : prev));
     },
     []
   );
@@ -509,6 +533,12 @@ export function MobileAppProvider({ children }: { children: React.ReactNode }) {
       const next = prev.filter((e) => e.courseId !== courseId);
       return [created, ...next];
     });
+  }, []);
+
+  const unenrollCourse = useCallback(async (courseId: string) => {
+    if (!mobileAuth.currentUser) return;
+    await deleteMobileEnrollment(mobileAuth.currentUser.uid, courseId);
+    setEnrollments((prev) => prev.filter((e) => e.courseId !== courseId));
   }, []);
 
   const toggleBookmark = useCallback(
@@ -592,6 +622,7 @@ export function MobileAppProvider({ children }: { children: React.ReactNode }) {
       catalogLoading,
       refreshLearningState: () => refreshLearningState(),
       enrollCourse,
+      unenrollCourse,
       toggleBookmark,
       isBookmarked,
       activePlayback,
@@ -641,6 +672,7 @@ export function MobileAppProvider({ children }: { children: React.ReactNode }) {
       catalogLoading,
       refreshLearningState,
       enrollCourse,
+      unenrollCourse,
       toggleBookmark,
       isBookmarked,
       activePlayback,

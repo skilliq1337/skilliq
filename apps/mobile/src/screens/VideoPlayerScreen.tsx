@@ -41,9 +41,11 @@ import {
   reportUnavailableVideoViaApi,
 } from '../services/mobileApi.ts';
 import {
+  deleteMobileLessonNote,
   fetchMobileLessonNotes,
   saveMobileLessonNote,
   submitMobileVideoReport,
+  updateMobileLessonNote,
   upsertMobileLessonPosition,
 } from '../services/mobileFirestore.ts';
 import { enqueueMobileOfflineProgress } from '../services/mobileStorage.ts';
@@ -94,7 +96,7 @@ export function VideoPlayerScreen({
 }) {
   const insets = useSafeAreaInsets();
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
-  const { showToast } = useMobileNotify();
+  const { showToast, showConfirm } = useMobileNotify();
   const {
     palette,
     isRtl,
@@ -148,6 +150,10 @@ export function VideoPlayerScreen({
   const [submitting, setSubmitting] = useState(false);
   const [notes, setNotes] = useState<LessonNote[]>([]);
   const [noteDraft, setNoteDraft] = useState('');
+  const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
+  const [editingNoteDraft, setEditingNoteDraft] = useState('');
+  const [savingNoteEdit, setSavingNoteEdit] = useState(false);
+  const [deletingNoteId, setDeletingNoteId] = useState<string | null>(null);
   const [useNoCookieHost, setUseNoCookieHost] = useState(false);
   const embedHost = useNoCookieHost ? 'https://www.youtube-nocookie.com' : 'https://www.youtube.com';
   const [playerErrorCode, setPlayerErrorCode] = useState<number | null>(null);
@@ -910,6 +916,81 @@ export function VideoPlayerScreen({
       title: ms.common.saved,
       message: formatDuration(currentTime),
       durationMs: 1800,
+    });
+  };
+
+  const handleStartEditNote = (note: LessonNote) => {
+    setEditingNoteId(note.id);
+    setEditingNoteDraft(note.content);
+  };
+
+  const handleCancelEditNote = () => {
+    setEditingNoteId(null);
+    setEditingNoteDraft('');
+  };
+
+  const handleConfirmEditNote = async (note: LessonNote) => {
+    const clean = editingNoteDraft.trim();
+    if (!clean || savingNoteEdit) return;
+    setSavingNoteEdit(true);
+    try {
+      const updatedAt = await updateMobileLessonNote(note.id, clean);
+      setNotes((prev) =>
+        prev.map((item) =>
+          item.id === note.id ? { ...item, content: clean.slice(0, 4000), updatedAt } : item
+        )
+      );
+      setEditingNoteId(null);
+      setEditingNoteDraft('');
+      showToast({
+        tone: 'success',
+        title: ms.player.noteUpdated,
+        durationMs: 1800,
+      });
+    } catch (err) {
+      showToast({
+        tone: 'error',
+        title: 'Update Failed',
+        message: err instanceof Error ? err.message : 'Unable to update note.',
+      });
+    } finally {
+      setSavingNoteEdit(false);
+    }
+  };
+
+  const handleDeleteNote = (note: LessonNote) => {
+    showConfirm({
+      tone: 'error',
+      title: ms.player.deleteNoteTitle,
+      message: ms.player.deleteNoteMsg,
+      confirmLabel: ms.player.deleteAction,
+      cancelLabel: ms.common.cancel,
+      onConfirm: () => {
+        void (async () => {
+          setDeletingNoteId(note.id);
+          try {
+            await deleteMobileLessonNote(note.id);
+            setNotes((prev) => prev.filter((item) => item.id !== note.id));
+            if (editingNoteId === note.id) {
+              setEditingNoteId(null);
+              setEditingNoteDraft('');
+            }
+            showToast({
+              tone: 'success',
+              title: ms.player.noteDeleted,
+              durationMs: 1800,
+            });
+          } catch (err) {
+            showToast({
+              tone: 'error',
+              title: 'Delete Failed',
+              message: err instanceof Error ? err.message : 'Unable to delete note.',
+            });
+          } finally {
+            setDeletingNoteId(null);
+          }
+        })();
+      },
     });
   };
 
@@ -2040,28 +2121,114 @@ export function VideoPlayerScreen({
                     {ms.player.signInForNotes}
                   </Text>
                 )}
-                {notes.map((n) => (
-                  <View
-                    key={n.id}
-                    style={[
-                      styles.noteCard,
-                      { backgroundColor: palette.surface, borderColor: palette.border },
-                    ]}
-                  >
-                    <Text style={[styles.noteStamp, { color: palette.accent }, getMobileTextStyle(isRtl)]}>
-                      {formatDuration(n.timestampSeconds)} · {n.lessonTitle || ''}
-                    </Text>
-                    <Text
+                {notes.map((n) => {
+                  const isEditing = editingNoteId === n.id;
+                  const isDeleting = deletingNoteId === n.id;
+                  return (
+                    <View
+                      key={n.id}
                       style={[
-                        styles.noteText,
-                        { color: palette.textPrimary },
-                        getMobileTextStyle(isRtl, { lineHeight: 20 }),
+                        styles.noteCard,
+                        { backgroundColor: palette.surface, borderColor: isEditing ? palette.accent : palette.border },
                       ]}
                     >
-                      {n.content}
-                    </Text>
-                  </View>
-                ))}
+                      <View style={[styles.noteHeaderRow, { flexDirection: rowDir }]}>
+                        <Text
+                          style={[styles.noteStamp, { color: palette.accent, flex: 1 }, getMobileTextStyle(isRtl)]}
+                          numberOfLines={1}
+                        >
+                          {formatDuration(n.timestampSeconds)} · {n.lessonTitle || ''}
+                        </Text>
+                        {user && n.userId === user.uid && !isEditing && (
+                          <View style={[styles.noteActionsRow, { flexDirection: rowDir }]}>
+                            <Pressable
+                              onPress={() => handleStartEditNote(n)}
+                              hitSlop={8}
+                              accessibilityLabel={ms.player.editNote}
+                              style={[styles.noteActionBtn, { backgroundColor: palette.surfaceElevated }]}
+                            >
+                              <Ionicons name="create-outline" size={15} color={palette.textSecondary} />
+                            </Pressable>
+                            <Pressable
+                              disabled={isDeleting}
+                              onPress={() => handleDeleteNote(n)}
+                              hitSlop={8}
+                              accessibilityLabel={ms.player.deleteNote}
+                              style={[styles.noteActionBtn, { backgroundColor: 'rgba(239, 68, 68, 0.12)' }]}
+                            >
+                              {isDeleting ? (
+                                <ActivityIndicator size="small" color={palette.error} />
+                              ) : (
+                                <Ionicons name="trash-outline" size={15} color={palette.error} />
+                              )}
+                            </Pressable>
+                          </View>
+                        )}
+                      </View>
+                      {isEditing ? (
+                        <View style={styles.noteEditWrap}>
+                          <TextInput
+                            value={editingNoteDraft}
+                            onChangeText={setEditingNoteDraft}
+                            multiline
+                            autoFocus
+                            placeholderTextColor={palette.textMuted}
+                            style={[
+                              styles.noteEditInput,
+                              {
+                                backgroundColor: palette.inputBg,
+                                borderColor: palette.border,
+                                color: palette.textPrimary,
+                              },
+                              getMobileTextStyle(isRtl),
+                            ]}
+                          />
+                          <View style={[styles.noteEditBtns, { flexDirection: rowDir }]}>
+                            <Pressable
+                              onPress={handleCancelEditNote}
+                              disabled={savingNoteEdit}
+                              style={[
+                                styles.noteEditCancelBtn,
+                                { borderColor: palette.border, backgroundColor: palette.surfaceElevated },
+                              ]}
+                            >
+                              <Text style={[styles.noteEditCancelText, { color: palette.textSecondary }]}>
+                                {ms.common.cancel}
+                              </Text>
+                            </Pressable>
+                            <Pressable
+                              onPress={() => void handleConfirmEditNote(n)}
+                              disabled={savingNoteEdit || !editingNoteDraft.trim()}
+                              style={[
+                                styles.noteEditSaveBtn,
+                                {
+                                  backgroundColor: palette.accent,
+                                  opacity: savingNoteEdit || !editingNoteDraft.trim() ? 0.6 : 1,
+                                },
+                              ]}
+                            >
+                              {savingNoteEdit ? (
+                                <ActivityIndicator size="small" color="#FFFFFF" />
+                              ) : (
+                                <Text style={styles.noteEditSaveText}>{ms.common.save}</Text>
+                              )}
+                            </Pressable>
+                          </View>
+                        </View>
+                      ) : (
+                        <Text
+                          style={[
+                            styles.noteText,
+                            { color: palette.textPrimary },
+                            getMobileTextStyle(isRtl, { lineHeight: 20 }),
+                          ]}
+                        >
+                          {n.content}
+                        </Text>
+                      )}
+                    </View>
+                  );
+                })}
               </View>
             )}
           </>
@@ -2606,9 +2773,44 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  noteCard: { borderWidth: 1, borderRadius: 12, padding: 12, gap: 4 },
+  noteCard: { borderWidth: 1, borderRadius: 12, padding: 12, gap: 6 },
+  noteHeaderRow: { alignItems: 'center', gap: 8 },
+  noteActionsRow: { alignItems: 'center', gap: 6 },
+  noteActionBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   noteStamp: { fontSize: 11, fontWeight: '700' },
   noteText: { fontSize: 14, lineHeight: 20 },
+  noteEditWrap: { gap: 8, marginTop: 2 },
+  noteEditInput: {
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 11,
+    paddingVertical: 9,
+    fontSize: 14,
+    minHeight: 68,
+    textAlignVertical: 'top',
+  },
+  noteEditBtns: { justifyContent: 'flex-end', gap: 8 },
+  noteEditCancelBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  noteEditCancelText: { fontSize: 12.5, fontWeight: '700' },
+  noteEditSaveBtn: {
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 8,
+    minWidth: 68,
+    alignItems: 'center',
+  },
+  noteEditSaveText: { color: '#FFFFFF', fontSize: 12.5, fontWeight: '700' },
   emptyWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 28, gap: 12 },
   emptyText: { fontSize: 14, textAlign: 'center', lineHeight: 20 },
   primaryBtn: { paddingHorizontal: 24, paddingVertical: 12, borderRadius: 12 },

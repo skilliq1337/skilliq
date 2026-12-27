@@ -29,6 +29,11 @@ import {
   cleanUnavailableVideosAdminDirect,
   runAdminCertificateSelfTestDirect,
 } from '../services/mobileFirestore.ts';
+import {
+  presentImmediateStudyNotification,
+  requestStudyNotificationPermission,
+  syncDailyStudyReminderSchedule,
+} from '../services/mobileNotifications.ts';
 
 const LANGUAGE_OPTIONS: ReadonlyArray<{ code: MobileLanguageCode; label: string }> = [
   { code: 'en', label: 'English' },
@@ -115,6 +120,14 @@ export function SettingsScreen({
           dailyGoalMinutes: mins,
         },
       });
+      if (notificationsEnabled) {
+        await syncDailyStudyReminderSchedule({
+          enabled: true,
+          time: reminderTime,
+          title: ms.settings.dailyReminderTitle,
+          body: ms.settings.dailyReminderMsg(mins),
+        });
+      }
       showToast({
         tone: 'success',
         title: ms.settings.prefSavedTitle,
@@ -136,14 +149,37 @@ export function SettingsScreen({
     if (!user || savingPref) return;
     setSavingPref(true);
     try {
+      if (value) {
+        const granted = await requestStudyNotificationPermission();
+        if (!granted) {
+          showConfirm({
+            tone: 'warning',
+            title: ms.settings.notificationsDeniedTitle,
+            message: ms.settings.notificationsDeniedMsg,
+            confirmLabel: ms.common.ok,
+            hideCancel: true,
+          });
+          setSavingPref(false);
+          return;
+        }
+      }
       await saveProfilePatch({ desktopNotifications: value });
+      const res = await syncDailyStudyReminderSchedule({
+        enabled: value,
+        time: reminderTime,
+        title: ms.settings.dailyReminderTitle,
+        body: ms.settings.dailyReminderMsg(dailyGoalMinutes),
+        promptPermission: value,
+      });
       showToast({
-        tone: value ? 'success' : 'info',
+        tone: value ? (res.scheduled ? 'success' : 'warning') : 'info',
         title: value ? ms.settings.dailyReminderTitle : ms.settings.learningReminders,
         message: value
-          ? `${reminderTime} · ${ms.settings.dailyGoal(dailyGoalMinutes)}`
-          : ms.settings.prefSavedMsg,
-        durationMs: 3200,
+          ? res.scheduled
+            ? ms.settings.reminderScheduledMsg(reminderTime, dailyGoalMinutes)
+            : ms.settings.notificationsDeniedMsg
+          : ms.settings.reminderDisabledMsg,
+        durationMs: 3600,
       });
     } catch {
       showToast({
@@ -158,12 +194,48 @@ export function SettingsScreen({
 
   const handleSelectReminderTime = async (time: string) => {
     await setReminderTime(time);
-    showToast({
-      tone: 'success',
-      title: ms.settings.reminderTime,
-      message: `${time} · ${ms.settings.dailyGoal(dailyGoalMinutes)}`,
-      durationMs: 2400,
+    const res = await syncDailyStudyReminderSchedule({
+      enabled: notificationsEnabled,
+      time,
+      title: ms.settings.dailyReminderTitle,
+      body: ms.settings.dailyReminderMsg(dailyGoalMinutes),
+      promptPermission: notificationsEnabled,
     });
+    showToast({
+      tone: res.scheduled ? 'success' : 'info',
+      title: ms.settings.reminderTime,
+      message: res.scheduled
+        ? ms.settings.reminderScheduledMsg(time, dailyGoalMinutes)
+        : `${time} · ${ms.settings.dailyGoal(dailyGoalMinutes)}`,
+      durationMs: 3000,
+    });
+  };
+
+  const handleTestNotification = async () => {
+    const granted = await requestStudyNotificationPermission();
+    if (!granted) {
+      showConfirm({
+        tone: 'warning',
+        title: ms.settings.notificationsDeniedTitle,
+        message: ms.settings.notificationsDeniedMsg,
+        confirmLabel: ms.common.ok,
+        hideCancel: true,
+      });
+      return;
+    }
+    const sent = await presentImmediateStudyNotification({
+      title: ms.settings.testReminderTitle,
+      body: ms.settings.testReminderMsg(dailyGoalMinutes),
+      kind: 'study-test',
+    });
+    if (!sent) {
+      showToast({
+        tone: 'info',
+        title: ms.settings.testReminderTitle,
+        message: ms.settings.testReminderMsg(dailyGoalMinutes),
+        durationMs: 3400,
+      });
+    }
   };
 
   const handleTestCertificates = async () => {
@@ -320,6 +392,18 @@ export function SettingsScreen({
                   ? `${user.email || ''} · ${t.common.level} ${levelInfo.level} · ${profile?.totalXp ?? 0} ${t.common.xp}`
                   : ms.settings.guestSubtitle}
               </Text>
+              {user && (
+                <Text
+                  style={[
+                    styles.accountHint,
+                    { color: palette.accent },
+                    getMobileTextStyle(isRtl),
+                  ]}
+                  numberOfLines={1}
+                >
+                  {ms.settings.editAccountHint}
+                </Text>
+              )}
             </View>
             <Ionicons
               name={isRtl ? 'chevron-back' : 'chevron-forward'}
@@ -561,6 +645,22 @@ export function SettingsScreen({
                     );
                   })}
                 </View>
+                <Pressable
+                  onPress={() => void handleTestNotification()}
+                  style={[
+                    styles.testNotifBtn,
+                    {
+                      borderColor: palette.accent,
+                      backgroundColor: palette.accentSoft,
+                      flexDirection: rowDir,
+                    },
+                  ]}
+                >
+                  <Ionicons name="notifications-outline" size={16} color={palette.accent} />
+                  <Text style={[styles.testNotifText, { color: palette.accent }]}>
+                    {ms.settings.testReminder}
+                  </Text>
+                </Pressable>
               </>
             )}
           </View>
@@ -735,6 +835,17 @@ const styles = StyleSheet.create({
   accountInfo: { flex: 1, gap: 2 },
   accountName: { fontSize: 16, fontWeight: '700' },
   accountEmail: { fontSize: 12 },
+  accountHint: { fontSize: 11.5, fontWeight: '600', marginTop: 1 },
+  testNotifBtn: {
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingVertical: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    marginTop: 2,
+  },
+  testNotifText: { fontSize: 13, fontWeight: '700' },
   navRow: {
     alignItems: 'center',
     gap: 12,

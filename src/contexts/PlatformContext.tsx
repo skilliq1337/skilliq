@@ -7,6 +7,7 @@ import {
   deleteCategoryDoc,
   deleteCourseAndLessons,
   deleteCreatorDoc,
+  deleteEnrollmentDoc,
   deleteMasterclassDoc,
   enrollStudentInCourse,
   fetchCategories,
@@ -265,6 +266,25 @@ function writeSeenRecord(storageKey: string, record: Record<string, string>): vo
   }
 }
 
+function readRemovedLearningCourseIds(uid: string): string[] {
+  try {
+    const raw = localStorage.getItem(`skilliq_removed_learning_${uid}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeRemovedLearningCourseIds(uid: string, ids: string[]): void {
+  try {
+    localStorage.setItem(`skilliq_removed_learning_${uid}`, JSON.stringify(ids));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 function readDailyStudyLog(uid: string): Record<string, DailyStudyLogEntry> {
   const result: Record<string, DailyStudyLogEntry> = {};
   try {
@@ -395,6 +415,8 @@ interface PlatformContextValue {
   reloadCatalog: () => Promise<void>;
   ensureCourseLessons: (courseId: string, options?: { force?: boolean }) => Promise<VideoLesson[]>;
   enrollInCourse: (courseId: string) => Promise<void>;
+  unenrollFromCourse: (courseId: string) => Promise<void>;
+  removedLearningCourseIds: string[];
   recordPlaybackPosition: (
     courseId: string,
     lessonId: string,
@@ -485,6 +507,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [lessonNotes, setLessonNotes] = useState<LessonNote[]>([]);
   const [dailyStudyLog, setDailyStudyLog] = useState<Record<string, DailyStudyLogEntry>>({});
+  const [removedLearningCourseIds, setRemovedLearningCourseIds] = useState<string[]>([]);
   const [platformSettings, setPlatformSettings] = useState<PlatformSettings>(
     () => initialCatalog?.platformSettings || DEFAULT_PLATFORM_SETTINGS
   );
@@ -1012,6 +1035,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
       setNotifications([]);
       setLessonNotes([]);
       setDailyStudyLog({});
+      setRemovedLearningCourseIds([]);
       return;
     }
 
@@ -1028,10 +1052,12 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
       setNotifications([]);
       setLessonNotes([]);
       setDailyStudyLog({});
+      setRemovedLearningCourseIds([]);
     }
     lastLoadedUidRef.current = uid;
 
     setDailyStudyLog(readDailyStudyLog(uid));
+    setRemovedLearningCourseIds(readRemovedLearningCourseIds(uid));
 
     const cachedCerts = readCachedCertificates(uid);
     if (cachedCerts.length > 0) {
@@ -1343,8 +1369,33 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
         const filtered = prev.filter((e) => e.id !== enrollment.id);
         return [enrollment, ...filtered];
       });
+      setRemovedLearningCourseIds((prev) => {
+        if (!prev.includes(courseId)) return prev;
+        const next = prev.filter((id) => id !== courseId);
+        writeRemovedLearningCourseIds(firebaseUser.uid, next);
+        return next;
+      });
     },
     [ensureCourseLessons, firebaseUser]
+  );
+
+  const unenrollFromCourse = useCallback(
+    async (courseId: string) => {
+      if (!firebaseUser) throw new Error('Authentication required');
+      const uid = firebaseUser.uid;
+      const hasEnrollment = enrollments.some((e) => e.courseId === courseId);
+      if (hasEnrollment) {
+        await deleteEnrollmentDoc(uid, courseId);
+        setEnrollments((prev) => prev.filter((e) => e.courseId !== courseId));
+      }
+      setRemovedLearningCourseIds((prev) => {
+        if (prev.includes(courseId)) return prev;
+        const next = [...prev, courseId];
+        writeRemovedLearningCourseIds(uid, next);
+        return next;
+      });
+    },
+    [enrollments, firebaseUser]
   );
 
   const recordPlaybackPosition = useCallback(
@@ -2080,6 +2131,8 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
       reloadCatalog,
       ensureCourseLessons,
       enrollInCourse,
+      unenrollFromCourse,
+      removedLearningCourseIds,
       recordPlaybackPosition,
       recordMasterclassStudyTick,
       completeLesson,
@@ -2140,6 +2193,8 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
       reloadCatalog,
       ensureCourseLessons,
       enrollInCourse,
+      unenrollFromCourse,
+      removedLearningCourseIds,
       recordPlaybackPosition,
       recordMasterclassStudyTick,
       completeLesson,

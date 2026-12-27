@@ -261,6 +261,26 @@ export async function syncMobilePublicProfile(profile: PublicLearnerProfile): Pr
   await setDoc(doc(mobileDb, 'publicProfiles', profile.uid), stripUndefinedDeep(profile));
 }
 
+export async function syncMobilePublicProfilePatch(
+  uid: string,
+  patch: Partial<Pick<PublicLearnerProfile, 'fullName' | 'bio' | 'privacy'>>
+): Promise<void> {
+  const ref = doc(mobileDb, 'publicProfiles', uid);
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return;
+    await updateDoc(
+      ref,
+      stripUndefinedDeep({
+        ...patch,
+        updatedAt: new Date().toISOString(),
+      })
+    );
+  } catch {
+    // Non-blocking: userProfiles remains source of truth if publicProfile is missing or offline
+  }
+}
+
 export function isMobilePrimaryAdmin(email: string | null | undefined, verified: boolean): boolean {
   return verified && (email || '').trim().toLowerCase() === MOBILE_INITIAL_ADMIN_EMAIL;
 }
@@ -328,6 +348,11 @@ export async function enrollMobileInCourse(
   return enrollment;
 }
 
+export async function deleteMobileEnrollment(uid: string, courseId: string): Promise<void> {
+  const id = sanitizeId(`${uid}_${courseId}`);
+  await deleteDoc(doc(mobileDb, 'enrollments', id));
+}
+
 export async function upsertMobileLessonPosition(progress: LessonProgress): Promise<void> {
   // Never grants completion client-side; completion/XP requires backend verification
   const safeProgress: LessonProgress = {
@@ -376,6 +401,27 @@ export async function fetchMobileLessonNotes(uid: string, courseId: string): Pro
 
 export async function saveMobileLessonNote(note: LessonNote): Promise<void> {
   await setDoc(doc(mobileDb, 'lessonNotes', note.id), stripUndefinedDeep(note));
+}
+
+export async function updateMobileLessonNote(
+  noteId: string,
+  content: string,
+  tag?: LessonNote['tag']
+): Promise<string> {
+  const safeId = sanitizeId(noteId);
+  const now = new Date().toISOString();
+  const payload: { content: string; updatedAt: string; tag?: LessonNote['tag'] } = {
+    content: content.trim().slice(0, 4000),
+    updatedAt: now,
+  };
+  if (tag) payload.tag = tag;
+  await updateDoc(doc(mobileDb, 'lessonNotes', safeId), payload);
+  return now;
+}
+
+export async function deleteMobileLessonNote(noteId: string): Promise<void> {
+  const safeId = sanitizeId(noteId);
+  await deleteDoc(doc(mobileDb, 'lessonNotes', safeId));
 }
 
 export async function submitMobileVideoReport(report: VideoIssueReport): Promise<void> {
@@ -547,6 +593,121 @@ export async function expireMobileChatAttachment(roomId: string, messageId: stri
   } catch {
     // UI still hides expired attachments locally
   }
+}
+
+export async function createMobileGroupChatRoom(params: {
+  creatorUid: string;
+  creatorName: string;
+  name: string;
+  description?: string;
+  members: Array<{ uid: string; fullName: string }>;
+}): Promise<ChatRoom> {
+  const safeName = sanitizeChatText(params.name, 120);
+  if (!safeName) throw new Error('Group name is required.');
+  const safeCreatorName = sanitizeChatText(params.creatorName, 120) || 'Student';
+  const participantIds = Array.from(
+    new Set([params.creatorUid, ...params.members.map((m) => m.uid).filter(Boolean)])
+  );
+  if (participantIds.length < 2) {
+    throw new Error('Select at least one other learner to create a group.');
+  }
+  const participantNames: Record<string, string> = {
+    [params.creatorUid]: safeCreatorName,
+  };
+  for (const m of params.members) {
+    if (m.uid && m.uid !== params.creatorUid) {
+      participantNames[m.uid] = sanitizeChatText(m.fullName, 120) || 'Student';
+    }
+  }
+  const roomId = sanitizeId(`grp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
+  const now = new Date().toISOString();
+  const cleanDesc = params.description ? sanitizeChatText(params.description, 300) : '';
+  const room: ChatRoom = {
+    id: roomId,
+    type: 'group',
+    name: safeName,
+    ...(cleanDesc ? { description: cleanDesc } : {}),
+    participantIds,
+    participantNames,
+    createdBy: params.creatorUid,
+    createdAt: now,
+    updatedAt: now,
+  };
+  await setDoc(doc(mobileDb, 'chatRooms', roomId), stripUndefinedDeep(room));
+  return room;
+}
+
+export async function addMembersToMobileGroupChatRoom(
+  room: ChatRoom,
+  actorUid: string,
+  newMembers: Array<{ uid: string; fullName: string }>
+): Promise<ChatRoom> {
+  if (room.type !== 'group' || room.createdBy !== actorUid) {
+    throw new Error('Only the group owner can add members.');
+  }
+  const nextIds = Array.from(
+    new Set([...room.participantIds, ...newMembers.map((m) => m.uid).filter(Boolean)])
+  );
+  const nextNames: Record<string, string> = { ...(room.participantNames || {}) };
+  for (const m of newMembers) {
+    if (m.uid) {
+      nextNames[m.uid] = sanitizeChatText(m.fullName, 120) || 'Student';
+    }
+  }
+  const updatedAt = new Date().toISOString();
+  await updateDoc(doc(mobileDb, 'chatRooms', room.id), {
+    participantIds: nextIds,
+    participantNames: nextNames,
+    updatedAt,
+  });
+  return { ...room, participantIds: nextIds, participantNames: nextNames, updatedAt };
+}
+
+export async function removeMemberFromMobileGroupChatRoom(
+  room: ChatRoom,
+  actorUid: string,
+  targetUid: string
+): Promise<ChatRoom> {
+  if (room.type !== 'group' || room.createdBy !== actorUid) {
+    throw new Error('Only the group owner can remove members.');
+  }
+  if (targetUid === room.createdBy) {
+    throw new Error('Group owner cannot be removed. Delete the group instead.');
+  }
+  const nextIds = room.participantIds.filter((id) => id !== targetUid);
+  if (nextIds.length < 2) {
+    throw new Error('A group must have at least 2 participants. Delete the group instead.');
+  }
+  const nextNames: Record<string, string> = { ...(room.participantNames || {}) };
+  delete nextNames[targetUid];
+  const updatedAt = new Date().toISOString();
+  await updateDoc(doc(mobileDb, 'chatRooms', room.id), {
+    participantIds: nextIds,
+    participantNames: nextNames,
+    updatedAt,
+  });
+  return { ...room, participantIds: nextIds, participantNames: nextNames, updatedAt };
+}
+
+export async function leaveMobileGroupChatRoom(room: ChatRoom, actorUid: string): Promise<void> {
+  if (room.type !== 'group' || room.createdBy === actorUid) {
+    throw new Error('Group owners must delete the group to leave.');
+  }
+  const nextIds = room.participantIds.filter((id) => id !== actorUid);
+  const nextNames: Record<string, string> = { ...(room.participantNames || {}) };
+  delete nextNames[actorUid];
+  await updateDoc(doc(mobileDb, 'chatRooms', room.id), {
+    participantIds: nextIds,
+    participantNames: nextNames,
+    updatedAt: new Date().toISOString(),
+  });
+}
+
+export async function deleteMobileGroupChatRoom(room: ChatRoom, actorUid: string): Promise<void> {
+  if (room.type !== 'group' || room.createdBy !== actorUid) {
+    throw new Error('Only the group owner can delete this group.');
+  }
+  await deleteDoc(doc(mobileDb, 'chatRooms', room.id));
 }
 
 // -------------------------------------------------------------------------

@@ -39,6 +39,7 @@ export function MyLearningScreen({
     certificates,
     bookmarks,
     toggleBookmark,
+    unenrollCourse,
     setActivePlayback,
     refreshLearningState,
   } = useMobileApp();
@@ -46,6 +47,7 @@ export function MyLearningScreen({
 
   const [tab, setTab] = useState<'enrolled' | 'saved' | 'certificates'>('enrolled');
   const [openingId, setOpeningId] = useState<string | null>(null);
+  const [removingId, setRemovingId] = useState<string | null>(null);
   const [verifyingId, setVerifyingId] = useState<string | null>(null);
 
   const rowDir = isRtl ? 'row-reverse' : 'row';
@@ -115,6 +117,37 @@ export function MyLearningScreen({
     } finally {
       setVerifyingId(null);
     }
+  };
+
+  const confirmRemoveCourse = (course: Course) => {
+    showConfirm({
+      tone: 'warning',
+      title: ms.myLearning.removeCourseTitle,
+      message: ms.myLearning.removeCourseConfirm(course.title),
+      cancelLabel: ms.common.cancel,
+      confirmLabel: ms.myLearning.removeCourseBtn,
+      destructive: true,
+      onConfirm: () => {
+        setRemovingId(course.id);
+        void unenrollCourse(course.id)
+          .then(() => {
+            showToast({
+              tone: 'success',
+              title: ms.myLearning.courseRemovedTitle,
+              message: ms.myLearning.courseRemovedMsg,
+              durationMs: 2600,
+            });
+          })
+          .catch((err) => {
+            showToast({
+              tone: 'error',
+              title: ms.myLearning.removeCourseFailed,
+              message: err instanceof Error ? err.message : ms.myLearning.removeCourseFailed,
+            });
+          })
+          .finally(() => setRemovingId(null));
+      },
+    });
   };
 
   if (!user) {
@@ -277,13 +310,37 @@ export function MyLearningScreen({
                       </View>
                       <View style={[styles.progressFooter, { flexDirection: rowDir }]}>
                         <Text style={[styles.pctText, { color: palette.textMuted }]}>{pct}%</Text>
-                        {openingId === course.id ? (
-                          <ActivityIndicator size="small" color={palette.accent} />
-                        ) : (
-                          <Text style={[styles.resumeText, { color: palette.accent }]}>
-                            {pct >= 100 ? ms.common.review : ms.common.continue}
-                          </Text>
-                        )}
+                        <View style={{ flexDirection: rowDir, alignItems: 'center', gap: 10 }}>
+                          {openingId === course.id ? (
+                            <ActivityIndicator size="small" color={palette.accent} />
+                          ) : (
+                            <Text style={[styles.resumeText, { color: palette.accent }]}>
+                              {pct >= 100 ? ms.common.review : ms.common.continue}
+                            </Text>
+                          )}
+                          <Pressable
+                            onPress={(e) => {
+                              e.stopPropagation?.();
+                              confirmRemoveCourse(course);
+                            }}
+                            disabled={removingId === course.id}
+                            hitSlop={8}
+                            accessibilityLabel={ms.myLearning.removeCourseBtn}
+                            style={[
+                              styles.removeIconBtn,
+                              {
+                                backgroundColor: palette.errorSoft,
+                                borderColor: palette.error,
+                              },
+                            ]}
+                          >
+                            {removingId === course.id ? (
+                              <ActivityIndicator size="small" color={palette.error} />
+                            ) : (
+                              <Ionicons name="trash-outline" size={14} color={palette.error} />
+                            )}
+                          </Pressable>
+                        </View>
                       </View>
                     </View>
                   </View>
@@ -462,6 +519,14 @@ const styles = StyleSheet.create({
   progressFooter: { justifyContent: 'space-between', alignItems: 'center', marginTop: 2 },
   pctText: { fontSize: 11, fontWeight: '600' },
   resumeText: { fontSize: 12, fontWeight: '700' },
+  removeIconBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 8,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   certId: { fontSize: 12, fontWeight: '600' },
   outlineBtn: {
     borderWidth: 1,

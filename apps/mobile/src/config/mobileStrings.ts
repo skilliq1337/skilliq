@@ -93,6 +93,13 @@ export interface MobileStrings {
     projectIncludesTitle: string;
     includesCrossPlatform: string;
     includesCertificate: string;
+    editNote: string;
+    deleteNote: string;
+    deleteNoteTitle: string;
+    deleteNoteMsg: string;
+    noteUpdated: string;
+    noteDeleted: string;
+    deleteAction: string;
     lessonVerifiedTitle: string;
     lessonVerifiedMsg: (xp: number) => string;
     courseCompletedTitle: string;
@@ -223,10 +230,21 @@ export interface MobileStrings {
     notifSaveError: string;
     prefSavedTitle: string;
     prefSavedMsg: string;
+    notificationsDeniedTitle: string;
+    notificationsDeniedMsg: string;
+    reminderScheduledMsg: (time: string, mins: number) => string;
+    reminderDisabledMsg: string;
+    editAccountHint: string;
   };
   profile: {
     authSub: string;
     editProfile: string;
+    firstNameLabel: string;
+    firstNamePlaceholder: string;
+    lastNameLabel: string;
+    lastNamePlaceholder: string;
+    certificateNameHint: string;
+    certificateNamePreview: (name: string) => string;
     bioPlaceholder: string;
     privacy: string;
     showProgress: string;
@@ -264,6 +282,12 @@ export interface MobileStrings {
     verifiedCertMsg: (id: string) => string;
     invalidCertMsg: string;
     verifyUnavailableTitle: string;
+    removeCourseTitle: string;
+    removeCourseConfirm: (title: string) => string;
+    removeCourseBtn: string;
+    courseRemovedTitle: string;
+    courseRemovedMsg: string;
+    removeCourseFailed: string;
   };
   community: {
     authSub: string;
@@ -271,18 +295,59 @@ export interface MobileStrings {
     verifyEmailRequiredTitle: string;
     verifyEmailRequiredMsg: string;
     dmLockedMsg: (req: number, cur: number) => string;
+    groupLockedMsg: (req: number, cur: number) => string;
     cannotStartChat: string;
     sendFailed: string;
+    sendTooFastError: string;
     deleteMsgTitle: string;
     deleteMsgConfirm: string;
     participantOnly: (count: number) => string;
     writeMessagePlaceholder: string;
     messageBtn: string;
     closedBtn: string;
+    hiddenByLearner: string;
     learnerFallback: string;
     participantsCount: (count: number) => string;
     attachmentDesktopOnly: string;
     attachmentExpired: string;
+    newGroupBtn: string;
+    groupNamePlaceholder: string;
+    groupDescPlaceholder: string;
+    createGroupBtn: string;
+    selectMembersHint: string;
+    membersLabel: string;
+    addMembersTitle: string;
+    addMembersBtn: string;
+    removeMemberBtn: string;
+    leaveGroupBtn: string;
+    leaveGroupTitle: string;
+    leaveGroupConfirm: string;
+    deleteGroupBtn: string;
+    deleteGroupTitle: string;
+    deleteGroupConfirm: string;
+    clearChatBtn: string;
+    clearChatTitle: string;
+    clearChatConfirm: string;
+    deleteChatBtn: string;
+    deleteChatTitle: string;
+    deleteChatConfirm: string;
+    privateRoomBadge: string;
+    groupBadge: string;
+    directBadge: string;
+    ownerBadge: string;
+    viewProfileBtn: string;
+    overallProgressLabel: string;
+    learningNowLabel: string;
+    sortRecent: string;
+    sortXp: string;
+    sortName: string;
+    unreadLabel: string;
+    groupCreatedTitle: string;
+    membersAddedTitle: string;
+    groupLeftTitle: string;
+    groupDeletedTitle: string;
+    chatClearedTitle: string;
+    chatDeletedTitle: string;
   };
 }
 
@@ -380,6 +445,13 @@ const EN: MobileStrings = {
     projectIncludesTitle: 'This project includes:',
     includesCrossPlatform: 'Access on mobile, web, and desktop',
     includesCertificate: 'Certificate of completion',
+    editNote: 'Edit note',
+    deleteNote: 'Delete note',
+    deleteNoteTitle: 'Delete note?',
+    deleteNoteMsg: 'This lesson note will be permanently removed.',
+    noteUpdated: 'Note updated',
+    noteDeleted: 'Note deleted',
+    deleteAction: 'Delete',
     lessonVerifiedTitle: 'Lesson Verified!',
     lessonVerifiedMsg: (xp) => `Great progress! You earned +${xp} XP. Next lesson is unlocked.`,
     courseCompletedTitle: 'Certificate Issued!',
@@ -596,10 +668,21 @@ const EN: MobileStrings = {
     notifSaveError: 'Could not update notification preference right now.',
     prefSavedTitle: 'Preferences Updated',
     prefSavedMsg: 'Your study preferences are now saved and synced.',
+    notificationsDeniedTitle: 'Permission Required',
+    notificationsDeniedMsg: 'Allow notifications in Android system settings to receive daily reminders when the app is closed.',
+    reminderScheduledMsg: (time, mins) => `Daily notification scheduled for ${time} (${mins}m goal) — works even when closed.`,
+    reminderDisabledMsg: 'Daily study notifications are now turned off.',
+    editAccountHint: 'Edit First & Last Name (Certificate), bio & privacy',
   },
   profile: {
     authSub: 'Sign in to view your XP, level, study streak, and public profile settings.',
     editProfile: 'Edit Profile',
+    firstNameLabel: 'First Name',
+    firstNamePlaceholder: 'First name',
+    lastNameLabel: 'Last Name',
+    lastNamePlaceholder: 'Last name',
+    certificateNameHint: 'Your First and Last Name appear directly on your verified SKILLIQ certificates.',
+    certificateNamePreview: (name) => `Certificate name: ${name}`,
     bioPlaceholder: 'Short learning bio...',
     privacy: 'Privacy',
     showProgress: 'Show learning progress',
@@ -607,7 +690,7 @@ const EN: MobileStrings = {
     showCertificates: 'Show earned certificates',
     allowDirectMessages: 'Allow direct messages',
     invalidNameTitle: 'Invalid Name',
-    invalidNameMsg: 'Please enter a display name.',
+    invalidNameMsg: 'Please enter your first name (or full name).',
     savedTitle: 'Profile Saved',
     savedMsg: 'Your profile and privacy settings have been updated.',
     saveFailedTitle: 'Save Failed',
@@ -637,6 +720,12 @@ const EN: MobileStrings = {
     verifiedCertMsg: (id) => `ID ${id} is verified on SKILLIQ.`,
     invalidCertMsg: 'This certificate could not be verified.',
     verifyUnavailableTitle: 'Verification Unavailable',
+    removeCourseTitle: 'Remove from My Learning?',
+    removeCourseConfirm: (title) => `Remove "${title}" from My Learning? Your earned certificates will remain safe.`,
+    removeCourseBtn: 'Remove',
+    courseRemovedTitle: 'Course Removed',
+    courseRemovedMsg: 'Removed from My Learning.',
+    removeCourseFailed: 'Unable to remove course right now.',
   },
   community: {
     authSub: 'Sign in with a verified account to join participant-only learner conversations.',
@@ -645,18 +734,60 @@ const EN: MobileStrings = {
     verifyEmailRequiredMsg: 'Verify your email before starting conversations.',
     dmLockedMsg: (req, cur) =>
       `Earn ${req} certificates (or VIP unlock) to start direct messages (${cur}/${req}).`,
+    groupLockedMsg: (req, cur) =>
+      `Earn ${req} certificates (or VIP unlock) to create group chats (${cur}/${req}).`,
     cannotStartChat: 'Cannot Start Chat',
     sendFailed: 'Send Failed',
+    sendTooFastError: 'Please wait a moment before sending another message.',
     deleteMsgTitle: 'Delete Message',
     deleteMsgConfirm: 'Delete your message from this conversation?',
     participantOnly: (count) => `Participant-only · ${count} members`,
     writeMessagePlaceholder: 'Write a message...',
     messageBtn: 'Message',
     closedBtn: 'Closed',
+    hiddenByLearner: 'Hidden by learner',
     learnerFallback: 'Learner',
     participantsCount: (count) => `${count} participants`,
     attachmentDesktopOnly: '[Screenshot attachment — view on desktop/web]',
     attachmentExpired: 'Screenshot expired (24h limit)',
+    newGroupBtn: 'New Group',
+    groupNamePlaceholder: 'Group name',
+    groupDescPlaceholder: 'Short topic or description (optional)',
+    createGroupBtn: 'Create Group',
+    selectMembersHint: 'Select learners to add:',
+    membersLabel: 'Members',
+    addMembersTitle: 'Add Members',
+    addMembersBtn: 'Add Members',
+    removeMemberBtn: 'Remove',
+    leaveGroupBtn: 'Leave Group',
+    leaveGroupTitle: 'Leave Group?',
+    leaveGroupConfirm: 'You will no longer see messages in this group chat.',
+    deleteGroupBtn: 'Delete Group',
+    deleteGroupTitle: 'Delete Group?',
+    deleteGroupConfirm: 'This will permanently delete the group chat for everyone.',
+    clearChatBtn: 'Clear Chat History',
+    clearChatTitle: 'Clear Chat?',
+    clearChatConfirm: 'Clear visible messages in this chat on your device?',
+    deleteChatBtn: 'Delete Conversation',
+    deleteChatTitle: 'Delete Conversation?',
+    deleteChatConfirm: 'Hide this conversation from your list? New messages will bring it back.',
+    privateRoomBadge: 'Private',
+    groupBadge: 'Group',
+    directBadge: 'Direct',
+    ownerBadge: 'Owner',
+    viewProfileBtn: 'View Profile',
+    overallProgressLabel: 'Overall progress',
+    learningNowLabel: 'Learning now',
+    sortRecent: 'Recently active',
+    sortXp: 'Most XP',
+    sortName: 'Name A–Z',
+    unreadLabel: 'Unread',
+    groupCreatedTitle: 'Group Created',
+    membersAddedTitle: 'Members Added',
+    groupLeftTitle: 'Left Group',
+    groupDeletedTitle: 'Group Deleted',
+    chatClearedTitle: 'Chat Cleared',
+    chatDeletedTitle: 'Conversation Removed',
   },
 };
 
@@ -754,6 +885,13 @@ const FR: MobileStrings = {
     projectIncludesTitle: 'Ce projet comprend :',
     includesCrossPlatform: 'Accès sur mobile, web et ordinateur',
     includesCertificate: 'Certificat d’accomplissement',
+    editNote: 'Modifier la note',
+    deleteNote: 'Supprimer la note',
+    deleteNoteTitle: 'Supprimer cette note ?',
+    deleteNoteMsg: 'Cette note de leçon sera définitivement supprimée.',
+    noteUpdated: 'Note mise à jour',
+    noteDeleted: 'Note supprimée',
+    deleteAction: 'Supprimer',
     lessonVerifiedTitle: 'Leçon vérifiée !',
     lessonVerifiedMsg: (xp) => `Bravo ! +${xp} XP gagnés. La leçon suivante est débloquée.`,
     courseCompletedTitle: 'Certificat délivré !',
@@ -970,10 +1108,21 @@ const FR: MobileStrings = {
     notifSaveError: 'Impossible de mettre à jour vos notifications.',
     prefSavedTitle: 'Préférences enregistrées',
     prefSavedMsg: 'Vos préférences d’étude sont sauvegardées et synchronisées.',
+    notificationsDeniedTitle: 'Autorisation requise',
+    notificationsDeniedMsg: 'Autorisez les notifications dans les réglages Android pour recevoir vos rappels même app fermée.',
+    reminderScheduledMsg: (time, mins) => `Rappel quotidien programmé à ${time} (${mins} min) — actif même app fermée.`,
+    reminderDisabledMsg: 'Les rappels quotidiens sont désactivés.',
+    editAccountHint: 'Modifier prénom et nom (certificat), bio et confidentialité',
   },
   profile: {
     authSub: 'Connectez-vous pour voir votre XP, niveau, série et confidentialité.',
     editProfile: 'Modifier le profil',
+    firstNameLabel: 'Prénom',
+    firstNamePlaceholder: 'Votre prénom',
+    lastNameLabel: 'Nom',
+    lastNamePlaceholder: 'Votre nom',
+    certificateNameHint: 'Votre prénom et nom apparaissent directement sur vos certificats vérifiés SKILLIQ.',
+    certificateNamePreview: (name) => `Nom sur le certificat : ${name}`,
     bioPlaceholder: 'Courte biographie d’apprentissage...',
     privacy: 'Confidentialité',
     showProgress: 'Afficher ma progression',
@@ -981,7 +1130,7 @@ const FR: MobileStrings = {
     showCertificates: 'Afficher mes certificats',
     allowDirectMessages: 'Autoriser les messages privés',
     invalidNameTitle: 'Nom invalide',
-    invalidNameMsg: 'Veuillez saisir un nom d’affichage.',
+    invalidNameMsg: 'Veuillez saisir votre prénom (ou nom complet).',
     savedTitle: 'Profil enregistré',
     savedMsg: 'Votre profil et vos préférences de confidentialité sont à jour.',
     saveFailedTitle: 'Échec',
@@ -1011,6 +1160,12 @@ const FR: MobileStrings = {
     verifiedCertMsg: (id) => `L’identifiant ${id} est vérifié sur SKILLIQ.`,
     invalidCertMsg: 'Ce certificat n’a pas pu être vérifié.',
     verifyUnavailableTitle: 'Vérification indisponible',
+    removeCourseTitle: 'Retirer de Mon apprentissage ?',
+    removeCourseConfirm: (title) => `Retirer « ${title} » de Mon apprentissage ? Vos certificats obtenus restent conservés.`,
+    removeCourseBtn: 'Retirer',
+    courseRemovedTitle: 'Cours retiré',
+    courseRemovedMsg: 'Retiré de Mon apprentissage.',
+    removeCourseFailed: 'Impossible de retirer ce cours pour le moment.',
   },
   community: {
     authSub: 'Connectez-vous avec un compte vérifié pour rejoindre la communauté.',
@@ -1019,18 +1174,60 @@ const FR: MobileStrings = {
     verifyEmailRequiredMsg: 'Vérifiez votre e-mail avant de démarrer une conversation.',
     dmLockedMsg: (req, cur) =>
       `Obtenez ${req} certificats (ou accès VIP) pour les messages privés (${cur}/${req}).`,
+    groupLockedMsg: (req, cur) =>
+      `Obtenez ${req} certificats (ou accès VIP) pour créer des groupes (${cur}/${req}).`,
     cannotStartChat: 'Impossible de démarrer',
     sendFailed: 'Échec d’envoi',
+    sendTooFastError: 'Patientez un instant avant d’envoyer un autre message.',
     deleteMsgTitle: 'Supprimer le message',
     deleteMsgConfirm: 'Supprimer votre message de cette conversation ?',
     participantOnly: (count) => `Participants uniquement · ${count} membres`,
     writeMessagePlaceholder: 'Écrire un message...',
     messageBtn: 'Message',
     closedBtn: 'Fermé',
+    hiddenByLearner: 'Masqué par l’apprenant',
     learnerFallback: 'Apprenant',
     participantsCount: (count) => `${count} participants`,
     attachmentDesktopOnly: '[Capture d’écran — voir sur desktop/web]',
     attachmentExpired: 'Capture expirée (limite 24h)',
+    newGroupBtn: 'Nouveau groupe',
+    groupNamePlaceholder: 'Nom du groupe',
+    groupDescPlaceholder: 'Sujet ou description (optionnel)',
+    createGroupBtn: 'Créer le groupe',
+    selectMembersHint: 'Choisir les membres à ajouter :',
+    membersLabel: 'Membres',
+    addMembersTitle: 'Ajouter des membres',
+    addMembersBtn: 'Ajouter',
+    removeMemberBtn: 'Retirer',
+    leaveGroupBtn: 'Quitter le groupe',
+    leaveGroupTitle: 'Quitter le groupe ?',
+    leaveGroupConfirm: 'Vous ne verrez plus les messages de ce groupe.',
+    deleteGroupBtn: 'Supprimer le groupe',
+    deleteGroupTitle: 'Supprimer le groupe ?',
+    deleteGroupConfirm: 'Ce groupe sera supprimé définitivement pour tous.',
+    clearChatBtn: 'Effacer l’historique',
+    clearChatTitle: 'Effacer la discussion ?',
+    clearChatConfirm: 'Effacer les messages visibles sur cet appareil ?',
+    deleteChatBtn: 'Supprimer la conversation',
+    deleteChatTitle: 'Supprimer la conversation ?',
+    deleteChatConfirm: 'Masquer cette conversation de votre liste ? Les nouveaux messages la réafficheront.',
+    privateRoomBadge: 'Privé',
+    groupBadge: 'Groupe',
+    directBadge: 'Direct',
+    ownerBadge: 'Propriétaire',
+    viewProfileBtn: 'Voir le profil',
+    overallProgressLabel: 'Progression globale',
+    learningNowLabel: 'En cours',
+    sortRecent: 'Récents',
+    sortXp: 'Plus d’XP',
+    sortName: 'Nom A–Z',
+    unreadLabel: 'Non lu',
+    groupCreatedTitle: 'Groupe créé',
+    membersAddedTitle: 'Membres ajoutés',
+    groupLeftTitle: 'Groupe quitté',
+    groupDeletedTitle: 'Groupe supprimé',
+    chatClearedTitle: 'Historique effacé',
+    chatDeletedTitle: 'Conversation retirée',
   },
 };
 
@@ -1128,6 +1325,13 @@ const ES: MobileStrings = {
     projectIncludesTitle: 'Este proyecto incluye:',
     includesCrossPlatform: 'Acceso en móvil, web y escritorio',
     includesCertificate: 'Certificado de finalización',
+    editNote: 'Editar nota',
+    deleteNote: 'Eliminar nota',
+    deleteNoteTitle: '¿Eliminar esta nota?',
+    deleteNoteMsg: 'Esta nota de la lección se eliminará permanentemente.',
+    noteUpdated: 'Nota actualizada',
+    noteDeleted: 'Nota eliminada',
+    deleteAction: 'Eliminar',
     lessonVerifiedTitle: '¡Lección verificada!',
     lessonVerifiedMsg: (xp) => `¡Excelente! Ganaste +${xp} XP. Siguiente lección desbloqueada.`,
     courseCompletedTitle: '¡Certificado emitido!',
@@ -1344,10 +1548,21 @@ const ES: MobileStrings = {
     notifSaveError: 'No se pudo actualizar la preferencia de notificaciones.',
     prefSavedTitle: 'Preferencias guardadas',
     prefSavedMsg: 'Tus preferencias de estudio se sincronizaron.',
+    notificationsDeniedTitle: 'Permiso requerido',
+    notificationsDeniedMsg: 'Permite las notificaciones en los ajustes de Android para recibir recordatorios aunque la app esté cerrada.',
+    reminderScheduledMsg: (time, mins) => `Recordatorio diario programado a las ${time} (${mins} min) — funciona incluso cerrada.`,
+    reminderDisabledMsg: 'Los recordatorios diarios están desactivados.',
+    editAccountHint: 'Editar nombre y apellido (certificado), bio y privacidad',
   },
   profile: {
     authSub: 'Inicia sesión para ver tu XP, nivel, racha y privacidad.',
     editProfile: 'Editar perfil',
+    firstNameLabel: 'Nombre',
+    firstNamePlaceholder: 'Tu nombre',
+    lastNameLabel: 'Apellido',
+    lastNamePlaceholder: 'Tu apellido',
+    certificateNameHint: 'Tu nombre y apellido aparecen directamente en tus certificados verificados de SKILLIQ.',
+    certificateNamePreview: (name) => `Nombre en el certificado: ${name}`,
     bioPlaceholder: 'Breve biografía de aprendizaje...',
     privacy: 'Privacidad',
     showProgress: 'Mostrar progreso de aprendizaje',
@@ -1355,7 +1570,7 @@ const ES: MobileStrings = {
     showCertificates: 'Mostrar certificados obtenidos',
     allowDirectMessages: 'Permitir mensajes directos',
     invalidNameTitle: 'Nombre inválido',
-    invalidNameMsg: 'Por favor introduce un nombre para mostrar.',
+    invalidNameMsg: 'Por favor introduce tu nombre (o nombre completo).',
     savedTitle: 'Perfil guardado',
     savedMsg: 'Tu perfil y ajustes de privacidad han sido actualizados.',
     saveFailedTitle: 'Error al guardar',
@@ -1385,6 +1600,12 @@ const ES: MobileStrings = {
     verifiedCertMsg: (id) => `El ID ${id} está verificado en SKILLIQ.`,
     invalidCertMsg: 'No se pudo verificar este certificado.',
     verifyUnavailableTitle: 'Verificación no disponible',
+    removeCourseTitle: '¿Quitar de Mi aprendizaje?',
+    removeCourseConfirm: (title) => `¿Quitar «${title}» de Mi aprendizaje? Tus certificados obtenidos seguirán seguros.`,
+    removeCourseBtn: 'Quitar',
+    courseRemovedTitle: 'Curso quitado',
+    courseRemovedMsg: 'Quitado de Mi aprendizaje.',
+    removeCourseFailed: 'No se pudo quitar el curso ahora.',
   },
   community: {
     authSub: 'Inicia sesión con una cuenta verificada para unirte a la comunidad.',
@@ -1393,18 +1614,60 @@ const ES: MobileStrings = {
     verifyEmailRequiredMsg: 'Verifica tu correo antes de iniciar conversaciones.',
     dmLockedMsg: (req, cur) =>
       `Obtén ${req} certificados (o acceso VIP) para mensajes directos (${cur}/${req}).`,
+    groupLockedMsg: (req, cur) =>
+      `Obtén ${req} certificados (o acceso VIP) para crear grupos (${cur}/${req}).`,
     cannotStartChat: 'No se puede iniciar el chat',
     sendFailed: 'Error al enviar',
+    sendTooFastError: 'Espera un momento antes de enviar otro mensaje.',
     deleteMsgTitle: 'Eliminar mensaje',
     deleteMsgConfirm: '¿Eliminar tu mensaje de esta conversación?',
     participantOnly: (count) => `Solo participantes · ${count} miembros`,
     writeMessagePlaceholder: 'Escribe un mensaje...',
     messageBtn: 'Mensaje',
     closedBtn: 'Cerrado',
+    hiddenByLearner: 'Oculto por el estudiante',
     learnerFallback: 'Estudiante',
     participantsCount: (count) => `${count} participantes`,
     attachmentDesktopOnly: '[Captura adjunta — ver en desktop/web]',
     attachmentExpired: 'Captura caducada (límite 24h)',
+    newGroupBtn: 'Nuevo grupo',
+    groupNamePlaceholder: 'Nombre del grupo',
+    groupDescPlaceholder: 'Tema o descripción (opcional)',
+    createGroupBtn: 'Crear grupo',
+    selectMembersHint: 'Selecciona miembros para añadir:',
+    membersLabel: 'Miembros',
+    addMembersTitle: 'Añadir miembros',
+    addMembersBtn: 'Añadir',
+    removeMemberBtn: 'Quitar',
+    leaveGroupBtn: 'Salir del grupo',
+    leaveGroupTitle: '¿Salir del grupo?',
+    leaveGroupConfirm: 'Ya no verás los mensajes de este grupo.',
+    deleteGroupBtn: 'Eliminar grupo',
+    deleteGroupTitle: '¿Eliminar grupo?',
+    deleteGroupConfirm: 'Este grupo se eliminará permanentemente para todos.',
+    clearChatBtn: 'Limpiar historial',
+    clearChatTitle: '¿Limpiar chat?',
+    clearChatConfirm: '¿Borrar los mensajes visibles en este dispositivo?',
+    deleteChatBtn: 'Eliminar conversación',
+    deleteChatTitle: '¿Eliminar conversación?',
+    deleteChatConfirm: '¿Ocultar esta conversación de tu lista? Los nuevos mensajes la mostrarán de nuevo.',
+    privateRoomBadge: 'Privado',
+    groupBadge: 'Grupo',
+    directBadge: 'Directo',
+    ownerBadge: 'Propietario',
+    viewProfileBtn: 'Ver perfil',
+    overallProgressLabel: 'Progreso total',
+    learningNowLabel: 'Estudiando ahora',
+    sortRecent: 'Activos',
+    sortXp: 'Más XP',
+    sortName: 'Nombre A–Z',
+    unreadLabel: 'Sin leer',
+    groupCreatedTitle: 'Grupo creado',
+    membersAddedTitle: 'Miembros añadidos',
+    groupLeftTitle: 'Saliste del grupo',
+    groupDeletedTitle: 'Grupo eliminado',
+    chatClearedTitle: 'Historial limpiado',
+    chatDeletedTitle: 'Conversación eliminada',
   },
 };
 
@@ -1502,6 +1765,13 @@ const AR: MobileStrings = {
     projectIncludesTitle: 'يشمل هذا المشروع:',
     includesCrossPlatform: 'إمكانية الوصول عبر الهاتف والويب وسطح المكتب',
     includesCertificate: 'شهادة إتمام',
+    editNote: 'تعديل الملاحظة',
+    deleteNote: 'حذف الملاحظة',
+    deleteNoteTitle: 'حذف الملاحظة؟',
+    deleteNoteMsg: 'سيتم حذف هذه الملاحظة نهائياً.',
+    noteUpdated: 'تم تحديث الملاحظة',
+    noteDeleted: 'تم حذف الملاحظة',
+    deleteAction: 'حذف',
     lessonVerifiedTitle: 'تم توثيق الدرس!',
     lessonVerifiedMsg: (xp) => `أحسنت! ربحت +${xp} نقطة خبرة. تم فتح الدرس التالي.`,
     courseCompletedTitle: 'تم إصدار الشهادة!',
@@ -1716,10 +1986,21 @@ const AR: MobileStrings = {
     notifSaveError: 'تعذر تحديث إعدادات الإشعارات حالياً.',
     prefSavedTitle: 'تم حفظ التفضيلات',
     prefSavedMsg: 'تم حفظ ومزامنة تفضيلات الدراسة بنجاح.',
+    notificationsDeniedTitle: 'الإذن مطلوب',
+    notificationsDeniedMsg: 'اسمح بالإشعارات في إعدادات أندرويد لتصلك التذكيرات اليومية حتى عند إغلاق التطبيق.',
+    reminderScheduledMsg: (time, mins) => `تم جدولة التذكير اليومي الساعة ${time} (هدف ${mins} دقيقة) — يعمل حتى عند إغلاق التطبيق.`,
+    reminderDisabledMsg: 'تم إيقاف تذكيرات الدراسة اليومية.',
+    editAccountHint: 'تعديل الاسم الأول والأخير (للشهادة)، النبذة والخصوصية',
   },
   profile: {
     authSub: 'سجل الدخول لعرض نقاط الخبرة والمستوى والسلسلة وإعدادات الخصوصية.',
     editProfile: 'تعديل الملف الشخصي',
+    firstNameLabel: 'الاسم الأول',
+    firstNamePlaceholder: 'الاسم الأول',
+    lastNameLabel: 'الاسم الأخير',
+    lastNamePlaceholder: 'اسم العائلة',
+    certificateNameHint: 'يظهر اسمك الأول والأخير مباشرةً على شهاداتك الموثقة في SKILLIQ.',
+    certificateNamePreview: (name) => `الاسم في الشهادة: ${name}`,
     bioPlaceholder: 'نبذة تعليمية قصيرة...',
     privacy: 'الخصوصية',
     showProgress: 'إظهار تقدم التعلّم',
@@ -1727,7 +2008,7 @@ const AR: MobileStrings = {
     showCertificates: 'إظهار الشهادات المكتسبة',
     allowDirectMessages: 'السماح بالرسائل المباشرة',
     invalidNameTitle: 'اسم غير صالح',
-    invalidNameMsg: 'يرجى إدخال اسم العرض.',
+    invalidNameMsg: 'يرجى إدخال اسمك الأول (أو الاسم الكامل).',
     savedTitle: 'تم حفظ الحساب',
     savedMsg: 'تم تحديث ملفك الشخصي وإعدادات الخصوصية.',
     saveFailedTitle: 'فشل الحفظ',
@@ -1757,6 +2038,12 @@ const AR: MobileStrings = {
     verifiedCertMsg: (id) => `الرقم ${id} موثق وصحيح على SKILLIQ.`,
     invalidCertMsg: 'تعذر التحقق من هذه الشهادة.',
     verifyUnavailableTitle: 'التحقق غير متاح',
+    removeCourseTitle: 'إزالة من تعلمي؟',
+    removeCourseConfirm: (title) => `هل تريد إزالة «${title}» من تعلمي؟ ستبقى شهاداتك المكتسبة محفوظة.`,
+    removeCourseBtn: 'إزالة',
+    courseRemovedTitle: 'تمت الإزالة',
+    courseRemovedMsg: 'تمت إزالة الدورة من تعلمي.',
+    removeCourseFailed: 'تعذر إزالة الدورة حالياً.',
   },
   community: {
     authSub: 'سجل الدخول بحساب موثق للانضمام إلى محادثات الطلاب.',
@@ -1765,18 +2052,60 @@ const AR: MobileStrings = {
     verifyEmailRequiredMsg: 'أكد بريدك الإلكتروني قبل بدء المحادثات.',
     dmLockedMsg: (req, cur) =>
       `احصل على ${req} شهادات (أو تفعيل VIP) للرسائل المباشرة (${cur}/${req}).`,
+    groupLockedMsg: (req, cur) =>
+      `احصل على ${req} شهادات (أو تفعيل VIP) لإنشاء المجموعات (${cur}/${req}).`,
     cannotStartChat: 'تعذر بدء المحادثة',
     sendFailed: 'فشل الإرسال',
+    sendTooFastError: 'انتظر لحظة قبل إرسال رسالة أخرى.',
     deleteMsgTitle: 'حذف الرسالة',
     deleteMsgConfirm: 'هل تريد حذف رسالتك من هذه المحادثة؟',
     participantOnly: (count) => `للمشاركين فقط · ${count} أعضاء`,
     writeMessagePlaceholder: 'اكتب رسالة...',
     messageBtn: 'مراسلة',
     closedBtn: 'مغلق',
+    hiddenByLearner: 'مخفي من المتعلم',
     learnerFallback: 'متعلم',
     participantsCount: (count) => `${count} مشاركين`,
     attachmentDesktopOnly: '[مرفق صورة — يظهر على الحاسوب والويب]',
     attachmentExpired: 'انتهت صلاحية الصورة (24 ساعة)',
+    newGroupBtn: 'مجموعة جديدة',
+    groupNamePlaceholder: 'اسم المجموعة',
+    groupDescPlaceholder: 'وصف قصير (اختياري)',
+    createGroupBtn: 'إنشاء المجموعة',
+    selectMembersHint: 'اختر الأعضاء للإضافة:',
+    membersLabel: 'الأعضاء',
+    addMembersTitle: 'إضافة أعضاء',
+    addMembersBtn: 'إضافة',
+    removeMemberBtn: 'إزالة',
+    leaveGroupBtn: 'مغادرة المجموعة',
+    leaveGroupTitle: 'مغادرة المجموعة؟',
+    leaveGroupConfirm: 'لن تتمكن من رؤية رسائل هذه المجموعة بعد الآن.',
+    deleteGroupBtn: 'حذف المجموعة',
+    deleteGroupTitle: 'حذف المجموعة؟',
+    deleteGroupConfirm: 'سيتم حذف المجموعة نهائياً للجميع.',
+    clearChatBtn: 'مسح سجل المحادثة',
+    clearChatTitle: 'مسح المحادثة؟',
+    clearChatConfirm: 'مسح الرسائل الظاهرة على هذا الجهاز؟',
+    deleteChatBtn: 'حذف المحادثة',
+    deleteChatTitle: 'حذف المحادثة؟',
+    deleteChatConfirm: 'إخفاء هذه المحادثة من قائمتك؟ ستعود عند وصول رسائل جديدة.',
+    privateRoomBadge: 'خاص',
+    groupBadge: 'مجموعة',
+    directBadge: 'مباشر',
+    ownerBadge: 'المالك',
+    viewProfileBtn: 'عرض الملف',
+    overallProgressLabel: 'التقدم الكلي',
+    learningNowLabel: 'يدرس حالياً',
+    sortRecent: 'الأحدث نشاطاً',
+    sortXp: 'الأكثر XP',
+    sortName: 'الاسم أ–ي',
+    unreadLabel: 'غير مقروء',
+    groupCreatedTitle: 'تم إنشاء المجموعة',
+    membersAddedTitle: 'تمت إضافة الأعضاء',
+    groupLeftTitle: 'تمت مغادرة المجموعة',
+    groupDeletedTitle: 'تم حذف المجموعة',
+    chatClearedTitle: 'تم مسح السجل',
+    chatDeletedTitle: 'تم حذف المحادثة',
   },
 };
 

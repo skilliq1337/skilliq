@@ -19,6 +19,11 @@ import {
   subscribeMobileNotifications,
   upsertMobileTelemetry,
 } from './src/services/mobileFirestore.ts';
+import {
+  ensureStudyNotificationsConfigured,
+  presentImmediateStudyNotification,
+  syncDailyStudyReminderSchedule,
+} from './src/services/mobileNotifications.ts';
 import { MobileNotificationHost, useMobileNotify } from './src/components/MobileNotificationHost.tsx';
 import { StartupErrorBoundary } from './src/components/StartupErrorBoundary.tsx';
 import { MobileAppProvider, useMobileApp } from './src/context/MobileAppContext.tsx';
@@ -307,7 +312,29 @@ function DailyStudyReminderCheck() {
   const checkedRef = React.useRef<string | null>(null);
   const momentumNudgedRef = React.useRef<string | null>(null);
 
-  // Scheduled daily study reminder at or after reminderTime
+  // Keep OS-level daily scheduled notification synced (works whether app is open or closed)
+  React.useEffect(() => {
+    void ensureStudyNotificationsConfigured();
+    if (!user || !welcomeSeen) return;
+    const enabled = profile?.desktopNotifications ?? true;
+    const dailyMins = profile?.studyPreferences?.dailyGoalMinutes ?? 30;
+    void syncDailyStudyReminderSchedule({
+      enabled,
+      time: reminderTime,
+      title: ms.settings.dailyReminderTitle,
+      body: ms.settings.dailyReminderMsg(dailyMins),
+      promptPermission: false,
+    });
+  }, [
+    user,
+    welcomeSeen,
+    profile?.desktopNotifications,
+    profile?.studyPreferences?.dailyGoalMinutes,
+    reminderTime,
+    ms.settings,
+  ]);
+
+  // Immediate foreground reminder when app is opened at or after reminderTime
   React.useEffect(() => {
     if (!user || !welcomeSeen) return;
     if (!(profile?.desktopNotifications ?? true)) return;
@@ -448,6 +475,11 @@ function MobileTelemetryAndPushBridge() {
         initialLoad = false;
         if (unreadAdmin.length > 0) {
           const latest = unreadAdmin[0];
+          void presentImmediateStudyNotification({
+            title: latest.title,
+            body: latest.body,
+            kind: latest.kind || 'admin-push',
+          });
           showToast({
             tone: latest.kind === 'update' ? 'warning' : 'info',
             title: latest.title,
@@ -462,6 +494,11 @@ function MobileTelemetryAndPushBridge() {
         if (!seenIdsRef.current.has(n.id)) {
           seenIdsRef.current.add(n.id);
           if (!n.read) {
+            void presentImmediateStudyNotification({
+              title: n.title,
+              body: n.body,
+              kind: n.kind || 'admin-push',
+            });
             showToast({
               tone: n.kind === 'update' ? 'warning' : 'info',
               title: n.title,

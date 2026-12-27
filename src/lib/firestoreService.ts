@@ -638,6 +638,15 @@ export async function enrollStudentInCourse(
   }
 }
 
+export async function deleteEnrollmentDoc(uid: string, courseId: string): Promise<void> {
+  const id = sanitizeId(`${uid}_${courseId}`);
+  try {
+    await commitOfflineSafeWrite(deleteDoc(doc(db, 'enrollments', id)), `enrollments/${id}`);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `enrollments/${id}`);
+  }
+}
+
 export async function updateEnrollmentAccess(
   uid: string,
   courseId: string,

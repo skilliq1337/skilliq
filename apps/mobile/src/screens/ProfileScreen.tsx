@@ -76,7 +76,17 @@ export function ProfileScreen({
   const [verifyingId, setVerifyingId] = useState<string | null>(null);
   const [openingId, setOpeningId] = useState<string | null>(null);
 
-  const [fullName, setFullName] = useState(profile?.fullName || '');
+  const splitFullName = (raw: string): { first: string; last: string } => {
+    const clean = (raw || '').trim().replace(/\s+/g, ' ');
+    if (!clean) return { first: '', last: '' };
+    const idx = clean.indexOf(' ');
+    if (idx === -1) return { first: clean, last: '' };
+    return { first: clean.slice(0, idx), last: clean.slice(idx + 1).trim() };
+  };
+
+  const initialNames = splitFullName(profile?.fullName || '');
+  const [firstName, setFirstName] = useState(initialNames.first);
+  const [lastName, setLastName] = useState(initialNames.last);
   const [bio, setBio] = useState(profile?.bio || '');
   const [privacy, setPrivacy] = useState<UserPrivacySettings>({
     ...DEFAULT_USER_PRIVACY,
@@ -87,7 +97,9 @@ export function ProfileScreen({
   const rowDir = isRtl ? 'row-reverse' : 'row';
 
   useEffect(() => {
-    setFullName(profile?.fullName || '');
+    const nextNames = splitFullName(profile?.fullName || '');
+    setFirstName(nextNames.first);
+    setLastName(nextNames.last);
     setBio(profile?.bio || '');
     setPrivacy({ ...DEFAULT_USER_PRIVACY, ...(profile?.privacy || {}) });
   }, [profile]);
@@ -359,8 +371,14 @@ export function ProfileScreen({
     }
   };
 
+  const combinedCertificateName = [firstName.trim(), lastName.trim()]
+    .filter(Boolean)
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .slice(0, 120);
+
   const handleSave = async () => {
-    const cleanName = fullName.trim();
+    const cleanName = combinedCertificateName;
     if (!cleanName) {
       showToast({
         tone: 'warning',
@@ -372,7 +390,7 @@ export function ProfileScreen({
     setSaving(true);
     try {
       await saveProfilePatch({
-        fullName: cleanName.slice(0, 120),
+        fullName: cleanName,
         bio: bio.trim().slice(0, 240),
         privacy,
       });
@@ -889,21 +907,72 @@ export function ProfileScreen({
               >
                 {ms.profile.editProfile}
               </Text>
-              <TextInput
-                value={fullName}
-                onChangeText={setFullName}
-                placeholder={t.auth.fullNameLabel}
-                placeholderTextColor={palette.textMuted}
+              <View style={[styles.nameRow, { flexDirection: rowDir }]}>
+                <View style={styles.nameFieldCol}>
+                  <Text style={[styles.fieldLabel, { color: palette.textSecondary }, getMobileTextStyle(isRtl)]}>
+                    {ms.profile.firstNameLabel}
+                  </Text>
+                  <TextInput
+                    value={firstName}
+                    onChangeText={setFirstName}
+                    placeholder={ms.profile.firstNamePlaceholder}
+                    placeholderTextColor={palette.textMuted}
+                    maxLength={60}
+                    autoCapitalize="words"
+                    style={[
+                      styles.input,
+                      {
+                        backgroundColor: palette.inputBg,
+                        borderColor: palette.border,
+                        color: palette.textPrimary,
+                      },
+                      getMobileTextStyle(isRtl),
+                    ]}
+                  />
+                </View>
+                <View style={styles.nameFieldCol}>
+                  <Text style={[styles.fieldLabel, { color: palette.textSecondary }, getMobileTextStyle(isRtl)]}>
+                    {ms.profile.lastNameLabel}
+                  </Text>
+                  <TextInput
+                    value={lastName}
+                    onChangeText={setLastName}
+                    placeholder={ms.profile.lastNamePlaceholder}
+                    placeholderTextColor={palette.textMuted}
+                    maxLength={60}
+                    autoCapitalize="words"
+                    style={[
+                      styles.input,
+                      {
+                        backgroundColor: palette.inputBg,
+                        borderColor: palette.border,
+                        color: palette.textPrimary,
+                      },
+                      getMobileTextStyle(isRtl),
+                    ]}
+                  />
+                </View>
+              </View>
+              <View
                 style={[
-                  styles.input,
+                  styles.certNameBanner,
                   {
-                    backgroundColor: palette.inputBg,
-                    borderColor: palette.border,
-                    color: palette.textPrimary,
+                    backgroundColor: palette.accentSoft,
+                    borderColor: palette.accent,
+                    flexDirection: rowDir,
                   },
-                  getMobileTextStyle(isRtl),
                 ]}
-              />
+              >
+                <Ionicons name="ribbon-outline" size={16} color={palette.accent} />
+                <View style={styles.certNameCopy}>
+                  <Text style={[styles.certNamePreview, { color: palette.accent }, getMobileTextStyle(isRtl)]}>
+                    {ms.profile.certificateNamePreview(combinedCertificateName || profile.fullName || 'Student')}
+                  </Text>
+                  <Text style={[styles.certNameHint, { color: palette.textSecondary }, getMobileTextStyle(isRtl, { lineHeight: 16 })]}>
+                    {ms.profile.certificateNameHint}
+                  </Text>
+                </View>
+              </View>
               <TextInput
                 value={bio}
                 onChangeText={setBio}
@@ -1119,6 +1188,20 @@ const styles = StyleSheet.create({
   favTypeLabel: { fontSize: 10.5, fontWeight: '800', textTransform: 'uppercase' },
   cardTitle: { fontSize: 14.5, fontWeight: '700' },
   cardMeta: { fontSize: 12 },
+  nameRow: { gap: 10 },
+  nameFieldCol: { flex: 1, gap: 5 },
+  fieldLabel: { fontSize: 12, fontWeight: '700' },
+  certNameBanner: {
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 9,
+    alignItems: 'flex-start',
+  },
+  certNameCopy: { flex: 1, gap: 2 },
+  certNamePreview: { fontSize: 12.5, fontWeight: '800' },
+  certNameHint: { fontSize: 11.5, lineHeight: 16 },
   input: {
     borderWidth: 1,
     borderRadius: 12,
