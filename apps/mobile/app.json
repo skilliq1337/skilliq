@@ -2,7 +2,7 @@
   "expo": {
     "name": "SKILLIQ",
     "slug": "skilliq-mobile",
-    "version": "1.0.4",
+    "version": "1.0.5",
     "orientation": "portrait",
     "scheme": "skilliq",
     "userInterfaceStyle": "automatic",
@@ -20,7 +20,7 @@
     },
     "android": {
       "package": "edu.skilliq.mobile",
-      "versionCode": 10004,
+      "versionCode": 10005,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#060913"
@@ -47,7 +47,10 @@
               "scheme": "skilliq"
             }
           ],
-          "category": ["BROWSABLE", "DEFAULT"]
+          "category": [
+            "BROWSABLE",
+            "DEFAULT"
+          ]
         }
       ]
     },
