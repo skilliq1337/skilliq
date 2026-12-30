@@ -3,11 +3,13 @@ import Constants from 'expo-constants';
 import React, { useState } from 'react';
 import {
   ActivityIndicator,
+  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
   Switch,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -83,12 +85,17 @@ export function SettingsScreen({
     setReminderTime,
     saveProfilePatch,
     signOutUser,
+    deleteAccount,
     openSafeExternalUrl,
   } = useMobileApp();
 
   const [savingPref, setSavingPref] = useState(false);
   const [testingCerts, setTestingCerts] = useState(false);
   const [cleaningVideos, setCleaningVideos] = useState(false);
+  const [deletingAccount, setDeletingAccount] = useState(false);
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [deletePassword, setDeletePassword] = useState('');
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const rowDir = isRtl ? 'row-reverse' : 'row';
   const appVersion = Constants.expoConfig?.version?.trim() || 'unknown';
@@ -102,7 +109,14 @@ export function SettingsScreen({
   const levelInfo = calculateLevelFromXp(profile?.totalXp || 0);
   const dailyGoalMinutes = profile?.studyPreferences?.dailyGoalMinutes ?? 30;
   const notificationsEnabled = profile?.desktopNotifications ?? true;
-  const webBase = getOptionalMobilePublicAppUrl() || 'https://skilliq-1337.vercel.app';
+  const configuredWebBase = getOptionalMobilePublicAppUrl();
+  const webBase =
+    !configuredWebBase || /skilliq1337\.online/i.test(configuredWebBase)
+      ? 'https://skilliq-1337.vercel.app'
+      : configuredWebBase;
+  const hasPasswordProvider = Boolean(
+    user?.providerData?.some((provider) => provider.providerId === 'password')
+  );
 
   const confirmSignOut = () => {
     showConfirm({
@@ -113,6 +127,85 @@ export function SettingsScreen({
       cancelLabel: ms.common.cancel,
       destructive: true,
       onConfirm: () => void signOutUser(),
+    });
+  };
+
+  const mapDeleteAccountError = (err: unknown): string => {
+    const code = (err as { code?: string } | null)?.code || '';
+    if (code === 'auth/admin-delete-protected') return ms.settings.deleteAccountAdminProtected;
+    if (code === 'auth/network-request-failed') return ms.settings.deleteAccountOfflineError;
+    if (
+      code === 'auth/wrong-password' ||
+      code === 'auth/invalid-credential' ||
+      code === 'auth/invalid-login-credentials'
+    ) {
+      return ms.settings.deleteAccountWrongPassword;
+    }
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      return ms.settings.deleteAccountCancelledError;
+    }
+    return ms.settings.deleteAccountFailed;
+  };
+
+  const executeDeleteAccount = async (password?: string) => {
+    if (!user || isAdmin || deletingAccount) return;
+    setDeletingAccount(true);
+    setDeleteError(null);
+    try {
+      await deleteAccount(password ? { password } : undefined);
+      setDeleteModalOpen(false);
+      setDeletePassword('');
+      showToast({
+        tone: 'success',
+        title: ms.settings.deleteAccountSuccessTitle,
+        message: ms.settings.deleteAccountSuccessMsg,
+        durationMs: 4000,
+      });
+    } catch (err) {
+      const code = (err as { code?: string } | null)?.code || '';
+      if (code === 'auth/requires-recent-login' && hasPasswordProvider && !password) {
+        setDeleteModalOpen(true);
+        return;
+      }
+      const msg = mapDeleteAccountError(err);
+      if (deleteModalOpen) {
+        setDeleteError(msg);
+      } else {
+        showToast({
+          tone: 'error',
+          title: ms.settings.deleteAccountTitle,
+          message: msg,
+        });
+      }
+    } finally {
+      setDeletingAccount(false);
+    }
+  };
+
+  const confirmDeleteAccount = () => {
+    if (!user || isAdmin || deletingAccount) return;
+    if (!isOnline) {
+      showToast({
+        tone: 'warning',
+        title: ms.settings.deleteAccountTitle,
+        message: ms.settings.deleteAccountOfflineError,
+      });
+      return;
+    }
+    if (hasPasswordProvider) {
+      setDeletePassword('');
+      setDeleteError(null);
+      setDeleteModalOpen(true);
+      return;
+    }
+    showConfirm({
+      tone: 'error',
+      title: ms.settings.deleteAccountTitle,
+      message: ms.settings.deleteAccountConfirmMsg,
+      confirmLabel: ms.settings.deleteAccountBtn,
+      cancelLabel: ms.common.cancel,
+      destructive: true,
+      onConfirm: () => void executeDeleteAccount(),
     });
   };
 
@@ -314,7 +407,7 @@ export function SettingsScreen({
 
   const importantLinks = [
     { label: ms.settings.about, icon: 'information-circle-outline' as const, url: `${webBase}/about` },
-    { label: ms.settings.creators, icon: 'ribbon-outline' as const, url: `${webBase}/creators` },
+    { label: ms.settings.creators, icon: 'ribbon-outline' as const, url: `${webBase}/creator` },
     { label: ms.settings.support, icon: 'help-buoy-outline' as const, url: `${webBase}/support` },
     { label: ms.settings.contact, icon: 'mail-outline' as const, url: `${webBase}/contact` },
     { label: ms.settings.privacy, icon: 'shield-checkmark-outline' as const, url: `${webBase}/privacy` },
@@ -757,16 +850,89 @@ export function SettingsScreen({
         </View>
 
         {user ? (
-          <Pressable
-            onPress={confirmSignOut}
-            style={[
-              styles.signOutBtn,
-              { backgroundColor: palette.errorSoft, borderColor: palette.error, flexDirection: rowDir },
-            ]}
-          >
-            <Ionicons name="log-out-outline" size={18} color={palette.error} />
-            <Text style={[styles.signOutText, { color: palette.error }]}>{ms.common.signOut}</Text>
-          </Pressable>
+          <>
+            <Pressable
+              onPress={confirmSignOut}
+              style={[
+                styles.signOutBtn,
+                { backgroundColor: palette.errorSoft, borderColor: palette.error, flexDirection: rowDir },
+              ]}
+            >
+              <Ionicons name="log-out-outline" size={18} color={palette.error} />
+              <Text style={[styles.signOutText, { color: palette.error }]}>{ms.common.signOut}</Text>
+            </Pressable>
+
+            <View
+              style={[
+                styles.card,
+                { backgroundColor: palette.surface, borderColor: palette.border },
+              ]}
+            >
+              <Text
+                style={[styles.sectionTitle, { color: palette.textPrimary }, getMobileTextStyle(isRtl)]}
+              >
+                {ms.settings.deleteAccountTitle}
+              </Text>
+              {isAdmin ? (
+                <View
+                  style={[
+                    styles.protectedBadge,
+                    {
+                      backgroundColor: palette.surfaceElevated,
+                      borderColor: palette.border,
+                      flexDirection: rowDir,
+                    },
+                  ]}
+                >
+                  <Ionicons name="shield-checkmark-outline" size={16} color={palette.accent} />
+                  <Text
+                    style={[
+                      styles.protectedBadgeText,
+                      { color: palette.textSecondary },
+                      getMobileTextStyle(isRtl),
+                    ]}
+                  >
+                    {ms.settings.deleteAccountAdminProtected}
+                  </Text>
+                </View>
+              ) : (
+                <>
+                  <Text
+                    style={[
+                      styles.rowMeta,
+                      { color: palette.textSecondary },
+                      getMobileTextStyle(isRtl, { lineHeight: 18 }),
+                    ]}
+                  >
+                    {ms.settings.deleteAccountHint}
+                  </Text>
+                  <Pressable
+                    disabled={deletingAccount}
+                    onPress={confirmDeleteAccount}
+                    style={[
+                      styles.deleteBtn,
+                      {
+                        borderColor: palette.error,
+                        flexDirection: rowDir,
+                        opacity: deletingAccount ? 0.65 : 1,
+                      },
+                    ]}
+                  >
+                    {deletingAccount ? (
+                      <ActivityIndicator size="small" color={palette.error} />
+                    ) : (
+                      <Ionicons name="trash-outline" size={17} color={palette.error} />
+                    )}
+                    <Text style={[styles.deleteBtnText, { color: palette.error }]}>
+                      {deletingAccount
+                        ? ms.settings.deleteAccountDeleting
+                        : ms.settings.deleteAccountBtn}
+                    </Text>
+                  </Pressable>
+                </>
+              )}
+            </View>
+          </>
         ) : (
           <Pressable
             onPress={onOpenAuth}
@@ -776,6 +942,110 @@ export function SettingsScreen({
           </Pressable>
         )}
       </ScrollView>
+
+      <Modal
+        visible={deleteModalOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          if (!deletingAccount) {
+            setDeleteModalOpen(false);
+            setDeletePassword('');
+            setDeleteError(null);
+          }
+        }}
+      >
+        <View style={styles.modalBackdrop}>
+          <View
+            style={[
+              styles.modalCard,
+              { backgroundColor: palette.surface, borderColor: palette.border },
+            ]}
+          >
+            <Text
+              style={[styles.modalTitle, { color: palette.textPrimary }, getMobileTextStyle(isRtl)]}
+            >
+              {ms.settings.deleteAccountTitle}
+            </Text>
+            <Text
+              style={[
+                styles.modalBody,
+                { color: palette.textSecondary },
+                getMobileTextStyle(isRtl, { lineHeight: 20 }),
+              ]}
+            >
+              {ms.settings.deleteAccountPasswordHint}
+            </Text>
+            <TextInput
+              value={deletePassword}
+              onChangeText={(val) => {
+                setDeletePassword(val);
+                if (deleteError) setDeleteError(null);
+              }}
+              secureTextEntry
+              autoCapitalize="none"
+              autoCorrect={false}
+              editable={!deletingAccount}
+              placeholder={ms.settings.deleteAccountPasswordPlaceholder}
+              placeholderTextColor={palette.textMuted}
+              style={[
+                styles.modalInput,
+                {
+                  backgroundColor: palette.inputBg,
+                  borderColor: deleteError ? palette.error : palette.border,
+                  color: palette.textPrimary,
+                },
+                getMobileTextStyle(isRtl),
+              ]}
+            />
+            {deleteError ? (
+              <Text
+                style={[styles.modalError, { color: palette.error }, getMobileTextStyle(isRtl)]}
+              >
+                {deleteError}
+              </Text>
+            ) : null}
+            <View style={[styles.modalActions, { flexDirection: rowDir }]}>
+              <Pressable
+                disabled={deletingAccount}
+                onPress={() => {
+                  setDeleteModalOpen(false);
+                  setDeletePassword('');
+                  setDeleteError(null);
+                }}
+                style={[
+                  styles.modalBtn,
+                  { backgroundColor: palette.surfaceElevated, borderColor: palette.border },
+                ]}
+              >
+                <Text style={[styles.modalBtnText, { color: palette.textPrimary }]}>
+                  {ms.common.cancel}
+                </Text>
+              </Pressable>
+              <Pressable
+                disabled={deletingAccount || !deletePassword.trim()}
+                onPress={() => void executeDeleteAccount(deletePassword)}
+                style={[
+                  styles.modalBtn,
+                  {
+                    backgroundColor: palette.error,
+                    borderColor: palette.error,
+                    opacity: deletingAccount || !deletePassword.trim() ? 0.6 : 1,
+                  },
+                ]}
+              >
+                {deletingAccount ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Text style={[styles.modalBtnText, { color: '#FFFFFF' }]}>
+                    {ms.settings.deleteAccountBtn}
+                  </Text>
+                )}
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -859,6 +1129,59 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   signOutText: { fontSize: 15, fontWeight: '700' },
+  deleteBtn: {
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingVertical: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  deleteBtnText: { fontSize: 14, fontWeight: '700' },
+  protectedBadge: {
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    alignItems: 'center',
+    gap: 8,
+  },
+  protectedBadgeText: { flex: 1, fontSize: 12.5, lineHeight: 17 },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(2, 6, 23, 0.72)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  modalCard: {
+    width: '100%',
+    maxWidth: 420,
+    borderWidth: 1,
+    borderRadius: 16,
+    padding: 18,
+    gap: 12,
+  },
+  modalTitle: { fontSize: 17, fontWeight: '800' },
+  modalBody: { fontSize: 13.5 },
+  modalInput: {
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    fontSize: 14,
+  },
+  modalError: { fontSize: 12.5, fontWeight: '600' },
+  modalActions: { gap: 10, marginTop: 4 },
+  modalBtn: {
+    flex: 1,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingVertical: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalBtnText: { fontSize: 14, fontWeight: '700' },
   signInBtn: { borderRadius: 12, paddingVertical: 14, alignItems: 'center' },
   signInText: { fontSize: 15, fontWeight: '700' },
 });

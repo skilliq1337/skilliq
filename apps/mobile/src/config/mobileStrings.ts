@@ -235,6 +235,20 @@ export interface MobileStrings {
     reminderScheduledMsg: (time: string, mins: number) => string;
     reminderDisabledMsg: string;
     editAccountHint: string;
+    deleteAccountTitle: string;
+    deleteAccountBtn: string;
+    deleteAccountHint: string;
+    deleteAccountConfirmMsg: string;
+    deleteAccountPasswordHint: string;
+    deleteAccountPasswordPlaceholder: string;
+    deleteAccountDeleting: string;
+    deleteAccountSuccessTitle: string;
+    deleteAccountSuccessMsg: string;
+    deleteAccountWrongPassword: string;
+    deleteAccountOfflineError: string;
+    deleteAccountCancelledError: string;
+    deleteAccountFailed: string;
+    deleteAccountAdminProtected: string;
   };
   profile: {
     authSub: string;
@@ -673,6 +687,20 @@ const EN: MobileStrings = {
     reminderScheduledMsg: (time, mins) => `Daily notification scheduled for ${time} (${mins}m goal) — works even when closed.`,
     reminderDisabledMsg: 'Daily study notifications are now turned off.',
     editAccountHint: 'Edit First & Last Name (Certificate), bio & privacy',
+    deleteAccountTitle: 'Delete Account',
+    deleteAccountBtn: 'Delete Account',
+    deleteAccountHint: 'Permanently delete your account, profile, enrollments, bookmarks, and notes.',
+    deleteAccountConfirmMsg: 'Permanently delete your SKILLIQ account and learning records? This action cannot be undone.',
+    deleteAccountPasswordHint: 'For your security, enter your current password to confirm deleting your account.',
+    deleteAccountPasswordPlaceholder: 'Enter current password',
+    deleteAccountDeleting: 'Deleting...',
+    deleteAccountSuccessTitle: 'Account Deleted',
+    deleteAccountSuccessMsg: 'Your account and personal learning records have been removed.',
+    deleteAccountWrongPassword: 'Incorrect password. Please check your password and try again.',
+    deleteAccountOfflineError: 'You are currently offline. Connect to the internet to delete your account.',
+    deleteAccountCancelledError: 'Verification was cancelled. Your account has not been deleted.',
+    deleteAccountFailed: 'Could not delete your account right now. Please try again.',
+    deleteAccountAdminProtected: 'Administrator accounts are protected and cannot be deleted. Only standard learner accounts can be deleted.',
   },
   profile: {
     authSub: 'Sign in to view your XP, level, study streak, and public profile settings.',
@@ -1113,6 +1141,20 @@ const FR: MobileStrings = {
     reminderScheduledMsg: (time, mins) => `Rappel quotidien programmé à ${time} (${mins} min) — actif même app fermée.`,
     reminderDisabledMsg: 'Les rappels quotidiens sont désactivés.',
     editAccountHint: 'Modifier prénom et nom (certificat), bio et confidentialité',
+    deleteAccountTitle: 'Supprimer le compte',
+    deleteAccountBtn: 'Supprimer le compte',
+    deleteAccountHint: 'Supprime définitivement votre compte, profil, inscriptions, favoris et notes.',
+    deleteAccountConfirmMsg: 'Supprimer définitivement votre compte SKILLIQ et votre historique ? Action irréversible.',
+    deleteAccountPasswordHint: 'Pour votre sécurité, saisissez votre mot de passe actuel pour confirmer.',
+    deleteAccountPasswordPlaceholder: 'Mot de passe actuel',
+    deleteAccountDeleting: 'Suppression...',
+    deleteAccountSuccessTitle: 'Compte supprimé',
+    deleteAccountSuccessMsg: 'Votre compte et vos données personnelles ont été supprimés.',
+    deleteAccountWrongPassword: 'Mot de passe incorrect. Veuillez réessayer.',
+    deleteAccountOfflineError: 'Vous êtes hors ligne. Connectez-vous à Internet pour supprimer votre compte.',
+    deleteAccountCancelledError: 'La vérification a été annulée. Votre compte n’a pas été supprimé.',
+    deleteAccountFailed: 'Impossible de supprimer votre compte pour le moment.',
+    deleteAccountAdminProtected: 'Les comptes administrateur sont protégés et ne peuvent pas être supprimés.',
   },
   profile: {
     authSub: 'Connectez-vous pour voir votre XP, niveau, série et confidentialité.',
@@ -1553,6 +1595,20 @@ const ES: MobileStrings = {
     reminderScheduledMsg: (time, mins) => `Recordatorio diario programado a las ${time} (${mins} min) — funciona incluso cerrada.`,
     reminderDisabledMsg: 'Los recordatorios diarios están desactivados.',
     editAccountHint: 'Editar nombre y apellido (certificado), bio y privacidad',
+    deleteAccountTitle: 'Eliminar cuenta',
+    deleteAccountBtn: 'Eliminar cuenta',
+    deleteAccountHint: 'Elimina permanentemente tu cuenta, perfil, inscripciones, favoritos y notas.',
+    deleteAccountConfirmMsg: '¿Eliminar permanentemente tu cuenta de SKILLIQ y registros? Esta acción no se puede deshacer.',
+    deleteAccountPasswordHint: 'Por tu seguridad, ingresa tu contraseña actual para confirmar.',
+    deleteAccountPasswordPlaceholder: 'Ingresa tu contraseña actual',
+    deleteAccountDeleting: 'Eliminando...',
+    deleteAccountSuccessTitle: 'Cuenta eliminada',
+    deleteAccountSuccessMsg: 'Tu cuenta y registros personales han sido eliminados.',
+    deleteAccountWrongPassword: 'Contraseña incorrecta. Inténtalo de nuevo.',
+    deleteAccountOfflineError: 'Estás sin conexión. Conéctate a internet para eliminar tu cuenta.',
+    deleteAccountCancelledError: 'Se canceló la verificación. Tu cuenta no fue eliminada.',
+    deleteAccountFailed: 'No se pudo eliminar tu cuenta en este momento.',
+    deleteAccountAdminProtected: 'Las cuentas de administrador están protegidas y no se pueden eliminar.',
   },
   profile: {
     authSub: 'Inicia sesión para ver tu XP, nivel, racha y privacidad.',
@@ -1991,6 +2047,20 @@ const AR: MobileStrings = {
     reminderScheduledMsg: (time, mins) => `تم جدولة التذكير اليومي الساعة ${time} (هدف ${mins} دقيقة) — يعمل حتى عند إغلاق التطبيق.`,
     reminderDisabledMsg: 'تم إيقاف تذكيرات الدراسة اليومية.',
     editAccountHint: 'تعديل الاسم الأول والأخير (للشهادة)، النبذة والخصوصية',
+    deleteAccountTitle: 'حذف الحساب',
+    deleteAccountBtn: 'حذف الحساب',
+    deleteAccountHint: 'حذف حسابك وملفك الشخصي والاشتراكات والمفضلة والملاحظات بشكل نهائي.',
+    deleteAccountConfirmMsg: 'هل تريد حذف حسابك في SKILLIQ وسجلات التعلم نهائياً؟ لا يمكن التراجع عن هذا الإجراء.',
+    deleteAccountPasswordHint: 'لحمايتك، أدخل كلمة المرور الحالية لتأكيد حذف الحساب.',
+    deleteAccountPasswordPlaceholder: 'أدخل كلمة المرور الحالية',
+    deleteAccountDeleting: 'جاري الحذف...',
+    deleteAccountSuccessTitle: 'تم حذف الحساب',
+    deleteAccountSuccessMsg: 'تم حذف حسابك وبياناتك الشخصية بنجاح.',
+    deleteAccountWrongPassword: 'كلمة المرور غير صحيحة. يرجى المحاولة مرة أخرى.',
+    deleteAccountOfflineError: 'أنت غير متصل بالإنترنت. اتصل بالإنترنت لحذف حسابك.',
+    deleteAccountCancelledError: 'تم إلغاء التحقق. لم يتم حذف حسابك.',
+    deleteAccountFailed: 'تعذر حذف الحساب حالياً. يرجى المحاولة مرة أخرى.',
+    deleteAccountAdminProtected: 'حسابات المشرف محمية ولا يمكن حذفها. يمكن فقط حذف حسابات المستخدمين العاديين.',
   },
   profile: {
     authSub: 'سجل الدخول لعرض نقاط الخبرة والمستوى والسلسلة وإعدادات الخصوصية.',

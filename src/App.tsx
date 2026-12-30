@@ -255,11 +255,12 @@ function SkillIqShell() {
         e.preventDefault();
         setSearchOpen((prev) => !prev);
       } else if (
-        ((e.metaKey || e.ctrlKey) &&
+        isElectronEnvironment() &&
+        (((e.metaKey || e.ctrlKey) &&
           !e.shiftKey &&
           !e.altKey &&
           e.key.toLowerCase() === 'r') ||
-        (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.key === 'F5')
+          (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.key === 'F5'))
       ) {
         e.preventDefault();
         triggerDesktopReload();

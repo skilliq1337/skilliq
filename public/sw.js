@@ -2,7 +2,7 @@
  * Strictly never caches YouTube audiovisual streams, Firebase Auth/Firestore APIs,
  * or backend /api/* mutations.
  */
-const CACHE_NAME = 'skilliq-shell-v2';
+const CACHE_NAME = 'skilliq-shell-v3';
 const APP_SHELL_URLS = [
   '/',
   '/index.html',
@@ -70,23 +70,31 @@ self.addEventListener('fetch', (event) => {
 
   if (shouldBypass(url)) return;
 
-  // Navigation requests: Network-first with cached app shell fallback so every route opens offline
+  // Navigation requests: Network-first with timeout + cached app shell fallback so reloads never hang
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request)
-        .then((response) => {
+      (async () => {
+        const controller = typeof AbortController === 'function' ? new AbortController() : null;
+        const timer = controller ? setTimeout(() => controller.abort(), 6000) : null;
+        try {
+          const response = await fetch(
+            request,
+            controller ? { signal: controller.signal } : undefined
+          );
           if (response && response.ok && response.type === 'basic') {
             const copy = response.clone();
             void caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', copy));
           }
           return response;
-        })
-        .catch(async () => {
+        } catch {
           const cachedIndex = await caches.match('/index.html');
           if (cachedIndex) return cachedIndex;
           const cachedRoot = await caches.match('/');
           return cachedRoot || new Response('Offline', { status: 503, statusText: 'Offline' });
-        })
+        } finally {
+          if (timer !== null) clearTimeout(timer);
+        }
+      })()
     );
     return;
   }

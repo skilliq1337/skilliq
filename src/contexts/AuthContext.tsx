@@ -209,6 +209,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     roleRef.current = role;
   }, [role]);
 
+  const withAuthTimeout = useCallback(
+    async <T,>(promise: Promise<T>, timeoutMs: number, fallback: T): Promise<T> => {
+      let timerId: ReturnType<typeof setTimeout> | undefined;
+      try {
+        return await Promise.race([
+          promise,
+          new Promise<T>((resolve) => {
+            timerId = setTimeout(() => resolve(fallback), timeoutMs);
+          }),
+        ]);
+      } finally {
+        if (timerId !== undefined) clearTimeout(timerId);
+      }
+    },
+    []
+  );
+
   const resolveUserData = useCallback(
     async (user: User) => {
       const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine;
@@ -216,8 +233,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       let claims: Record<string, unknown> = {};
       try {
-        const tokenResult = await user.getIdTokenResult();
-        claims = (tokenResult.claims as Record<string, unknown>) || {};
+        const tokenResult = await withAuthTimeout(user.getIdTokenResult(), 5000, null);
+        if (tokenResult) {
+          claims = (tokenResult.claims as Record<string, unknown>) || {};
+        }
       } catch {
         // Offline or transient token refresh failure — keep running with cached role/claims
       }
@@ -231,8 +250,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       let firestoreRole: UserRole | null = null;
       try {
         const roleRef = doc(db, 'roles', user.uid);
-        const roleSnap = isOnline ? await getDoc(roleRef) : await getDocFromCache(roleRef).catch(() => getDoc(roleRef));
-        const val = roleSnap.exists() ? roleSnap.data()?.role : undefined;
+        const rolePromise = isOnline
+          ? getDoc(roleRef)
+          : getDocFromCache(roleRef).catch(() => getDoc(roleRef));
+        const roleSnap = await withAuthTimeout(rolePromise, 4500, null);
+        const val = roleSnap?.exists() ? roleSnap.data()?.role : undefined;
         if (val === 'partner' || val === 'student') {
           firestoreRole = val;
         }
@@ -265,10 +287,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       };
 
       try {
-        const [userSnap, profileSnap] = await Promise.all([
-          getDocOfflineAware(userRef),
-          getDocOfflineAware(profileRef),
-        ]);
+        const pairResult = await withAuthTimeout(
+          Promise.all([getDocOfflineAware(userRef), getDocOfflineAware(profileRef)]),
+          6000,
+          null
+        );
+        if (!pairResult) {
+          throw new Error('AUTH_PROFILE_READ_TIMEOUT');
+        }
+        const [userSnap, profileSnap] = pairResult;
 
         let resolvedAcc: UserAccount;
         if (!userSnap.exists()) {
@@ -422,7 +449,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setContentLanguagesState(cachedContentLangs);
       }
     },
-    [setLanguage, setTheme]
+    [setLanguage, setTheme, withAuthTimeout]
   );
 
   useEffect(() => {
@@ -513,8 +540,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         finalizeAuthCheck();
       }
     });
+    const authReadyFailsafe = setTimeout(() => {
+      if (!cancelled) {
+        redirectCheckDone = true;
+        initialAuthSnapshotSeen = true;
+        setIsAuthReady(true);
+      }
+    }, 6500);
+
     return () => {
       cancelled = true;
+      clearTimeout(authReadyFailsafe);
       if (typeof window !== 'undefined') {
         window.removeEventListener('online', runConnectionCheck);
         window.removeEventListener('offline', handleOffline);

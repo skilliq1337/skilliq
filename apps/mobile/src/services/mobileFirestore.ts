@@ -384,6 +384,52 @@ export function isMobilePrimaryAdmin(email: string | null | undefined, verified:
   return verified && (email || '').trim().toLowerCase() === MOBILE_INITIAL_ADMIN_EMAIL;
 }
 
+export async function deleteMobileAccountData(
+  uid: string
+): Promise<{ restore: () => Promise<void> }> {
+  const safeUid = sanitizeId(uid);
+  const [userSnap, profileSnap, publicProfileSnap] = await Promise.all([
+    getDoc(doc(mobileDb, 'users', safeUid)).catch(() => null),
+    getDoc(doc(mobileDb, 'userProfiles', safeUid)).catch(() => null),
+    getDoc(doc(mobileDb, 'publicProfiles', safeUid)).catch(() => null),
+  ]);
+
+  const restore = async () => {
+    await Promise.allSettled([
+      userSnap?.exists() ? setDoc(doc(mobileDb, 'users', safeUid), userSnap.data()) : Promise.resolve(),
+      profileSnap?.exists()
+        ? setDoc(doc(mobileDb, 'userProfiles', safeUid), profileSnap.data())
+        : Promise.resolve(),
+      publicProfileSnap?.exists()
+        ? setDoc(doc(mobileDb, 'publicProfiles', safeUid), publicProfileSnap.data())
+        : Promise.resolve(),
+    ]);
+  };
+
+  const deleteOwnedDocsByQuery = async (collectionName: string) => {
+    try {
+      const snap = await getDocs(query(collection(mobileDb, collectionName), where('userId', '==', safeUid)));
+      if (!snap.empty) {
+        await Promise.allSettled(snap.docs.map((d) => deleteDoc(d.ref)));
+      }
+    } catch {
+      // Ignore missing or restricted collections
+    }
+  };
+
+  await Promise.allSettled([
+    deleteDoc(doc(mobileDb, 'publicProfiles', safeUid)),
+    deleteDoc(doc(mobileDb, 'userProfiles', safeUid)),
+    deleteDoc(doc(mobileDb, 'users', safeUid)),
+    deleteDoc(doc(mobileDb, 'userTelemetry', safeUid)),
+    deleteOwnedDocsByQuery('enrollments'),
+    deleteOwnedDocsByQuery('bookmarks'),
+    deleteOwnedDocsByQuery('lessonNotes'),
+  ]);
+
+  return { restore };
+}
+
 // -------------------------------------------------------------------------
 // Learning State (Enrollments, Progress, Certificates, Bookmarks, Notes)
 // -------------------------------------------------------------------------

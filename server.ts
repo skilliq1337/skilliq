@@ -456,7 +456,72 @@ function getYouTubeApiKey(): string | null {
   return key && key.length > 10 ? key : null;
 }
 
-async function fetchYouTubeJson<T>(endpoint: string, params: Record<string, string>): Promise<T> {
+const YOUTUBE_RETRYABLE_STATUSES = new Set([500, 502, 503, 504]);
+const YOUTUBE_DEFAULT_MAX_RETRIES = 2;
+const YOUTUBE_DEFAULT_RETRY_BASE_MS = 250;
+const PLAYLIST_ITEMS_FAILURE_COOLDOWN_MS = 10 * 60 * 1000;
+const playlistItemsFailureCooldown = new Map<string, number>();
+
+export class YouTubeApiError extends Error {
+  readonly status: number;
+  readonly endpoint: string;
+  readonly reason?: string;
+
+  constructor(endpoint: string, status: number, reason?: string) {
+    super(`YouTube API request failed (status ${status})`);
+    this.name = 'YouTubeApiError';
+    this.status = status;
+    this.endpoint = endpoint;
+    this.reason = reason;
+  }
+}
+
+function summarizeYouTubeErrorBody(rawBody: string): { message: string; reason?: string } {
+  const trimmed = rawBody.trim();
+  if (!trimmed) return { message: 'empty upstream response' };
+  try {
+    const parsed = JSON.parse(trimmed) as {
+      error?: {
+        message?: unknown;
+        errors?: Array<{ reason?: unknown; message?: unknown }>;
+      };
+    };
+    const reason =
+      typeof parsed?.error?.errors?.[0]?.reason === 'string'
+        ? parsed.error.errors[0].reason
+        : undefined;
+    const rawMsg =
+      typeof parsed?.error?.message === 'string'
+        ? parsed.error.message
+        : typeof parsed?.error?.errors?.[0]?.message === 'string'
+          ? parsed.error.errors[0].message
+          : trimmed;
+    const compact = rawMsg.replace(/\s+/g, ' ').trim().slice(0, 160);
+    return { message: compact || 'unknown upstream error', reason };
+  } catch {
+    return { message: trimmed.replace(/\s+/g, ' ').slice(0, 160) };
+  }
+}
+
+function sleepMs(ms: number): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+function isRetryableNetworkError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  if (err.name === 'AbortError' || err.name === 'TimeoutError') return true;
+  if (err.name === 'TypeError') return true;
+  return false;
+}
+
+export async function fetchYouTubeJson<T>(
+  endpoint: string,
+  params: Record<string, string>,
+  options?: { maxRetries?: number; baseDelayMs?: number }
+): Promise<T> {
   const apiKey = getYouTubeApiKey();
   if (!apiKey) {
     throw new Error('YOUTUBE_API_KEY_MISSING');
@@ -467,16 +532,51 @@ async function fetchYouTubeJson<T>(endpoint: string, params: Record<string, stri
   }
   url.searchParams.set('key', apiKey);
 
-  const response = await fetch(url.toString(), {
-    headers: { Accept: 'application/json' },
-    signal: AbortSignal.timeout(10_000),
-  });
-  if (!response.ok) {
+  const maxRetries = Math.max(0, options?.maxRetries ?? YOUTUBE_DEFAULT_MAX_RETRIES);
+  const baseDelayMs = Math.max(0, options?.baseDelayMs ?? YOUTUBE_DEFAULT_RETRY_BASE_MS);
+
+  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+    let response: globalThis.Response;
+    try {
+      response = await fetch(url.toString(), {
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(10_000),
+      });
+    } catch (err) {
+      if (attempt < maxRetries && isRetryableNetworkError(err)) {
+        const jitter = baseDelayMs > 0 ? Math.floor(Math.random() * 80) : 0;
+        await sleepMs(baseDelayMs * 2 ** attempt + jitter);
+        continue;
+      }
+      const errMsg = err instanceof Error ? err.message : 'network error';
+      console.warn(
+        `[youtube-api] Network error on ${endpoint} (attempt ${attempt + 1}/${maxRetries + 1}): ${errMsg}`
+      );
+      throw err;
+    }
+
+    if (response.ok) {
+      return (await response.json()) as T;
+    }
+
     const bodyText = await response.text().catch(() => '');
-    console.error(`[youtube-api] Upstream error ${response.status} on ${endpoint}:`, bodyText.slice(0, 200));
-    throw new Error(`YouTube API request failed (status ${response.status})`);
+    const summary = summarizeYouTubeErrorBody(bodyText);
+    const isRetryable = YOUTUBE_RETRYABLE_STATUSES.has(response.status);
+
+    if (isRetryable && attempt < maxRetries) {
+      const jitter = baseDelayMs > 0 ? Math.floor(Math.random() * 80) : 0;
+      await sleepMs(baseDelayMs * 2 ** attempt + jitter);
+      continue;
+    }
+
+    const reasonPart = summary.reason ? ` [${summary.reason}]` : '';
+    console.warn(
+      `[youtube-api] Upstream ${response.status} on ${endpoint}${reasonPart}: ${summary.message}`
+    );
+    throw new YouTubeApiError(endpoint, response.status, summary.reason);
   }
-  return (await response.json()) as T;
+
+  throw new YouTubeApiError(endpoint, 500, 'retries_exhausted');
 }
 
 interface YouTubeChannelApiItem {
@@ -672,9 +772,33 @@ async function fetchChannelsBatch(
   return map;
 }
 
-async function fetchPlaylistItemsAllPages(
+function recordPlaylistItemsFailure(playlistId: string): void {
+  if (playlistItemsFailureCooldown.size >= 1000) {
+    const firstKey = playlistItemsFailureCooldown.keys().next().value;
+    if (firstKey) playlistItemsFailureCooldown.delete(firstKey);
+  }
+  playlistItemsFailureCooldown.set(playlistId, Date.now() + PLAYLIST_ITEMS_FAILURE_COOLDOWN_MS);
+}
+
+function isPlaylistItemsInCooldown(playlistId: string): boolean {
+  const retryAt = playlistItemsFailureCooldown.get(playlistId);
+  if (!retryAt) return false;
+  if (Date.now() >= retryAt) {
+    playlistItemsFailureCooldown.delete(playlistId);
+    return false;
+  }
+  return true;
+}
+
+export async function fetchPlaylistItemsAllPages(
   playlistId: string,
-  maxPages = 4
+  maxPages = 4,
+  options?: {
+    bypassCooldown?: boolean;
+    allowPartialOnUpstreamError?: boolean;
+    maxRetries?: number;
+    baseDelayMs?: number;
+  }
 ): Promise<Array<{ videoId: string; position: number; title: string }>> {
   interface PlaylistItemsResponse {
     nextPageToken?: string;
@@ -685,6 +809,10 @@ async function fetchPlaylistItemsAllPages(
         resourceId?: { videoId?: string };
       };
     }>;
+  }
+
+  if (!options?.bypassCooldown && isPlaylistItemsInCooldown(playlistId)) {
+    throw new YouTubeApiError('playlistItems', 503, 'cooldown_active');
   }
 
   const orderedItems: Array<{ videoId: string; position: number; title: string }> = [];
@@ -698,7 +826,25 @@ async function fetchPlaylistItemsAllPages(
       maxResults: '50',
     };
     if (pageToken) params.pageToken = pageToken;
-    const itemsRes = await fetchYouTubeJson<PlaylistItemsResponse>('playlistItems', params);
+    let itemsRes: PlaylistItemsResponse;
+    try {
+      itemsRes = await fetchYouTubeJson<PlaylistItemsResponse>('playlistItems', params, {
+        maxRetries: options?.maxRetries,
+        baseDelayMs: options?.baseDelayMs,
+      });
+    } catch (err) {
+      const isUpstream5xx =
+        err instanceof YouTubeApiError && YOUTUBE_RETRYABLE_STATUSES.has(err.status);
+      const isMissingPlaylist =
+        err instanceof YouTubeApiError && (err.status === 404 || err.reason === 'playlistNotFound');
+      if (isUpstream5xx || isMissingPlaylist) {
+        recordPlaylistItemsFailure(playlistId);
+      }
+      if (options?.allowPartialOnUpstreamError && isUpstream5xx && orderedItems.length > 0) {
+        return orderedItems;
+      }
+      throw err;
+    }
 
     for (const entry of itemsRes.items || []) {
       const vid = entry.snippet?.resourceId?.videoId;
@@ -714,6 +860,7 @@ async function fetchPlaylistItemsAllPages(
     pageCount += 1;
   } while (pageToken && pageCount < maxPages);
 
+  playlistItemsFailureCooldown.delete(playlistId);
   return orderedItems;
 }
 
@@ -934,7 +1081,9 @@ async function syncCourseFromYouTube(
   const playlistItem = playlistRes.items?.[0];
   if (!playlistItem || !playlistItem.snippet?.channelId) return emptyResult;
 
-  const orderedItems = await fetchPlaylistItemsAllPages(playlistId, 10);
+  const orderedItems = await fetchPlaylistItemsAllPages(playlistId, 10, {
+    bypassCooldown: Boolean(options?.force),
+  });
   if (orderedItems.length === 0 && (playlistItem.contentDetails?.itemCount ?? 0) > 0) {
     return emptyResult;
   }
@@ -2063,45 +2212,9 @@ export async function createBackendApp(
           return;
         }
 
-        interface PlaylistItemsResponse {
-          nextPageToken?: string;
-          items?: Array<{
-            snippet?: {
-              position?: number;
-              title?: string;
-              description?: string;
-              resourceId?: { videoId?: string };
-              thumbnails?: { high?: { url?: string }; medium?: { url?: string } };
-            };
-          }>;
-        }
-
-        const orderedItems: Array<{ videoId: string; position: number; title: string }> = [];
-        let pageToken: string | undefined;
-        let pageCount = 0;
-
-        do {
-          const params: Record<string, string> = {
-            part: 'snippet',
-            playlistId,
-            maxResults: '50',
-          };
-          if (pageToken) params.pageToken = pageToken;
-          const itemsRes = await fetchYouTubeJson<PlaylistItemsResponse>('playlistItems', params);
-
-          for (const entry of itemsRes.items || []) {
-            const vid = entry.snippet?.resourceId?.videoId;
-            if (vid) {
-              orderedItems.push({
-                videoId: vid,
-                position: entry.snippet?.position ?? orderedItems.length,
-                title: entry.snippet?.title || 'Unavailable video',
-              });
-            }
-          }
-          pageToken = itemsRes.nextPageToken;
-          pageCount += 1;
-        } while (pageToken && pageCount < 4);
+        const orderedItems = await fetchPlaylistItemsAllPages(playlistId, 4, {
+          bypassCooldown: Boolean(forceRefresh),
+        });
 
         const [channel, videoDetailsMap] = await Promise.all([
           fetchChannelDetails(playlistItem.snippet.channelId),
@@ -2353,13 +2466,15 @@ export async function createBackendApp(
             const playlistVideoMap = new Map<string, string[]>();
             const allPlVideoIds = new Set<string>();
 
-            // Concurrency-capped fetch (batches of 6) to avoid upstream throttling
-            for (let i = 0; i < uncachedPlaylists.length; i += 6) {
-              const batchIds = uncachedPlaylists.slice(i, i + 6);
+            // Concurrency-capped fetch (batches of 3) to avoid upstream throttling / 500 spikes
+            for (let i = 0; i < uncachedPlaylists.length; i += 3) {
+              const batchIds = uncachedPlaylists.slice(i, i + 3);
               await Promise.all(
                 batchIds.map(async (pid) => {
                   try {
-                    const items = await fetchPlaylistItemsAllPages(pid, 4);
+                    const items = await fetchPlaylistItemsAllPages(pid, 4, {
+                      allowPartialOnUpstreamError: true,
+                    });
                     const vids = items.map((entry) => entry.videoId).filter(Boolean);
                     playlistVideoMap.set(pid, vids);
                     vids.forEach((v) => allPlVideoIds.add(v));

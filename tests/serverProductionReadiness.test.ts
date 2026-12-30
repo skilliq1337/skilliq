@@ -695,4 +695,169 @@ describe('Express Backend Production Readiness', () => {
       expect(wf).not.toContain('DESKTOP_GOOGLE_OAUTH_CLIENT_SECRET');
     }
   });
+
+  it('retries transient YouTube 500 errors, summarizes upstream errors, and applies playlistItems cooldown safely', async () => {
+    const { fetchYouTubeJson, fetchPlaylistItemsAllPages, YouTubeApiError } = await import(
+      '../server.ts'
+    );
+    const savedKey = process.env.YOUTUBE_API_KEY;
+    const savedFetch = globalThis.fetch;
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    process.env.YOUTUBE_API_KEY = 'test-youtube-api-key-value';
+
+    try {
+      // 1. Transient 500 followed by 200 succeeds after retry without console.error spam
+      let transientCalls = 0;
+      globalThis.fetch = vi.fn(async () => {
+        transientCalls += 1;
+        if (transientCalls === 1) {
+          return new Response(
+            JSON.stringify({
+              error: {
+                message: 'Internal error encountered.',
+                errors: [{ reason: 'backendError', message: 'Internal error encountered.' }],
+              },
+            }),
+            { status: 500, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        return new Response(JSON.stringify({ items: [{ id: 'ok' }] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }) as typeof fetch;
+
+      const recovered = await fetchYouTubeJson<{ items: Array<{ id: string }> }>(
+        'playlistItems',
+        { part: 'snippet', playlistId: 'PL_RECOVER_TEST' },
+        { maxRetries: 2, baseDelayMs: 0 }
+      );
+      expect(recovered.items[0]?.id).toBe('ok');
+      expect(transientCalls).toBe(2);
+      expect(errorSpy).not.toHaveBeenCalled();
+
+      // 2. Non-retryable 404 fails immediately with YouTubeApiError and single-line warning
+      let notFoundCalls = 0;
+      globalThis.fetch = vi.fn(async () => {
+        notFoundCalls += 1;
+        return new Response(
+          '{\n  "error": {\n    "message": "Playlist not found.",\n    "errors": [{ "reason": "playlistNotFound" }]\n  }\n}',
+          { status: 404, headers: { 'Content-Type': 'application/json' } }
+        );
+      }) as typeof fetch;
+
+      await expect(
+        fetchYouTubeJson(
+          'playlistItems',
+          { part: 'snippet', playlistId: 'PL_MISSING_TEST' },
+          { maxRetries: 2, baseDelayMs: 0 }
+        )
+      ).rejects.toMatchObject({
+        name: 'YouTubeApiError',
+        status: 404,
+        reason: 'playlistNotFound',
+      });
+      expect(notFoundCalls).toBe(1);
+      expect(errorSpy).not.toHaveBeenCalled();
+      expect(String(warnSpy.mock.calls.at(-1)?.[0] || '')).toContain(
+        '[youtube-api] Upstream 404 on playlistItems [playlistNotFound]: Playlist not found.'
+      );
+
+      // 3. Persistent 500 puts playlist into cooldown; subsequent non-forced call skips upstream
+      let persistentCalls = 0;
+      globalThis.fetch = vi.fn(async () => {
+        persistentCalls += 1;
+        return new Response(
+          JSON.stringify({
+            error: {
+              message: 'Internal error encountered.',
+              errors: [{ reason: 'backendError' }],
+            },
+          }),
+          { status: 500, headers: { 'Content-Type': 'application/json' } }
+        );
+      }) as typeof fetch;
+
+      await expect(
+        fetchPlaylistItemsAllPages('PL_COOLDOWN_TEST_123', 2, { maxRetries: 1, baseDelayMs: 0 })
+      ).rejects.toBeInstanceOf(YouTubeApiError);
+      expect(persistentCalls).toBe(2);
+
+      // Second call hits cooldown without hitting fetch
+      await expect(
+        fetchPlaylistItemsAllPages('PL_COOLDOWN_TEST_123', 2, { maxRetries: 1, baseDelayMs: 0 })
+      ).rejects.toMatchObject({
+        status: 503,
+        reason: 'cooldown_active',
+      });
+      expect(persistentCalls).toBe(2);
+
+      // Forced call bypasses cooldown
+      await expect(
+        fetchPlaylistItemsAllPages('PL_COOLDOWN_TEST_123', 2, {
+          bypassCooldown: true,
+          maxRetries: 0,
+          baseDelayMs: 0,
+        })
+      ).rejects.toMatchObject({ status: 500 });
+      expect(persistentCalls).toBe(3);
+
+      // 4. Page 2 upstream 500: partial mode returns page 1 items; strict mode rejects
+      const mockPageThenFail = (playlistId: string) => {
+        let reqCount = 0;
+        globalThis.fetch = vi.fn(async () => {
+          reqCount += 1;
+          if (reqCount === 1) {
+            return new Response(
+              JSON.stringify({
+                nextPageToken: 'PAGE2',
+                items: [
+                  {
+                    snippet: {
+                      position: 0,
+                      title: 'Lesson 1',
+                      resourceId: { videoId: 'vid00000001' },
+                    },
+                  },
+                ],
+              }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } }
+            );
+          }
+          return new Response(JSON.stringify({ error: { message: 'Internal error encountered.' } }), {
+            status: 500,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }) as typeof fetch;
+        return playlistId;
+      };
+
+      const partialItems = await fetchPlaylistItemsAllPages(
+        mockPageThenFail('PL_PARTIAL_OK_123'),
+        4,
+        { allowPartialOnUpstreamError: true, maxRetries: 0, baseDelayMs: 0 }
+      );
+      expect(partialItems).toHaveLength(1);
+      expect(partialItems[0]?.videoId).toBe('vid00000001');
+
+      await expect(
+        fetchPlaylistItemsAllPages(mockPageThenFail('PL_STRICT_FAIL_123'), 4, {
+          allowPartialOnUpstreamError: false,
+          maxRetries: 0,
+          baseDelayMs: 0,
+        })
+      ).rejects.toMatchObject({ status: 500 });
+    } finally {
+      globalThis.fetch = savedFetch;
+      warnSpy.mockRestore();
+      errorSpy.mockRestore();
+      if (savedKey === undefined) {
+        delete process.env.YOUTUBE_API_KEY;
+      } else {
+        process.env.YOUTUBE_API_KEY = savedKey;
+      }
+    }
+  });
 });

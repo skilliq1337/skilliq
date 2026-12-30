@@ -2302,4 +2302,48 @@ describe('Android Mobile App Readiness & Release Isolation', () => {
       remoteVersionCode: 10030,
     });
   });
+
+  it('supports Android normal-user account deletion with admin protection, Vercel help links, and web reload freeze guards', () => {
+    const settingsSource = fs.readFileSync(
+      path.join(process.cwd(), 'apps/mobile/src/screens/SettingsScreen.tsx'),
+      'utf8'
+    );
+    expect(settingsSource).toContain("'https://skilliq-1337.vercel.app'");
+    expect(settingsSource).toContain('`${webBase}/creator`');
+    expect(settingsSource).not.toContain('`${webBase}/creators`');
+    expect(settingsSource).toContain('ms.settings.deleteAccountTitle');
+    expect(settingsSource).toContain('ms.settings.deleteAccountAdminProtected');
+    expect(settingsSource).toContain('deleteAccount(');
+
+    const mobileCtxSource = fs.readFileSync(
+      path.join(process.cwd(), 'apps/mobile/src/context/MobileAppContext.tsx'),
+      'utf8'
+    );
+    expect(mobileCtxSource).toContain('auth/admin-delete-protected');
+    expect(mobileCtxSource).toContain('MOBILE_INITIAL_ADMIN_EMAIL');
+    expect(mobileCtxSource).toContain('deleteMobileAccountData');
+    expect(mobileCtxSource).toContain('cleanupHandle.restore()');
+    expect(mobileCtxSource).toContain('reauthenticateMobileGoogleFromUrl');
+
+    const mobileEnvExample = fs.readFileSync(
+      path.join(process.cwd(), 'apps/mobile/.env.example'),
+      'utf8'
+    );
+    expect(mobileEnvExample).toContain('EXPO_PUBLIC_API_BASE_URL=https://skilliq-1337.vercel.app');
+    expect(mobileEnvExample).toContain('EXPO_PUBLIC_PUBLIC_APP_URL=https://skilliq-1337.vercel.app');
+
+    const authContextSource = fs.readFileSync(
+      path.join(process.cwd(), 'src/contexts/AuthContext.tsx'),
+      'utf8'
+    );
+    expect(authContextSource).toContain('withAuthTimeout');
+    expect(authContextSource).toContain('authReadyFailsafe');
+
+    const appSource = fs.readFileSync(path.join(process.cwd(), 'src/App.tsx'), 'utf8');
+    expect(appSource).toMatch(/isElectronEnvironment\(\)\s*&&\s*\(\(\(e\.metaKey \|\| e\.ctrlKey\)/);
+
+    const swSource = fs.readFileSync(path.join(process.cwd(), 'public/sw.js'), 'utf8');
+    expect(swSource).toContain("const CACHE_NAME = 'skilliq-shell-v3'");
+    expect(swSource).toContain('controller.abort()');
+  });
 });

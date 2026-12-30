@@ -3,7 +3,10 @@ import NetInfo from '@react-native-community/netinfo';
 import * as Linking from 'expo-linking';
 import {
   createUserWithEmailAndPassword,
+  deleteUser,
+  EmailAuthProvider,
   onAuthStateChanged,
+  reauthenticateWithCredential,
   reload,
   sendEmailVerification,
   sendPasswordResetEmail,
@@ -45,8 +48,9 @@ import {
 } from '../config/theme.ts';
 import { MOBILE_STRINGS, type MobileStrings } from '../config/mobileStrings.ts';
 import { syncOfflineProgressViaApi } from '../services/mobileApi.ts';
-import { mobileAuth } from '../services/mobileFirebase.ts';
+import { mobileAuth, MOBILE_INITIAL_ADMIN_EMAIL } from '../services/mobileFirebase.ts';
 import {
+  deleteMobileAccountData,
   deleteMobileEnrollment,
   enrollMobileInCourse,
   ensureMobileUserRecords,
@@ -66,8 +70,10 @@ import {
 } from '../services/mobileFirestore.ts';
 import {
   completeMobileGoogleSignInFromUrl,
+  reauthenticateMobileGoogleFromUrl,
   startMobileGoogleSignIn,
 } from '../services/mobileGoogleAuth.ts';
+import { cancelScheduledStudyReminders } from '../services/mobileNotifications.ts';
 import {
   createAndroidPlatformAdapter,
   readMobileOfflineQueue,
@@ -129,6 +135,7 @@ interface MobileAppContextValue {
   resendVerificationEmail: () => Promise<void>;
   refreshVerificationState: () => Promise<boolean>;
   signOutUser: () => Promise<void>;
+  deleteAccount: (options?: { password?: string }) => Promise<void>;
   getIdToken: () => Promise<string | null>;
   saveProfilePatch: (
     patch: Partial<
@@ -553,6 +560,120 @@ export function MobileAppProvider({ children }: { children: React.ReactNode }) {
     setActivePlayback(null);
   }, []);
 
+  const deleteAccount = useCallback(
+    async (options?: { password?: string }) => {
+      const currentUser = mobileAuth.currentUser;
+      if (!currentUser) return;
+
+      const emailLower = (currentUser.email || '').trim().toLowerCase();
+      const isProtectedAdmin =
+        isMobilePrimaryAdmin(currentUser.email, Boolean(currentUser.emailVerified)) ||
+        emailLower === MOBILE_INITIAL_ADMIN_EMAIL.toLowerCase() ||
+        account?.role === 'admin';
+      if (isProtectedAdmin) {
+        const blockedErr = new Error('Administrator accounts cannot be deleted.') as Error & {
+          code?: string;
+        };
+        blockedErr.code = 'auth/admin-delete-protected';
+        throw blockedErr;
+      }
+
+      if (!isOnlineRef.current) {
+        const offlineErr = new Error('Offline: unable to delete account.') as Error & {
+          code?: string;
+        };
+        offlineErr.code = 'auth/network-request-failed';
+        throw offlineErr;
+      }
+
+      const providerIds = currentUser.providerData.map((p) => p.providerId).filter(Boolean);
+      const hasPasswordProvider = providerIds.includes('password');
+      const hasGoogleProvider = providerIds.includes('google.com');
+
+      const reauthenticateUser = async (password?: string) => {
+        if (password && currentUser.email) {
+          const cred = EmailAuthProvider.credential(currentUser.email, password);
+          await reauthenticateWithCredential(currentUser, cred);
+          return;
+        }
+        if (hasGoogleProvider) {
+          const callbackUrl = await startMobileGoogleSignIn();
+          if (!callbackUrl) {
+            const cancelErr = new Error('Verification cancelled.') as Error & { code?: string };
+            cancelErr.code = 'auth/popup-closed-by-user';
+            throw cancelErr;
+          }
+          const ok = await reauthenticateMobileGoogleFromUrl(callbackUrl, currentUser);
+          if (!ok) {
+            const cancelErr = new Error('Verification cancelled.') as Error & { code?: string };
+            cancelErr.code = 'auth/popup-closed-by-user';
+            throw cancelErr;
+          }
+          return;
+        }
+        const reauthErr = new Error('Recent authentication required.') as Error & { code?: string };
+        reauthErr.code = 'auth/requires-recent-login';
+        throw reauthErr;
+      };
+
+      const lastSignInMs = currentUser.metadata?.lastSignInTime
+        ? Date.parse(currentUser.metadata.lastSignInTime)
+        : 0;
+      const isRecentLogin =
+        Number.isFinite(lastSignInMs) && Date.now() - lastSignInMs < 4 * 60 * 1000;
+
+      if (options?.password) {
+        await reauthenticateUser(options.password);
+      } else if (!isRecentLogin) {
+        if (hasGoogleProvider && !hasPasswordProvider) {
+          await reauthenticateUser();
+        } else if (hasPasswordProvider) {
+          const reauthErr = new Error('Recent authentication required.') as Error & {
+            code?: string;
+          };
+          reauthErr.code = 'auth/requires-recent-login';
+          throw reauthErr;
+        } else {
+          await reauthenticateUser();
+        }
+      }
+
+      const cleanupHandle = await deleteMobileAccountData(currentUser.uid);
+
+      try {
+        await deleteUser(currentUser);
+      } catch (err) {
+        const code = (err as { code?: string } | null)?.code || '';
+        if (code === 'auth/requires-recent-login' && hasGoogleProvider && !options?.password) {
+          try {
+            await reauthenticateUser();
+            await deleteUser(currentUser);
+          } catch (retryErr) {
+            await cleanupHandle.restore();
+            throw retryErr;
+          }
+        } else {
+          await cleanupHandle.restore();
+          throw err;
+        }
+      }
+
+      await cancelScheduledStudyReminders().catch(() => {});
+      setActivePlayback(null);
+      setUser(null);
+      setAccount(null);
+      setProfile(null);
+      setUnlocks(null);
+      setEnrollments([]);
+      setLessonProgress({});
+      setCourseProgress({});
+      setCertificates([]);
+      setBookmarks([]);
+      setTotalNotesCount(0);
+    },
+    [account?.role]
+  );
+
   const getIdToken = useCallback(async () => {
     if (!mobileAuth.currentUser) return null;
     return mobileAuth.currentUser.getIdToken();
@@ -719,6 +840,7 @@ export function MobileAppProvider({ children }: { children: React.ReactNode }) {
       resendVerificationEmail,
       refreshVerificationState,
       signOutUser,
+      deleteAccount,
       getIdToken,
       saveProfilePatch,
       categories,
@@ -769,6 +891,7 @@ export function MobileAppProvider({ children }: { children: React.ReactNode }) {
       resendVerificationEmail,
       refreshVerificationState,
       signOutUser,
+      deleteAccount,
       getIdToken,
       saveProfilePatch,
       categories,

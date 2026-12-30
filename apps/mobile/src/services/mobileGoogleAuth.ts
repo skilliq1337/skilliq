@@ -1,7 +1,13 @@
 import * as Linking from 'expo-linking';
 import * as SecureStore from 'expo-secure-store';
 import * as WebBrowser from 'expo-web-browser';
-import { GoogleAuthProvider, signInWithCredential, type Auth } from 'firebase/auth';
+import {
+  GoogleAuthProvider,
+  reauthenticateWithCredential,
+  signInWithCredential,
+  type Auth,
+  type User,
+} from 'firebase/auth';
 import {
   getOptionalMobileApiBaseUrl,
   validateMobileApiBaseUrl,
@@ -158,6 +164,37 @@ export async function startMobileGoogleSignIn(): Promise<string | null> {
 const inFlightCallbacks = new Map<string, Promise<'ignored' | 'signed-in'>>();
 const completedStates = new Set<string>();
 
+async function consumeValidatedGoogleCallback(rawUrl: string): Promise<ParsedGoogleCallback | null> {
+  const parsed = parseMobileGoogleCallbackUrl(rawUrl);
+  if (!parsed) return null;
+
+  let stored: StoredOAuthState | null = null;
+  try {
+    const raw = await SecureStore.getItemAsync(OAUTH_STATE_STORE_KEY);
+    if (raw) stored = JSON.parse(raw) as StoredOAuthState;
+  } catch {
+    stored = null;
+  } finally {
+    await SecureStore.deleteItemAsync(OAUTH_STATE_STORE_KEY).catch(() => {});
+  }
+
+  if (!parsed.ok) {
+    throw new Error(parsed.error);
+  }
+
+  if (
+    !stored ||
+    typeof stored.state !== 'string' ||
+    typeof stored.createdAt !== 'number' ||
+    Date.now() - stored.createdAt > OAUTH_STATE_TTL_MS ||
+    !constantTimeEquals(stored.state, parsed.state)
+  ) {
+    throw new Error('Google sign-in session expired or did not match. Please try again.');
+  }
+
+  return parsed;
+}
+
 export async function completeMobileGoogleSignInFromUrl(
   rawUrl: string,
   authInstance: Auth
@@ -174,33 +211,12 @@ export async function completeMobileGoogleSignInFromUrl(
   }
 
   const task = (async (): Promise<'ignored' | 'signed-in'> => {
-    let stored: StoredOAuthState | null = null;
-    try {
-      const raw = await SecureStore.getItemAsync(OAUTH_STATE_STORE_KEY);
-      if (raw) stored = JSON.parse(raw) as StoredOAuthState;
-    } catch {
-      stored = null;
-    } finally {
-      await SecureStore.deleteItemAsync(OAUTH_STATE_STORE_KEY).catch(() => {});
-    }
+    const validated = await consumeValidatedGoogleCallback(rawUrl);
+    if (!validated) return 'ignored';
 
-    if (!parsed.ok) {
-      throw new Error(parsed.error);
-    }
-
-    if (
-      !stored ||
-      typeof stored.state !== 'string' ||
-      typeof stored.createdAt !== 'number' ||
-      Date.now() - stored.createdAt > OAUTH_STATE_TTL_MS ||
-      !constantTimeEquals(stored.state, parsed.state)
-    ) {
-      throw new Error('Google sign-in session expired or did not match. Please try again.');
-    }
-
-    const credential = GoogleAuthProvider.credential(parsed.idToken, parsed.accessToken);
+    const credential = GoogleAuthProvider.credential(validated.idToken, validated.accessToken);
     await signInWithCredential(authInstance, credential);
-    completedStates.add(parsed.state);
+    completedStates.add(validated.state);
     return 'signed-in';
   })();
 
@@ -212,4 +228,16 @@ export async function completeMobileGoogleSignInFromUrl(
   }
 
   return task;
+}
+
+export async function reauthenticateMobileGoogleFromUrl(
+  rawUrl: string,
+  user: User
+): Promise<boolean> {
+  const validated = await consumeValidatedGoogleCallback(rawUrl);
+  if (!validated) return false;
+  const credential = GoogleAuthProvider.credential(validated.idToken, validated.accessToken);
+  await reauthenticateWithCredential(user, credential);
+  completedStates.add(validated.state);
+  return true;
 }
