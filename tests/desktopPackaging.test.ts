@@ -57,11 +57,20 @@ describe('Desktop Packaging & Asset Resolution', () => {
       'https://github.com/skilliq1337/skilliq/releases/download/android-latest/SHA256SUMS-android.txt',
     ]);
 
-    for (const id of ['macos', 'ios'] as const) {
-      const entry = PLATFORM_AVAILABILITY.find((p) => p.platformId === id);
-      expect(entry?.status).toBe('coming_soon');
-      expect(entry?.downloadUrl).toBeNull();
-    }
+    const macosEntry = PLATFORM_AVAILABILITY.find((p) => p.platformId === 'macos');
+    expect(macosEntry?.status).toBe('available');
+    expect(macosEntry?.downloadUrl).toBe(
+      'https://github.com/skilliq1337/skilliq/releases/latest/download/SKILLIQ-Desktop-macOS-arm64.dmg'
+    );
+    expect(macosEntry?.downloadOptions?.map((o) => o.url)).toEqual([
+      'https://github.com/skilliq1337/skilliq/releases/latest/download/SKILLIQ-Desktop-macOS-arm64.dmg',
+      'https://github.com/skilliq1337/skilliq/releases/latest/download/SKILLIQ-Desktop-macOS-x64.dmg',
+      'https://github.com/skilliq1337/skilliq/releases/latest',
+    ]);
+
+    const iosEntry = PLATFORM_AVAILABILITY.find((p) => p.platformId === 'ios');
+    expect(iosEntry?.status).toBe('coming_soon');
+    expect(iosEntry?.downloadUrl).toBeNull();
   });
 
   it('builds valid GitHub Release download URLs matching electron-builder artifact patterns', () => {

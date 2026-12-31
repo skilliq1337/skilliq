@@ -151,11 +151,11 @@ describe('Android Mobile App Readiness & Release Isolation', () => {
     const desktopTag = `v${desktopPkg.version}`;
     const desktopAlias = getAliasTagForChannel('latest');
 
-    // Android (1.0.7) and Desktop (1.0.6) release channels are independent
+    // Android (1.0.7) and Desktop (1.0.7) release channels are independent
     expect(res.gitTag).toBe('android-v1.0.7');
     expect(res.aliasTag).toBe('android-latest');
     expect(res.aliasTag).toBe(getAndroidAliasTag('latest'));
-    expect(desktopTag).toBe('v1.0.6');
+    expect(desktopTag).toBe('v1.0.7');
     expect(desktopAlias).toBe('desktop-latest');
     expect(res.gitTag).not.toBe(desktopTag);
     expect(res.aliasTag).not.toBe(desktopAlias);
@@ -2343,7 +2343,7 @@ describe('Android Mobile App Readiness & Release Isolation', () => {
     expect(appSource).toMatch(/isElectronEnvironment\(\)\s*&&\s*\(\(\(e\.metaKey \|\| e\.ctrlKey\)/);
 
     const swSource = fs.readFileSync(path.join(process.cwd(), 'public/sw.js'), 'utf8');
-    expect(swSource).toContain("const CACHE_NAME = 'skilliq-shell-v3'");
+    expect(swSource).toContain("const CACHE_NAME = 'skilliq-shell-v4'");
     expect(swSource).toContain('controller.abort()');
   });
 });

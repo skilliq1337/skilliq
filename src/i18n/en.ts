@@ -981,10 +981,10 @@ export const en: TranslationDictionary = {
       'Your inquiry has been logged directly as a Support Ticket in your account.',
     contactCopyMessageBtn: 'Copy Formatted Message',
     contactMessageCopied: 'Message Copied',
-    desktopPageBadge: 'Cross-Platform Desktop',
-    desktopPageTitle: 'SKILLIQ Desktop App',
+    desktopPageBadge: 'Download SKILLIQ',
+    desktopPageTitle: 'Download SKILLIQ',
     desktopPageSubtitle:
-      'Focus deeper with the native desktop workspace built for Windows, macOS, and Linux—paired seamlessly with your web learning account.',
+      'Download SKILLIQ for Windows, macOS, Linux, and Android—paired seamlessly with your web learning account.',
     desktopPlatformsHeading: 'Supported Operating Systems',
     desktopWinLabel: 'Windows (64-bit)',
     desktopWinDesc: 'NSIS installer (.exe) with native system tray and auto-updates.',
@@ -1096,7 +1096,7 @@ export const en: TranslationDictionary = {
     androidTagline: 'Learn on the go',
     androidBullet1: 'Learn on the go.',
     androidBullet2: 'Mobile-friendly experience.',
-    androidBullet3: 'Native Android application planned.',
+    androidBullet3: 'Synced with your SKILLIQ account.',
     iosName: 'iOS',
     iosTagline: 'Designed for iPhone & iPad',
     iosBullet1: 'Premium mobile learning experience.',
@@ -1104,7 +1104,7 @@ export const en: TranslationDictionary = {
     iosBullet3: 'iOS application planned.',
     comparisonTitle: 'One Account. Your Entire Learning Journey.',
     comparisonSubtitle:
-      'Honest capability coverage across our live Web experience, native Desktop apps, and upcoming mobile apps.',
+      'Honest capability coverage across our live Web, Desktop, and Android apps, plus upcoming iOS support.',
     comparisonFeatureHeader: 'Platform Capability',
     capCourses: 'Access to Courses, Projects & MasterClasses',
     capProgressSync: 'Learning progress synchronization',
@@ -1140,11 +1140,11 @@ export const en: TranslationDictionary = {
     whyEcosystemTitle: 'Access a growing learning ecosystem',
     whyEcosystemBody:
       'Connect with original YouTube educators, peer discussions, and structured curricula.',
-    finalCtaTitle: 'Start learning on SKILLIQ Web or Desktop right now.',
+    finalCtaTitle: 'Start learning on SKILLIQ Web, Desktop, or Android right now.',
     finalCtaSubtitle:
-      'Download the native Windows, macOS, or Linux app via permanent release links, or launch instantly in your browser.',
+      'Download the native Windows, macOS, Linux, or Android app via permanent release links, or launch instantly in your browser.',
     finalCtaWebBtn: 'Launch SKILLIQ Web',
-    finalCtaDownloadBtn: 'Download Desktop App',
+    finalCtaDownloadBtn: 'Download SKILLIQ',
     finalCtaBackBtn: 'Explore Public Home',
   },
 };

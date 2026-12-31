@@ -59,7 +59,7 @@ const ROUTE_TO_PATH: Partial<Record<AppRoute, string>> = {
   contact: '/contact',
   'help-desk': '/support',
   'creator-program': '/creator',
-  'desktop-app': '/desktop',
+  'desktop-app': '/download',
   explore: '/courses',
   projects: '/projects',
   masterclasses: '/masterclasses',

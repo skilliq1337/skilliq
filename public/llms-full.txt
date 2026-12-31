@@ -1,0 +1,72 @@
+# SKILLIQ — Extended Reference for Search & AI Assistants
+
+## Overview
+
+SKILLIQ (https://skilliq1337.online/) is a free structured learning platform and virtual school that turns curated educational YouTube playlists and lectures into organized courses, hands-on guided projects, and masterclasses.
+
+Instead of losing focus inside unstructured video feeds, learners get:
+- Sequential lesson ordering with completion tracking
+- Timestamped study notes synchronized across devices
+- XP, streaks, levels, and learning achievements
+- Verifiable course and project completion certificates (checkable at https://skilliq1337.online/verify)
+- Full creator attribution linking directly to each original YouTube channel and video (using official YouTube embeds only; SKILLIQ never re-hosts or offers downloads of YouTube video streams)
+
+## Supported Languages
+
+- English (`en`)
+- French (`fr`)
+- Spanish (`es`)
+- Arabic (`ar`, with full RTL interface layout)
+
+Content language filtering is independent from the UI language.
+
+## Supported Platforms
+
+- **Web App**: https://skilliq1337.online/courses (modern Chromium, Firefox, Safari)
+- **Windows Desktop**: Windows 10+ 64-bit (`x64` / `ARM64` NSIS installer)
+  - Direct download: https://github.com/skilliq1337/skilliq/releases/latest/download/SKILLIQ-Desktop-Windows-Setup.exe
+- **macOS Desktop**: macOS 12 Monterey+ (`Apple Silicon arm64` & `Intel x64` `.dmg`)
+  - Apple Silicon: https://github.com/skilliq1337/skilliq/releases/latest/download/SKILLIQ-Desktop-macOS-arm64.dmg
+  - Intel: https://github.com/skilliq1337/skilliq/releases/latest/download/SKILLIQ-Desktop-macOS-x64.dmg
+- **Linux Desktop**: Ubuntu 22.04+, Fedora, Arch (`.AppImage` and `.deb` for `x86_64` / `arm64`)
+  - AppImage x86_64: https://github.com/skilliq1337/skilliq/releases/latest/download/SKILLIQ-Desktop-Linux-x86_64.AppImage
+  - AppImage ARM64: https://github.com/skilliq1337/skilliq/releases/latest/download/SKILLIQ-Desktop-Linux-arm64.AppImage
+  - Debian/Ubuntu amd64: https://github.com/skilliq1337/skilliq/releases/latest/download/SKILLIQ-Desktop-Linux-amd64.deb
+  - Debian/Ubuntu arm64: https://github.com/skilliq1337/skilliq/releases/latest/download/SKILLIQ-Desktop-Linux-arm64.deb
+- **Android App**: Android 7.0+ (API 24)
+  - APK: https://github.com/skilliq1337/skilliq/releases/download/android-latest/SKILLIQ-Android.apk
+  - Play Store Bundle (AAB): https://github.com/skilliq1337/skilliq/releases/download/android-latest/SKILLIQ-Android.aab
+  - Checksums: https://github.com/skilliq1337/skilliq/releases/download/android-latest/SHA256SUMS-android.txt
+- **iOS**: Planned (Coming Soon).
+
+## Pricing & Accounts
+
+- Free to browse public courses, projects, masterclasses, and certificate verification.
+- Creating a free account unlocks synchronized progress tracking, XP, saved bookmarks, study notes, certificates, and optional community study spaces.
+- Normal user accounts can be permanently deleted from account settings.
+
+## Frequently Asked Questions
+
+### Is SKILLIQ free?
+Yes. SKILLIQ is free to use across Web, Windows, macOS, Linux, and Android.
+
+### Does SKILLIQ host YouTube videos?
+No. All video lessons play through the official YouTube embedded player, preserving full credit, views, and links back to the original creators.
+
+### How can someone verify a SKILLIQ certificate?
+Visit https://skilliq1337.online/verify and enter the unique verification ID printed on the certificate.
+
+### Where can I download SKILLIQ Desktop and Android?
+Visit https://skilliq1337.online/download (also accessible at https://skilliq1337.online/desktop) for permanent download links and SHA-256 checksums.
+
+## Official Links
+
+- Canonical Website: https://skilliq1337.online/
+- XML Sitemap: https://skilliq1337.online/sitemap.xml
+- Robots Rules: https://skilliq1337.online/robots.txt
+- Source & Releases: https://github.com/skilliq1337/skilliq
+- Support: https://skilliq1337.online/support
+- Contact: https://skilliq1337.online/contact
+- Privacy Policy: https://skilliq1337.online/privacy
+- Terms of Service: https://skilliq1337.online/terms
+- Copyright & Attribution: https://skilliq1337.online/copyright

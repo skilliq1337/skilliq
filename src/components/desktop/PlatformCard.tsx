@@ -168,24 +168,31 @@ export function PlatformCard({
 
             {secondaryOptions.length > 0 && (
               <div className="flex flex-col gap-1.5">
-                {secondaryOptions.map((opt) => (
-                  <a
-                    key={opt.id}
-                    href={opt.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    download
-                    className="w-full min-h-[34px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50/90 dark:bg-white/[0.03] hover:border-blue-400 dark:hover:border-blue-400/50 hover:bg-blue-50/60 dark:hover:bg-blue-500/10 text-slate-700 dark:text-slate-200 text-xs font-medium inline-flex items-center justify-between gap-2 transition-colors"
-                  >
-                    <span className="inline-flex items-center gap-1.5 truncate">
-                      <Download aria-hidden="true" className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
-                      <span className="truncate">{opt.label}</span>
-                    </span>
-                    <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400 shrink-0">
-                      {opt.format}
-                    </span>
-                  </a>
-                ))}
+                {secondaryOptions.map((opt) => {
+                  const isDirectAsset = /\/releases\/(?:latest\/)?download\//i.test(opt.url);
+                  return (
+                    <a
+                      key={opt.id}
+                      href={opt.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      {...(isDirectAsset ? { download: true } : {})}
+                      className="w-full min-h-[34px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50/90 dark:bg-white/[0.03] hover:border-blue-400 dark:hover:border-blue-400/50 hover:bg-blue-50/60 dark:hover:bg-blue-500/10 text-slate-700 dark:text-slate-200 text-xs font-medium inline-flex items-center justify-between gap-2 transition-colors"
+                    >
+                      <span className="inline-flex items-center gap-1.5 truncate">
+                        {isDirectAsset ? (
+                          <Download aria-hidden="true" className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                        ) : (
+                          <ExternalLink aria-hidden="true" className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                        )}
+                        <span className="truncate">{opt.label}</span>
+                      </span>
+                      <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400 shrink-0">
+                        {opt.format}
+                      </span>
+                    </a>
+                  );
+                })}
               </div>
             )}
           </div>

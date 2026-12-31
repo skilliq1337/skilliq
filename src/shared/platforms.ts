@@ -96,8 +96,29 @@ export const PLATFORM_AVAILABILITY: readonly PlatformAvailabilityEntry[] = [
   {
     platformId: 'macos',
     category: 'desktop',
-    status: 'coming_soon',
-    downloadUrl: null,
+    status: 'available',
+    downloadUrl: buildStableLatestReleaseAssetUrl('SKILLIQ-Desktop-macOS-arm64.dmg'),
+    downloadOptions: [
+      {
+        id: 'macos-arm64-dmg',
+        label: 'macOS (Apple Silicon)',
+        format: 'arm64 .dmg',
+        url: buildStableLatestReleaseAssetUrl('SKILLIQ-Desktop-macOS-arm64.dmg'),
+        primary: true,
+      },
+      {
+        id: 'macos-x64-dmg',
+        label: 'macOS (Intel)',
+        format: 'x64 .dmg',
+        url: buildStableLatestReleaseAssetUrl('SKILLIQ-Desktop-macOS-x64.dmg'),
+      },
+      {
+        id: 'macos-download-page',
+        label: 'Download Page (All Files)',
+        format: 'Releases',
+        url: STABLE_LATEST_RELEASES_PAGE_URL,
+      },
+    ],
     routeTarget: null,
     packageFormat: 'macOS (.dmg)',
     minimumRequirements: 'macOS 12 Monterey+',
@@ -281,7 +302,7 @@ export interface PlatformCapabilityRow {
 
 /**
  * Verified capability support matrix.
- * Only Web exposes verified live features today; unreleased native builds stay honestly marked coming_soon.
+ * Web, Windows, macOS, Linux, and Android expose live features; iOS stays honestly marked coming_soon.
  */
 export const PLATFORM_CAPABILITY_ROWS: readonly PlatformCapabilityRow[] = [
   {
@@ -289,9 +310,9 @@ export const PLATFORM_CAPABILITY_ROWS: readonly PlatformCapabilityRow[] = [
     supportByPlatform: {
       web: 'supported',
       windows: 'supported',
-      macos: 'coming_soon',
+      macos: 'supported',
       linux: 'supported',
-      android: 'coming_soon',
+      android: 'supported',
       ios: 'coming_soon',
     },
   },
@@ -300,9 +321,9 @@ export const PLATFORM_CAPABILITY_ROWS: readonly PlatformCapabilityRow[] = [
     supportByPlatform: {
       web: 'supported',
       windows: 'supported',
-      macos: 'coming_soon',
+      macos: 'supported',
       linux: 'supported',
-      android: 'coming_soon',
+      android: 'supported',
       ios: 'coming_soon',
     },
   },
@@ -311,9 +332,9 @@ export const PLATFORM_CAPABILITY_ROWS: readonly PlatformCapabilityRow[] = [
     supportByPlatform: {
       web: 'supported',
       windows: 'supported',
-      macos: 'coming_soon',
+      macos: 'supported',
       linux: 'supported',
-      android: 'coming_soon',
+      android: 'supported',
       ios: 'coming_soon',
     },
   },
@@ -322,9 +343,9 @@ export const PLATFORM_CAPABILITY_ROWS: readonly PlatformCapabilityRow[] = [
     supportByPlatform: {
       web: 'supported',
       windows: 'supported',
-      macos: 'coming_soon',
+      macos: 'supported',
       linux: 'supported',
-      android: 'coming_soon',
+      android: 'supported',
       ios: 'coming_soon',
     },
   },
@@ -333,9 +354,9 @@ export const PLATFORM_CAPABILITY_ROWS: readonly PlatformCapabilityRow[] = [
     supportByPlatform: {
       web: 'supported',
       windows: 'supported',
-      macos: 'coming_soon',
+      macos: 'supported',
       linux: 'supported',
-      android: 'coming_soon',
+      android: 'supported',
       ios: 'coming_soon',
     },
   },
@@ -344,9 +365,9 @@ export const PLATFORM_CAPABILITY_ROWS: readonly PlatformCapabilityRow[] = [
     supportByPlatform: {
       web: 'supported',
       windows: 'supported',
-      macos: 'coming_soon',
+      macos: 'supported',
       linux: 'supported',
-      android: 'coming_soon',
+      android: 'supported',
       ios: 'coming_soon',
     },
   },
@@ -355,7 +376,7 @@ export const PLATFORM_CAPABILITY_ROWS: readonly PlatformCapabilityRow[] = [
     supportByPlatform: {
       web: 'supported',
       windows: 'supported',
-      macos: 'coming_soon',
+      macos: 'supported',
       linux: 'supported',
       android: 'not_applicable',
       ios: 'not_applicable',
@@ -366,9 +387,9 @@ export const PLATFORM_CAPABILITY_ROWS: readonly PlatformCapabilityRow[] = [
     supportByPlatform: {
       web: 'supported',
       windows: 'supported',
-      macos: 'coming_soon',
+      macos: 'supported',
       linux: 'supported',
-      android: 'coming_soon',
+      android: 'supported',
       ios: 'coming_soon',
     },
   },
@@ -379,7 +400,7 @@ export const PLATFORM_CAPABILITY_ROWS: readonly PlatformCapabilityRow[] = [
       windows: 'not_applicable',
       macos: 'not_applicable',
       linux: 'not_applicable',
-      android: 'coming_soon',
+      android: 'supported',
       ios: 'coming_soon',
     },
   },
@@ -388,7 +409,7 @@ export const PLATFORM_CAPABILITY_ROWS: readonly PlatformCapabilityRow[] = [
     supportByPlatform: {
       web: 'supported',
       windows: 'supported',
-      macos: 'coming_soon',
+      macos: 'supported',
       linux: 'supported',
       android: 'not_applicable',
       ios: 'not_applicable',

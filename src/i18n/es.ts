@@ -982,10 +982,10 @@ export const es: TranslationDictionary = {
       'Tu consulta se registró directamente como ticket de soporte en tu cuenta.',
     contactCopyMessageBtn: 'Copiar mensaje formateado',
     contactMessageCopied: 'Mensaje copiado',
-    desktopPageBadge: 'Escritorio Multiplataforma',
-    desktopPageTitle: 'SKILLIQ Desktop App',
+    desktopPageBadge: 'Descargar SKILLIQ',
+    desktopPageTitle: 'Descargar SKILLIQ',
     desktopPageSubtitle:
-      'Concéntrate mejor con el espacio nativo para Windows, macOS y Linux sincronizado con tu cuenta web.',
+      'Descarga SKILLIQ para Windows, macOS, Linux y Android, sincronizado con tu cuenta web.',
     desktopPlatformsHeading: 'Sistemas operativos compatibles',
     desktopWinLabel: 'Windows (64-bit)',
     desktopWinDesc: 'Instalador NSIS (.exe) con bandeja del sistema y actualizaciones automáticas.',
@@ -1097,7 +1097,7 @@ export const es: TranslationDictionary = {
     androidTagline: 'Aprende sobre la marcha',
     androidBullet1: 'Aprende estés donde estés.',
     androidBullet2: 'Experiencia adaptada a móvil.',
-    androidBullet3: 'Aplicación nativa de Android planificada.',
+    androidBullet3: 'Sincronizada con tu cuenta de SKILLIQ.',
     iosName: 'iOS',
     iosTagline: 'Diseñada para iPhone y iPad',
     iosBullet1: 'Experiencia móvil de aprendizaje cuidada.',
@@ -1105,7 +1105,7 @@ export const es: TranslationDictionary = {
     iosBullet3: 'Aplicación nativa de iOS planificada.',
     comparisonTitle: 'Una Cuenta. Todo Tu Camino de Aprendizaje.',
     comparisonSubtitle:
-      'Comparativa transparente entre nuestra plataforma Web activa y las futuras aplicaciones nativas.',
+      'Comparativa transparente entre nuestras apps activas de Web, Escritorio y Android, además del próximo soporte para iOS.',
     comparisonFeatureHeader: 'Capacidad',
     capCourses: 'Acceso a Cursos, Proyectos y MasterClasses',
     capProgressSync: 'Sincronización de progreso',
@@ -1141,11 +1141,11 @@ export const es: TranslationDictionary = {
     whyEcosystemTitle: 'Accede a un ecosistema creciente',
     whyEcosystemBody:
       'Conecta con educadores de YouTube verificados, comunidad y planes de estudio guiados.',
-    finalCtaTitle: 'Empieza a aprender en SKILLIQ Web o Escritorio hoy mismo.',
+    finalCtaTitle: 'Empieza a aprender en SKILLIQ Web, Escritorio o Android hoy mismo.',
     finalCtaSubtitle:
-      'Descarga la aplicación nativa para Windows, macOS o Linux mediante enlaces permanentes, o ábrela al instante en tu navegador.',
+      'Descarga la aplicación nativa para Windows, macOS, Linux o Android mediante enlaces permanentes, o ábrela al instante en tu navegador.',
     finalCtaWebBtn: 'Abrir SKILLIQ Web',
-    finalCtaDownloadBtn: 'Descargar App de Escritorio',
+    finalCtaDownloadBtn: 'Descargar SKILLIQ',
     finalCtaBackBtn: 'Explorar Inicio',
   },
 };

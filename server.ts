@@ -1852,7 +1852,7 @@ export async function createBackendApp(
       { path: '/courses', freq: 'daily', priority: '0.9' },
       { path: '/projects', freq: 'weekly', priority: '0.9' },
       { path: '/masterclasses', freq: 'weekly', priority: '0.8' },
-      { path: '/desktop', freq: 'weekly', priority: '0.8' },
+      { path: '/download', freq: 'weekly', priority: '0.8' },
       { path: '/verify', freq: 'monthly', priority: '0.7' },
       { path: '/about', freq: 'monthly', priority: '0.6' },
       { path: '/creator', freq: 'monthly', priority: '0.6' },

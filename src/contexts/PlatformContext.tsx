@@ -31,6 +31,7 @@ import {
   subscribeMasterclasses,
   subscribePublicLearnerProfiles,
   subscribeUserChatRooms,
+  subscribeUserLearningState,
   subscribeUserSupportTickets,
   subscribeUserUnlocks,
   subscribeUserNotifications,
@@ -1130,17 +1131,55 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
       setPublicProfiles([]);
       return;
     }
+    const uid = firebaseUser.uid;
+    let active = true;
+    const unsubLearning = subscribeUserLearningState(uid, {
+      onEnrollments: (items) => {
+        if (active) setEnrollments(items);
+      },
+      onLessonProgress: (items) => {
+        void readRuntimeOfflineProgressQueue(uid)
+          .catch(() => [])
+          .then((queued) => {
+            if (!active) return;
+            setLessonProgress(mergeQueuedProgress(items, queued));
+          });
+      },
+      onCourseProgress: (items) => {
+        if (active) setCourseProgress(items);
+      },
+      onCertificates: (items) => {
+        if (!active) return;
+        const merged = mergeCertificates(items, readCachedCertificates(uid));
+        setCertificates(merged);
+        writeCachedCertificates(uid, merged);
+      },
+      onXpTransactions: (items) => {
+        if (active) setXpTransactions(items);
+      },
+      onAchievements: (items) => {
+        if (active) setAchievements(items);
+      },
+      onBookmarks: (items) => {
+        if (active) setBookmarks(items);
+      },
+      onLessonNotes: (items) => {
+        if (active) setLessonNotes(items);
+      },
+    });
     const unsubPeers = subscribePublicLearnerProfiles(setPublicProfiles);
-    const unsubRooms = subscribeUserChatRooms(firebaseUser.uid, setChatRooms);
-    const unsubTickets = subscribeUserSupportTickets(firebaseUser.uid, setSupportTickets);
-    const unsubUnlocks = subscribeUserUnlocks(firebaseUser.uid, setUserUnlocks);
+    const unsubRooms = subscribeUserChatRooms(uid, setChatRooms);
+    const unsubTickets = subscribeUserSupportTickets(uid, setSupportTickets);
+    const unsubUnlocks = subscribeUserUnlocks(uid, setUserUnlocks);
     return () => {
+      active = false;
+      unsubLearning();
       unsubPeers();
       unsubRooms();
       unsubTickets();
       unsubUnlocks();
     };
-  }, [firebaseUser]);
+  }, [firebaseUser, mergeQueuedProgress]);
 
   const unlockStatus = useMemo(() => {
     const validCerts = certificates.filter((c) => !c.revoked).length;

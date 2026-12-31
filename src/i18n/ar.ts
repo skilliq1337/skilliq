@@ -982,10 +982,10 @@ export const ar: TranslationDictionary = {
       'تم تسجيل استفسارك مباشرة كتذكرة دعم في حسابك.',
     contactCopyMessageBtn: 'نسخ نص الرسالة',
     contactMessageCopied: 'تم نسخ الرسالة',
-    desktopPageBadge: 'تطبيق سطح المكتب',
-    desktopPageTitle: 'تطبيق SKILLIQ لسطح المكتب',
+    desktopPageBadge: 'تحميل SKILLIQ',
+    desktopPageTitle: 'تحميل SKILLIQ',
     desktopPageSubtitle:
-      'تعلّم بتركيز أكبر عبر بيئة سطح المكتب لأنظمة Windows وmacOS وLinux مع مزامنة فورية لحسابك على الويب.',
+      'حمّل SKILLIQ لأنظمة Windows وmacOS وLinux وAndroid مع مزامنة فورية لحسابك على الويب.',
     desktopPlatformsHeading: 'الأنظمة المدعومة',
     desktopWinLabel: 'Windows (64-bit)',
     desktopWinDesc: 'مثبّت NSIS (.exe) مع أيقونة شريط النظام وتحديثات تلقائية.',
@@ -1097,7 +1097,7 @@ export const ar: TranslationDictionary = {
     androidTagline: 'تعلّم أثناء التنقل',
     androidBullet1: 'تعلّم بسهولة في أي وقت ومكان.',
     androidBullet2: 'تجربة مهيأة لشاشات الهواتف الذكية.',
-    androidBullet3: 'تطبيق Android أصلي قيد التخطيط.',
+    androidBullet3: 'متزامن مع حسابك في SKILLIQ.',
     iosName: 'iOS',
     iosTagline: 'مصمم لأجهزة iPhone وiPad',
     iosBullet1: 'تجربة تعلّم متميزة على الأجهزة المحمولة.',
@@ -1105,7 +1105,7 @@ export const ar: TranslationDictionary = {
     iosBullet3: 'تطبيق iOS أصلي قيد التخطيط.',
     comparisonTitle: 'حساب واحد. رحلة تعلّمك الكاملة.',
     comparisonSubtitle:
-      'مقارنة دقيقة للمزايا المتوفرة حاليًا على منصة الويب مقابل تطبيقات سطح المكتب والهاتف القادمة.',
+      'مقارنة دقيقة للمزايا المتوفرة حاليًا على الويب وسطح المكتب وAndroid، مع دعم iOS القادم.',
     comparisonFeatureHeader: 'الميزة والإمكانية',
     capCourses: 'الوصول إلى الدورات والمشاريع والماستركلاس',
     capProgressSync: 'مزامنة التقدم الدراسي',
@@ -1141,11 +1141,11 @@ export const ar: TranslationDictionary = {
     whyEcosystemTitle: 'انضم إلى منظومة متنامية',
     whyEcosystemBody:
       'تواصل مع صناع المحتوى التعليمي على يوتيوب والطلاب ضمن مناهج واضحة.',
-    finalCtaTitle: 'ابدأ التعلّم على SKILLIQ Web أو سطح المكتب الآن.',
+    finalCtaTitle: 'ابدأ التعلّم على SKILLIQ Web أو سطح المكتب أو Android الآن.',
     finalCtaSubtitle:
-      'حمّل تطبيق سطح المكتب لـ Windows أو macOS أو Linux عبر روابط دائمة ومستقرة، أو ابدأ مباشرة عبر المتصفح.',
+      'حمّل تطبيق SKILLIQ لأنظمة Windows أو macOS أو Linux أو Android عبر روابط دائمة ومستقرة، أو ابدأ مباشرة عبر المتصفح.',
     finalCtaWebBtn: 'فتح SKILLIQ Web',
-    finalCtaDownloadBtn: 'تحميل تطبيق سطح المكتب',
+    finalCtaDownloadBtn: 'تحميل SKILLIQ',
     finalCtaBackBtn: 'العودة للصفحة الرئيسية',
   },
 };

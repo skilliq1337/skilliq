@@ -612,6 +612,91 @@ export async function fetchUserLearningState(uid: string): Promise<{
   };
 }
 
+export function subscribeUserLearningState(
+  uid: string,
+  handlers: {
+    onEnrollments: (items: Enrollment[]) => void;
+    onLessonProgress: (items: LessonProgress[]) => void;
+    onCourseProgress: (items: CourseProgress[]) => void;
+    onCertificates: (items: Certificate[]) => void;
+    onXpTransactions: (items: XpTransaction[]) => void;
+    onAchievements: (items: Achievement[]) => void;
+    onBookmarks: (items: Bookmark[]) => void;
+    onLessonNotes: (items: LessonNote[]) => void;
+  }
+): Unsubscribe {
+  const unsubs: Unsubscribe[] = [
+    onSnapshot(
+      query(collection(db, 'enrollments'), where('userId', '==', uid)),
+      (snap) => {
+        if (snap.empty && snap.metadata.fromCache) return;
+        handlers.onEnrollments(snap.docs.map((d) => d.data() as Enrollment));
+      },
+      (err) => console.warn('Enrollments live sync error:', err)
+    ),
+    onSnapshot(
+      query(collection(db, 'lessonProgress'), where('userId', '==', uid)),
+      (snap) => {
+        if (snap.empty && snap.metadata.fromCache) return;
+        handlers.onLessonProgress(snap.docs.map((d) => d.data() as LessonProgress));
+      },
+      (err) => console.warn('Lesson progress live sync error:', err)
+    ),
+    onSnapshot(
+      query(collection(db, 'courseProgress'), where('userId', '==', uid)),
+      (snap) => {
+        if (snap.empty && snap.metadata.fromCache) return;
+        handlers.onCourseProgress(snap.docs.map((d) => d.data() as CourseProgress));
+      },
+      (err) => console.warn('Course progress live sync error:', err)
+    ),
+    onSnapshot(
+      query(collection(db, 'certificates'), where('userId', '==', uid)),
+      (snap) => {
+        if (snap.empty && snap.metadata.fromCache) return;
+        handlers.onCertificates(snap.docs.map((d) => d.data() as Certificate));
+      },
+      (err) => console.warn('Certificates live sync error:', err)
+    ),
+    onSnapshot(
+      query(collection(db, 'xpTransactions'), where('userId', '==', uid), limit(50)),
+      (snap) => {
+        if (snap.empty && snap.metadata.fromCache) return;
+        handlers.onXpTransactions(snap.docs.map((d) => d.data() as XpTransaction));
+      },
+      (err) => console.warn('XP live sync error:', err)
+    ),
+    onSnapshot(
+      query(collection(db, 'achievements'), where('userId', '==', uid)),
+      (snap) => {
+        if (snap.empty && snap.metadata.fromCache) return;
+        handlers.onAchievements(snap.docs.map((d) => d.data() as Achievement));
+      },
+      (err) => console.warn('Achievements live sync error:', err)
+    ),
+    onSnapshot(
+      query(collection(db, 'bookmarks'), where('userId', '==', uid)),
+      (snap) => {
+        if (snap.empty && snap.metadata.fromCache) return;
+        handlers.onBookmarks(snap.docs.map((d) => d.data() as Bookmark));
+      },
+      (err) => console.warn('Bookmarks live sync error:', err)
+    ),
+    onSnapshot(
+      query(collection(db, 'lessonNotes'), where('userId', '==', uid)),
+      (snap) => {
+        if (snap.empty && snap.metadata.fromCache) return;
+        handlers.onLessonNotes(snap.docs.map((d) => d.data() as LessonNote));
+      },
+      (err) => console.warn('Lesson notes live sync error:', err)
+    ),
+  ];
+
+  return () => {
+    unsubs.forEach((fn) => fn());
+  };
+}
+
 export async function enrollStudentInCourse(
   uid: string,
   courseId: string,

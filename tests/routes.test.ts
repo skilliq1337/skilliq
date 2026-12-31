@@ -33,6 +33,7 @@ describe('Public Info Routes & URL Path Mapping', () => {
     expect(resolveRouteFromLocation('/creator')).toBe('creator-program');
     expect(resolveRouteFromLocation('/desktop')).toBe('desktop-app');
     expect(resolveRouteFromLocation('/download')).toBe('desktop-app');
+    expect(getPathForRoute('desktop-app')).toBe('/download');
     expect(resolveRouteFromLocation('/about/')).toBe('about');
     expect(resolveRouteFromLocation('/', '?verify=SKQ-2026-ABCDEF1')).toBe('verify-certificate');
   });
@@ -87,7 +88,7 @@ describe('Public Info Routes & URL Path Mapping', () => {
 });
 
 describe('Cross-Platform Availability & Permanent Desktop Release Links', () => {
-  it('exposes Web, Windows, and Linux as available with stable URLs while keeping macOS and mobile Coming Soon', () => {
+  it('exposes Web, Windows, macOS, Linux, and Android as available with stable URLs while keeping iOS Coming Soon', () => {
     expect(PLATFORM_AVAILABILITY.map((p) => p.platformId).sort()).toEqual([
       'android',
       'ios',
@@ -102,7 +103,7 @@ describe('Cross-Platform Availability & Permanent Desktop Release Links', () => 
     expect(web?.routeTarget).toBe('explore');
     expect(web?.downloadUrl).toBe('/courses');
 
-    for (const desktopId of ['windows', 'linux'] as const) {
+    for (const desktopId of ['windows', 'macos', 'linux'] as const) {
       const entry = getPlatformAvailabilityById(desktopId);
       expect(entry?.status).toBe('available');
       expect(entry?.routeTarget).toBeNull();
@@ -120,20 +121,32 @@ describe('Cross-Platform Availability & Permanent Desktop Release Links', () => 
     );
     expect(android?.downloadOptions?.length).toBe(3);
 
-    for (const standbyId of ['macos', 'ios'] as const) {
-      const entry = getPlatformAvailabilityById(standbyId);
-      expect(entry?.status).toBe('coming_soon');
-      expect(entry?.downloadUrl).toBeNull();
-      expect(entry?.routeTarget).toBeNull();
-    }
+    const ios = getPlatformAvailabilityById('ios');
+    expect(ios?.status).toBe('coming_soon');
+    expect(ios?.downloadUrl).toBeNull();
+    expect(ios?.routeTarget).toBeNull();
   });
 
-  it('contains all 10 ecosystem comparison rows cleanly', () => {
+  it('contains all 10 ecosystem comparison rows cleanly with live Web and Android support', () => {
     expect(PLATFORM_CAPABILITY_ROWS).toHaveLength(10);
     const webSupported = PLATFORM_CAPABILITY_ROWS.every(
       (row) => row.supportByPlatform.web === 'supported'
     );
     expect(webSupported).toBe(true);
+
+    const androidSupportedIds = PLATFORM_CAPABILITY_ROWS.filter(
+      (row) => row.supportByPlatform.android === 'supported'
+    ).map((row) => row.id);
+    expect(androidSupportedIds).toEqual([
+      'courses',
+      'progressSync',
+      'userAccount',
+      'certificates',
+      'xpAchievements',
+      'creatorProfiles',
+      'onlineAccess',
+      'mobileExperience',
+    ]);
   });
 
   it('hides native download triggers when Electron, Android, or iOS bridges are detected', () => {

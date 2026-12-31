@@ -1,0 +1,41 @@
+# SKILLIQ
+
+> SKILLIQ is a free, structured digital learning platform that transforms curated educational YouTube playlists and masterclasses into sequential courses with progress tracking, smart timestamped notes, XP achievements, and verifiable completion certificates.
+
+SKILLIQ works across Web, Windows, macOS, Linux, and Android in English, French, Spanish, and Arabic (RTL). Every course credits and links back to its original YouTube creator.
+
+## Key Public Pages
+
+- [Home](https://skilliq1337.online/): Platform overview and learning tracks.
+- [Explore Courses](https://skilliq1337.online/courses): Browse structured multi-lesson courses by category and language.
+- [Hands-On Projects](https://skilliq1337.online/projects): Guided project playlists with milestone tracking and certificates.
+- [Masterclasses](https://skilliq1337.online/masterclasses): Deep-dive lectures from educators inside a distraction-free workspace.
+- [Download SKILLIQ](https://skilliq1337.online/download): Installers for Windows, macOS (Apple Silicon & Intel), Linux (AppImage & .deb), and Android (APK / AAB).
+- [Verify Certificate](https://skilliq1337.online/verify): Public verification tool for SKILLIQ completion certificates.
+- [About SKILLIQ](https://skilliq1337.online/about): Mission, platform philosophy, and attribution model.
+- [Creator Program](https://skilliq1337.online/creator): Information for educators structuring playlists on SKILLIQ.
+
+## Downloads
+
+- [Windows Setup (.exe)](https://github.com/skilliq1337/skilliq/releases/latest/download/SKILLIQ-Desktop-Windows-Setup.exe)
+- [macOS Apple Silicon (.dmg)](https://github.com/skilliq1337/skilliq/releases/latest/download/SKILLIQ-Desktop-macOS-arm64.dmg)
+- [macOS Intel (.dmg)](https://github.com/skilliq1337/skilliq/releases/latest/download/SKILLIQ-Desktop-macOS-x64.dmg)
+- [Linux x86_64 AppImage](https://github.com/skilliq1337/skilliq/releases/latest/download/SKILLIQ-Desktop-Linux-x86_64.AppImage)
+- [Linux ARM64 AppImage](https://github.com/skilliq1337/skilliq/releases/latest/download/SKILLIQ-Desktop-Linux-arm64.AppImage)
+- [Android APK](https://github.com/skilliq1337/skilliq/releases/download/android-latest/SKILLIQ-Android.apk)
+- [All Desktop Releases](https://github.com/skilliq1337/skilliq/releases/latest)
+
+## Policies & Support
+
+- [Help Desk & Support](https://skilliq1337.online/support)
+- [Contact](https://skilliq1337.online/contact)
+- [Privacy Policy](https://skilliq1337.online/privacy)
+- [Terms of Service](https://skilliq1337.online/terms)
+- [Cookie & Storage Policy](https://skilliq1337.online/cookies)
+- [Accessibility Statement](https://skilliq1337.online/accessibility)
+- [Copyright & Attribution Policy](https://skilliq1337.online/copyright)
+
+## Extended Context
+
+- [Full Documentation for AI Assistants](https://skilliq1337.online/llms-full.txt)
+- [XML Sitemap](https://skilliq1337.online/sitemap.xml)

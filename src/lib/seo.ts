@@ -58,9 +58,9 @@ const ROUTE_META: Partial<Record<AppRoute, { title: string; description: string 
       'Explore structured courses, hands-on projects, and masterclasses curated from this verified YouTube educator on SKILLIQ.',
   },
   'desktop-app': {
-    title: 'Download SKILLIQ Desktop App — Windows, macOS & Linux',
+    title: 'Download SKILLIQ — Windows, macOS, Linux & Android',
     description:
-      'Install SKILLIQ Desktop for fast offline browsing, seamless progress sync, and a distraction-free study workspace on Windows, macOS, and Linux.',
+      'Download SKILLIQ for Windows, macOS (Apple Silicon & Intel), Linux (AppImage & .deb), and Android (APK) with progress sync and verified checksums.',
   },
   'verify-certificate': {
     title: 'Verify Certificate — SKILLIQ',
@@ -245,8 +245,11 @@ export function applyDocumentSeo(meta: RouteSeoMeta): void {
   upsertMeta('property', 'og:description', meta.description);
   upsertMeta('property', 'og:url', meta.canonicalUrl);
   upsertMeta('property', 'og:image', meta.imageUrl || DEFAULT_OG_IMAGE_URL);
+  upsertMeta('property', 'og:image:alt', meta.title);
+  upsertMeta('name', 'twitter:url', meta.canonicalUrl);
   upsertMeta('name', 'twitter:title', meta.title);
   upsertMeta('name', 'twitter:description', meta.description);
   upsertMeta('name', 'twitter:image', meta.imageUrl || DEFAULT_OG_IMAGE_URL);
+  upsertMeta('name', 'twitter:image:alt', meta.title);
   upsertDynamicJsonLd(meta.jsonLd);
 }

@@ -3,5 +3,65 @@ Allow: /
 Disallow: /api/
 Disallow: /healthz
 Disallow: /downloads/
+Disallow: /admin
+Disallow: /settings
+Disallow: /dashboard
+
+# Explicitly allow major search engines & AI answer engines on public pages
+User-agent: Googlebot
+Allow: /
+Disallow: /api/
+Disallow: /healthz
+Disallow: /downloads/
+
+User-agent: Bingbot
+Allow: /
+Disallow: /api/
+Disallow: /healthz
+Disallow: /downloads/
+
+User-agent: OAI-SearchBot
+Allow: /
+Disallow: /api/
+Disallow: /healthz
+Disallow: /downloads/
+
+User-agent: ChatGPT-User
+Allow: /
+Disallow: /api/
+Disallow: /healthz
+Disallow: /downloads/
+
+User-agent: GPTBot
+Allow: /
+Disallow: /api/
+Disallow: /healthz
+Disallow: /downloads/
+
+User-agent: ClaudeBot
+Allow: /
+Disallow: /api/
+Disallow: /healthz
+Disallow: /downloads/
+
+User-agent: PerplexityBot
+Allow: /
+Disallow: /api/
+Disallow: /healthz
+Disallow: /downloads/
+
+User-agent: Google-Extended
+Allow: /
+Disallow: /api/
+Disallow: /healthz
+Disallow: /downloads/
+
+User-agent: Applebot-Extended
+Allow: /
+Disallow: /api/
+Disallow: /healthz
+Disallow: /downloads/
 
 Sitemap: https://skilliq1337.online/sitemap.xml
+# AI discovery: https://skilliq1337.online/llms.txt
+# Extended AI reference: https://skilliq1337.online/llms-full.txt
