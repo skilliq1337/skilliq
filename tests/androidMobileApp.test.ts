@@ -151,8 +151,8 @@ describe('Android Mobile App Readiness & Release Isolation', () => {
     const desktopTag = `v${desktopPkg.version}`;
     const desktopAlias = getAliasTagForChannel('latest');
 
-    // Android and Desktop may share the same SemVer (1.0.6) because their release channels are isolated
-    expect(res.gitTag).toBe('android-v1.0.6');
+    // Android (1.0.7) and Desktop (1.0.6) release channels are independent
+    expect(res.gitTag).toBe('android-v1.0.7');
     expect(res.aliasTag).toBe('android-latest');
     expect(res.aliasTag).toBe(getAndroidAliasTag('latest'));
     expect(desktopTag).toBe('v1.0.6');
@@ -809,8 +809,8 @@ describe('Android Mobile App Readiness & Release Isolation', () => {
     const appJsonPath = path.join(process.cwd(), 'apps/mobile/app.json');
     const appJson = JSON.parse(fs.readFileSync(appJsonPath, 'utf8'));
     expect(appJson.expo.android.package).toBe('edu.skilliq.mobile');
-    expect(appJson.expo.version).toBe('1.0.6');
-    expect(appJson.expo.android.versionCode).toBe(10006);
+    expect(appJson.expo.version).toBe('1.0.7');
+    expect(appJson.expo.android.versionCode).toBe(10007);
 
     const buildPropsPlugin = appJson.expo.plugins.find(
       (p: unknown) => Array.isArray(p) && p[0] === 'expo-build-properties'
