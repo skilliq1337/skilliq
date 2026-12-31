@@ -32,12 +32,12 @@ on:
           - beta
           - alpha
       include_macos:
-        description: 'Standby (macOS build disabled right now; workflow builds Windows and Linux only)'
+        description: 'Build macOS installers (DMG + ZIP for Apple Silicon arm64 & Intel x64)'
         required: true
         type: boolean
-        default: false
+        default: true
       macos_runner:
-        description: 'Standby macOS runner image (unused while macOS build is disabled)'
+        description: 'macOS runner image used to package DMG & ZIP installers'
         required: true
         type: choice
         default: macos-15
@@ -210,7 +210,7 @@ jobs:
 
           MAC_SIGNED="false"
           MAC_NOTARIZED="false"
-          MACOS_STANDBY="true"
+          MACOS_STANDBY="false"
           if [ "$MACOS_STANDBY" = "true" ]; then
             echo "::notice::macOS desktop build is disabled (standby mode); releasing Windows and Linux builds only."
           else
@@ -279,13 +279,13 @@ jobs:
         env:
           IS_TAG_RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') }}
           EVENT_NAME: ${{ github.event_name }}
-          INCLUDE_MACOS: ${{ inputs.include_macos == true || vars.ENABLE_MACOS_RELEASE == 'true' }}
+          INCLUDE_MACOS: ${{ (github.event_name == 'push' && vars.ENABLE_MACOS_RELEASE != 'false') || inputs.include_macos == true || vars.ENABLE_MACOS_RELEASE == 'true' }}
           MACOS_RUNNER: ${{ inputs.macos_runner || vars.MACOS_RUNNER || 'macos-15' }}
         run: |
           node -e '
             const fs = require("node:fs");
-            // macOS build is disabled (standby mode) right now — workflow builds Windows and Linux only.
-            const macosStandbyEnabled = false;
+            // macOS builds are enabled alongside Windows and Linux (opt out with include_macos=false or ENABLE_MACOS_RELEASE=false).
+            const macosStandbyEnabled = true;
             const includeMac = macosStandbyEnabled && process.env.INCLUDE_MACOS === "true";
             const macOs = process.env.MACOS_RUNNER || "macos-15";
             const targets = [
